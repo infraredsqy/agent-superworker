@@ -15,7 +15,8 @@ What is worth a case here, because each fails silently otherwise:
   * which layers a knob takes is its own business: a core setting takes the project and global layers
     only, while a declared knob takes all four unless its own `layers` cell names a narrower set -- a
     write anywhere else is refused, naming the layers it does take
-  * the line's own policies (`parallel` / `when_shelved` / `spawner`) are not settings at all: this
+  * the line's own policies (`parallel` / `when_shelved` / `stop_after_nodes` / `spawner`) are not
+    settings at all: this
     command refuses them and `list` does not claim them (they live on the line record, written by
     `sw cycle policy`)
   * `list` prints `key = value (layer)`; `get` prints the value alone (that one line is what a skill
@@ -160,10 +161,11 @@ class TestConfig(unittest.TestCase):
                          'with no file anywhere, every value must be reported as the factory one')
 
     def test_the_line_policies_are_not_settings(self):
-        """`parallel` / `when_shelved` / `spawner` live on the line record: this command refuses them
+        """`parallel` / `when_shelved` / `stop_after_nodes` / `spawner` live on the line record:
+        this command refuses them
         (as it did before the chain grew) and `list` does not claim a layer for them."""
         values = self.effective()
-        for key in ('parallel', 'when_shelved', 'spawner'):
+        for key in ('parallel', 'when_shelved', 'stop_after_nodes', 'spawner'):
             with self.subTest(key=key):
                 refused = self.set_(key, '2')
                 self.assertNotEqual(0, refused.returncode, f'{key} was accepted as a setting')

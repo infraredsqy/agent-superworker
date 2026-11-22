@@ -28,8 +28,9 @@ only (`SETTING_LAYERS`). A knob a plugin declares is read through the whole chai
 host, so it takes all four unless its own declaration narrows the set (`layers`, copied in by
 `plugin_registry.knob_specs`). A value hand-written into a layer the knob does not take is
 *reported* when that layer file is read and never quietly ignored: a setting nobody reads is exactly
-the complaint this table exists to end. The line's own three policies (`parallel` / `when_shelved` /
-`spawner`) are not knobs at all -- they live on the line record, and `state/cycles.py` owns them.
+the complaint this table exists to end. The line's own four policies (`parallel` / `when_shelved` /
+`stop_after_nodes` / `spawner`) are not knobs at all -- they live on the line record, and
+`state/cycles.py` owns them.
 
 `worktree_mode`'s factory value is a condition rather than a constant (`fork` in a git project, `off`
 otherwise), so its cell states no default and `default_of` computes it. A knob with no default at all

@@ -102,8 +102,8 @@ tag 说清一个节点属于哪条线：`writing`（文案）、`coding`（代�
 ## 东西住哪一层
 
 - **工作区**：依赖图与它上面的维护节点判定、状态文件的写互斥——这些由工具管，你照本子里那几条命令走就行，不用为并发加任何东西。**代码的合流不归它**：每个节点的 worktree 与合回这几步你自己敲，工具只管记录与命名（见「并行：worktree」）
-- **线（cycle）**：`tags`（挑谁）、`when_shelved`、`parallel`（同时握几个节点、开几个会话）、两条维护阈值；写它们用 `cycle policy`，读它们用 `cycle current` 的 `Policy:` 行。线之间没有别的耦合：两条线并排跑，各自握各自的那几个节点
-- **节点**：mode、weight、tags、spec、报告集、FORK 记录——随图与节点目录走，一个节点一处
+- **线（cycle）**：`tags`（挑谁）、`when_shelved`、`parallel`（同时握几个节点、开几个会话）、`stop_after_nodes`（跑够几个节点就停）、两条维护阈值；写它们用 `cycle policy`，读它们用 `cycle current` 的 `Policy:` 行。线之间没有别的耦合：两条线并排跑，各自握各自的那几个节点
+- **节点**：mode、weight、tags、`intention.md` 与 `spec.md` 两份、报告集、FORK 记录——随图与节点目录走，一个节点一处
 
 并发上限从外到内分三层：图上的依赖边（谁挡着谁）决定哪些节点**可以**并排；这条线的 `parallel`（`cycle current` 的 `Policy:` 行）决定这条线同时**握**几个节点；`sw config get max_agents`（见 [`../shared/superworker/subagents.md`](../shared/superworker/subagents.md)）决定这个会话同时**进行中**几个子 agent。第三层在最外面：握着的每一个节点都可能同时开着自己的孩子，它们加起来不许越过它。
 
@@ -138,7 +138,7 @@ sw advance --json
 
 `advance` 那一条命令钉住这条线腾得出的节点（图排名的头几个，`parallel` 允许几个就钉几个）、把材料落盘（各自那份 prompt 与本轮 run 文档），再把手里这些格子交给 opener —— 每个格子开一个会话。**你这一趟到此结束，别在这里等**：要么本会话直接收手，要么用 `[pipeline]` 调用行继续。开完告诉用户你会推到哪儿；全自动就说：「已进入全自动，会一直推到图里没有就绪节点、或某条指令说停。」
 
-**这条线跑多远，只看节点自己的 mode**：`checkpoint` 的节点收尾就停下交人；`manual` 的节点整个活在对话里，用户明确放行（「标成完成，继续」）之后线照 `auto` 一样接着走；`auto` 的节点干完自己开下一个。**停由计划拍板**：计划说停（`checkpoint`、没交付而 `when_shelved=stop`、或图里没有就绪节点了）而手里又没有活时，`settle` 自己把线转成 `inactive`；人用 `cycle status <cycle> active` 把它放回服务，它才会接着挑下一个节点（为什么放回服务只有人能写，见 `docs/conduct-state.md`「两个入口」）。
+**这条线跑多远，先看节点自己的 mode**：`checkpoint` 的节点收尾就停下交人；`manual` 的节点整个活在对话里，用户明确放行（「标成完成，继续」）之后线照 `auto` 一样接着走；`auto` 的节点干完自己开下一个。线的 `stop_after_nodes` 只在这之上再加一个停点（`cycle policy <cycle> stop_after_nodes <n>`，不写就没有），放宽不了 mode。**停由计划拍板**：计划说停（`checkpoint`、没交付而 `when_shelved=stop`、跑够了 `stop_after_nodes`、或图里没有就绪节点了）而手里又没有活时，`settle` 自己把线转成 `inactive`；人用 `cycle status <cycle> active` 把它放回服务，它才会接着挑下一个节点（为什么放回服务只有人能写，见 `docs/conduct-state.md`「两个入口」）。
 
 ## 准备
 
@@ -159,22 +159,24 @@ sw instruction list --project <项目根绝对路径>
 - **别读 `instructions.json`，跑命令**：那份文件里的内部字段会把注意力引到登记与标记上。
 - 加条目只有 `/sw-instruct` 一个入口——用户敲了由那个 skill 落笔；他没敲，随口说的话就不记，当轮本来就在上下文里。
 - 指令只有两态：生效中、已归档。`scope: global` 的照做即可，它一直在生效中，**不必核销**——条目还能不能读到，是每次现读现算的，不靠会话替它画句号。把一条指令归档只有用户能做，放回来也只有用户能做，会话别去动这笔记录。
-- **这条线自己的策略**（`when_shelved`、两条维护线、`spawner`）在 `cycle current` 的 `Policy:` 行里；写它用 `cycle policy <cycle> <键> <值>`，数值型那条用 `off` 取消。
+- **这条线自己的策略**（`when_shelved`、`parallel`、`stop_after_nodes`、两条维护线、`spawner`）在 `cycle current` 的 `Policy:` 行里；写它用 `cycle policy <cycle> <键> <值>`，数值型那条用 `off` 取消。
 
 **2｜读**，一口气读完再动手：
 
 1. `sw dag --help` 确认命令全集
 2. `sw dag info <id> --verbose` 看节点详情与直接依赖，`sw dag context <id>` 看完整上下游
 3. `sw dag open <id>` 拿 `spec.md` 路径，read；文件不存在说明该节点还没写过需求——停下来，请用户去 sw-route 写 spec，补需求不是本流程的活
-4. spec 里有 `method: <技能名>` 一行 → read `~/.agents/skills/<名>/SKILL.md`，按「方法」那一节定这个节点谁跑
-5. 读 spec 里「参考」「上下游」两节点名的文件（那是这个节点真正的输入）
-6. 读项目 CLAUDE.md、docs/ 里与本节点相关的文档
-7. 读 `sw config get test_tier`、`sw config get worktree_mode`、`sw config get max_agents`，记进 `run.md` 的「已核事实」；这条线同时握着哪几个节点、`parallel` 是多少，在 `cycle current` 的读数里（每个节点一行 `Node:`，`Policy:` 行有 `parallel`）
+4. 同目录下 `intention.md` 在不在：在就读它，那是用户点头的那一份，**你不改它**；不在就把 `spec.md` 整份当 intention 读（老节点就是这样，兼容它不需要另开一条路）。两份在手，你手上才是「要什么」和「怎么算过」两样东西
+5. spec 里有 `method: <技能名>` 一行 → read `~/.agents/skills/<名>/SKILL.md`，按「方法」那一节定这个节点谁跑
+6. 读 spec 里「参考」「上下游」两节点名的文件（那是这个节点真正的输入）
+7. 读项目 CLAUDE.md、docs/ 里与本节点相关的文档
+8. 读 `sw config get test_tier`、`sw config get worktree_mode`、`sw config get max_agents`，记进 `run.md` 的「已核事实」；这条线同时握着哪几个节点、`parallel` 是多少，在 `cycle current` 的读数里（每个节点一行 `Node:`，`Policy:` 行有 `parallel`）
 
 **3｜过 spec**，这一关没过完，本节点打不开：
 
 - **未决项**：spec 里「或」「待确认」级的暧昧内容，逐条定归属——本节点做 / 明确不做 / 属于别的节点。判据落在这项内容归谁做。结论记进 `run.md` 的「自主决策清单」，**spec 原文不动**。`manual` 的节点整个节点都在对话里，未决项当场问用户；`checkpoint` / `auto` 自己拍板。「或」在枚举和条件句里是正常表达；「待确认」在某些项目里本身就是一个功能名与章节名——按字面清会改坏正文。
 - **硬约束标出处**：把「必须」「不许」「一律」「上限是」逐条标一个出处——**用户原话**（引 session 或指令清单里的原话）／**项目目标文档**（`*goals*` 之类：这个项目到底要验什么、要什么体验，引到那一行）／**前面某个节点推出来的**（预算、配额、并行数、上限这类算出来的数）。第三类下面标一句「推出来的」——需求要改，只能落在用户与目标文档定的那两类；自己推出来的约束往往是数记错了地方，执行后段再发现，成本翻倍。
+- **spec 的判据还盖得住现状吗**：spec 里凡是写了数字、名单、枚举（「三个模块」「一处不剩」「全部端点」）的地方，拿去跟现盘对一遍。世界在写它之后长出了新东西、那些数已经过期的时候，判据要跟着改——改 `spec.md`，把新数写对；**`intention.md` 不动**，它没变过。改完在「自主决策清单」里记一行现值，别写"原来是 A 现在是 B"。改不动、或者拿不准新长出来的算不算，停下来把 intention 和新现状一起摆给用户。
 - **完成判定在哪**：spec 必须有一节可执行的完成判定——命令、脚本、探针，能跑出通过 / 失败的读数。没有，或者写的全是「设计一下」「调一调」这类没法判的话——停下来，请用户去 sw-route 补。Review 拿它当标准，开工前它就得在。
 
 干活途中撞见的问题，不归本节点的，交给一个 subagent 记下来——记到哪儿、怎么写，是装进来的那个插件自己的事：跑 `sw doctor` 看这个 checkout 装了哪些，照它那份技能里的口径办。记下来就算完，那不是本节点的范围。
@@ -204,9 +206,9 @@ standard 节点派 Execute subagent（可写文件、可跑命令），prompt �
 
 ### Review
 
-**一个只读 subagent**。prompt 三行：读 `<本 skill 目录>/subagent-prompts/review.md` 照它做 / spec 路径 / 补充。
+**一个只读 subagent**。prompt 四行：读 `<本 skill 目录>/subagent-prompts/review.md` 照它做 / intention 路径 / spec 路径 / 补充。
 
-它的判据写在角色卡里，一句话：**spec 的节点目标，逐条达成给了吗**。产出分两档：
+它的判据写在角色卡里，两问：**intention 达成了吗**、**spec 的节点目标逐条达到了吗**。判据全绿而 intention 没达成，报 critical。产出分两档：
 
 - **critical 是挡住交付的问题**（目标没达成、错了、跟 spec 打架）：清零之前不算过
 - **minor 是不值得为它再开一轮的问题**（体例、措辞、边界）：记下来走修复，只有 minor 的轮次修完不再回审，别为它停在这里

@@ -167,11 +167,12 @@ never changes them.
   each node's worktree and merge it back are yours to type yourself, and the tool owns only the
   record and the naming (see "Parallel: worktree")
 - **The line (cycle)**: `tags` (who it picks), `when_shelved`, `parallel` (how many nodes it
-  holds and how many sessions it opens), and the two debt thresholds; write them with
+  holds and how many sessions it opens), `stop_after_nodes` (how many nodes it runs before it
+  stops), and the two debt thresholds; write them with
   `cycle policy`, read them from the `Policy:` line of `cycle current`. Lines are coupled in no
   other way: two lines run side by side, each holding its own few nodes
-- **The node**: mode, weight, tags, spec, report set, FORK record — they travel with the graph and
-  the node directory, one place per node
+- **The node**: mode, weight, tags, the `intention.md` / `spec.md` pair, report set, FORK record —
+  they travel with the graph and the node directory, one place per node
 
 The concurrency cap has three layers, outside in: the graph's dependency edges (who blocks whom)
 decide which nodes **may** sit side by side; this line's `parallel` (the `Policy:` line of
@@ -218,13 +219,17 @@ user's own words; it goes into the cycle's name and into no prompt.
 in hand to the opener, which opens one session per cell. **Your run ends here — do not wait on it
 here**: either this session stops outright, or it carries on through a `[pipeline]` call line. When
 it is done, tell the user how far you will push; in full auto, say: "Full auto is on; I will keep
-pushing until the graph has no ready node left, or some instruction says stop."
+pushing until the graph has no ready node left, or this line has run as many nodes as its
+`stop_after_nodes`."
 
-**How far this line runs depends on the node's own mode alone**: a `checkpoint` node stops at its
+**How far this line runs depends first on the node's own mode**: a `checkpoint` node stops at its
 close and hands over to a human; a `manual` node lives in the conversation throughout, and once the
 user explicitly lets it through ("mark it complete, continue") the line carries on like `auto`; an
-`auto` node opens the next one itself when it is done. **A stop is the plan's answer**: when the
-plan says it stopped (`checkpoint`, a non-delivered node with `when_shelved=stop`, or nothing ready
+`auto` node opens the next one itself when it is done. The line's own `stop_after_nodes` adds one
+stop point on top of that (`cycle policy <cycle> stop_after_nodes <n>`; unwritten, there is no such
+point) and can never loosen it. **A stop is the plan's answer**: when the
+plan says it stopped (`checkpoint`, a non-delivered node with `when_shelved=stop`, the line's
+`stop_after_nodes` reached, or nothing ready
 left) and nothing is in hand, the settle turns the line `inactive` itself; a human puts it back in
 service with `cycle status <cycle> active`, and only then does it pick the next node (why only a
 human writes that, see `docs/conduct-state.md` "the two ways in").
@@ -276,7 +281,8 @@ sw instruction list --project <absolute path to the project root>
   fresh each time, rather than a session settling it on the entry's behalf. Only the user can
   archive an instruction, and only the user can put it back; a session does not touch that
   record.
-- **This line's own policies** (`when_shelved`, the two debt lines, `spawner`) are on
+- **This line's own policies** (`when_shelved`, `parallel`, `stop_after_nodes`, the two debt lines,
+  `spawner`) are on
   the `Policy:` line of `cycle current`; write them with
   `cycle policy <cycle> <key> <value>`, and cancel a numeric one with `off`.
 
@@ -288,12 +294,16 @@ sw instruction list --project <absolute path to the project root>
 3. `sw dag open <id>` for the `spec.md` path, and read it; a missing file means this node has no
    requirements written yet — stop and ask the user to write the spec through sw-route, since
    filling in requirements is not this flow's job
-4. a `method: <skill name>` line in the spec → read `~/.agents/skills/<name>/SKILL.md`, and the
+4. read `intention.md` in the same directory when it is there: that is the copy the user nodded at,
+   and **you leave it alone**. When it is not, read `spec.md` whole as the intention — that is how
+   the older nodes are read, and compatibility costs no second road. Two files in hand is what gives
+   you both questions: what is wanted, and what counts as done
+5. a `method: <skill name>` line in the spec → read `~/.agents/skills/<name>/SKILL.md`, and the
    "Method" section settles who runs this node
-5. read the files named under the spec's "References" and "Up- and downstream" sections (those are
+6. read the files named under the spec's "References" and "Up- and downstream" sections (those are
    this node's real inputs)
-6. read the project's CLAUDE.md and the docs under docs/ that bear on this node
-7. read `sw config get test_tier`, `sw config get worktree_mode` and `sw config get max_agents`, and record
+7. read the project's CLAUDE.md and the docs under docs/ that bear on this node
+8. read `sw config get test_tier`, `sw config get worktree_mode` and `sw config get max_agents`, and record
    them in `run.md`'s "Facts checked"; which nodes this line holds at once, and what `parallel`
    is, are in the readings of `cycle current` (one `Node:` line per node, `parallel` on the
    `Policy:` line)
@@ -316,6 +326,14 @@ sw instruction list --project <absolute path to the project root>
   kind, mark it "derived" — a requirement can be changed only where the user and the goal docs
   put it, in the first two kinds; a constraint you derived yourself usually has a number recorded
   in the wrong place, and finding that out late in execution doubles the cost.
+- **Does the spec's criterion still cover the state on disk**: wherever the spec writes a number, a
+  list or an enumeration ("three modules", "not one left", "every endpoint"), hold it against the
+  tree as it is now. Once the world has grown something new since it was written and those numbers
+  have gone stale, the criterion follows — change `spec.md` and put the current numbers right;
+  **`intention.md` stays put**, it has not moved. Record the current value on one line under
+  "Autonomous decisions", and leave out how it used to read. When the criterion cannot be moved, or
+  when it is unclear whether the thing that grew counts, stop and lay the intention and the new
+  state in front of the user together.
 - **Where the completion rule is**: the spec must carry a section with an executable completion
   rule — a command, a script, a probe that yields a pass / fail reading. When there is none, or
   it is all "design it a bit" / "tune it" — things that cannot be judged — stop and ask the user
@@ -372,11 +390,12 @@ report as `report.md` (the four items as always).
 
 ### Review
 
-**One read-only subagent**. The prompt has three lines: read
-`<this skill's directory>/subagent-prompts/review.md` and do what it says / the spec's path / the
-supplement.
+**One read-only subagent**. The prompt has four lines: read
+`<this skill's directory>/subagent-prompts/review.md` and do what it says / the intention's path /
+the spec's path / the supplement.
 
-Its criterion is in the role card, in one sentence: **the spec's node goals — was each one met**.
+Its criterion is in the role card, in two questions: **was the intention met, and were the spec's
+node goals met one by one**. Criteria all green and the intention not met is critical.
 Its product comes in two grades:
 
 - **critical is a problem that blocks delivery** (a goal not met, a mistake, a fight with the

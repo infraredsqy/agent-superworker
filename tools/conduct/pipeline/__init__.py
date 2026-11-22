@@ -7,7 +7,7 @@ because those are what a caller patches. The machinery is here:
 
     seam.py      the live link back to the entry module's globals (see its docstring)
     store.py     the read layer over one project's .superworker/:
-                 load_state / load_signal / load_dag / load_instructions, the cycle lookups, the
+                 load_state / load_signal / load_dag, the cycle lookups, the
                  knob resolution and the readings a ticket is asked for, `ledger_dir` / `meta_dir`
     instruct.py  the standing-instructions account and the one scope judgement ("what can be seen
                  from the step being built")
@@ -57,7 +57,6 @@ __all__ = [
 
     # store: the read layer, and the door to the session notes under `.superworker/meta/sessions/`
     'ledger_dir', 'meta_dir', 'load_state', 'load_signal', 'load_dag',
-    'load_instructions',
     'active_cycles', 'find_cycle', 'cycle_path',
     'POLICY_DEFAULTS', 'POLICY_VALUES', 'POLICY_NUMBERS', 'POLICY_COUNTS',
     'POLICY_WORDS', 'POLICY_WORD_CHOICES', 'cycle_policy',
@@ -74,7 +73,7 @@ __all__ = [
 
     # instruct: the account, and the scope judgement
     'instruction_is_live', 'SCOPES', 'DEFAULT_SCOPE', 'entry_scope',
-    'scope_binding', '_scope_facts', 'instruction_in_scope', 'live_instructions',
+    'scope_binding', '_scope_facts', 'instruction_in_scope',
 
     # nodes: the ready set, the tag filter, the pick
     'dag_ready_nodes', 'node_in_tag_scope', 'tag_blocked_lines', 'cross_line_reason',

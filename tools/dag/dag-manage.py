@@ -730,6 +730,10 @@ def cmd_add_many(args):
         # Edges resolve against the refs of this batch first, then the graph: a row may name a
         # sibling by its ref or an existing node by its id (or a prefix of one, the same verdict the
         # single-node path gives). Everything is checked before the write.
+        #
+        # An edge named twice in one row is the same edge: it is laid once, the same no-op the single
+        # `depend` makes (`_add_dependency`), so a batch cannot write a record `validate` would then
+        # call a duplicate.
         for uid, node, wanted, _ref in planned:
             for dep in wanted:
                 target = by_ref.get(dep)
@@ -741,7 +745,8 @@ def cmd_add_many(args):
                 if target not in [p[0] for p in planned] and target not in data['nodes']:
                     print(f'Error: dependency {dep} not found', file=sys.stderr)
                     sys.exit(2)
-                node['dependencies'].append(target)
+                if target not in node['dependencies']:
+                    node['dependencies'].append(target)
 
         # The batch as the graph would be: the cycle check reads the merged view, so an edge that
         # only closes a loop through a sibling is refused here, not after half of it has landed.
@@ -1318,23 +1323,52 @@ def cmd_validate(args):
     else:
         print(f'PASS  check=no_cycles  nodes={total}')
 
-    # -- Check 2 : no dangling references --
+    # -- Check 2 : no dangling references, and no edge written twice --
+    # Both are read in one pass over the same cells: an edge is `uid -> dep`, and the second
+    # appearance of one is a record a hand edit or a merge produced, so it is named rather than
+    # silently collapsed.
     dangling = []
+    duplicate = []
+    seen_edges = set()
     for uid, node in nodes.items():
         for dep in node.get('dependencies', []):
             if dep not in nodes:
                 dangling.append((uid, dep))
+            edge = (uid, dep)
+            if edge in seen_edges:
+                duplicate.append((uid, dep))
+            seen_edges.add(edge)
     if dangling:
         for src, dep in dangling:
             print(f'FAIL  check=no_dangling  node={src}  references={dep}')
     else:
         print('PASS  check=no_dangling')
+    if duplicate:
+        for src, dep in duplicate:
+            print(f'FAIL  check=no_duplicate_edges  node={src}  references={dep}')
+    else:
+        print('PASS  check=no_duplicate_edges')
+
+    # -- isolated, named and not judged: a node with no dependencies and no dependents is legal
+    # (a graph of one is one), so this is a reading, not a verdict --
+    isolated = []
+    depended_on = set()
+    for node in nodes.values():
+        depended_on.update(node.get('dependencies', []))
+    for uid, node in nodes.items():
+        if node.get('dependencies') or uid in depended_on:
+            continue
+        isolated.append(uid)
 
     print(f'Total nodes: {total}')
     for s in sorted(status_counts.keys()):
         print(f'  {s}: {status_counts[s]}')
+    if isolated and total > 1:
+        # A graph of one node is an isolated node and nothing is wrong with it; the reading is
+        # printed only when there is a graph around it to be isolated from.
+        print(f'Isolated nodes ({len(isolated)}): ' + ', '.join(isolated))
 
-    if has_cycle or dangling:
+    if has_cycle or dangling or duplicate:
         sys.exit(1)
 
 

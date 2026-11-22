@@ -11,7 +11,6 @@ from pathlib import Path
 from . import plugin_host, seam
 from .store import (_holding_ids, active_cycles, cycle_policy, find_cycle,
                     load_dag, load_signal, load_state, normalize_mode)
-from .instruct import live_instructions
 from .nodes import (blocked_reason, holding_ready_nodes, mode_for, node_in_tag_scope, node_row,
                     pick_node, ranked_ready_nodes, tag_blocked_ready_nodes)
 from .prompts import started_marker
@@ -20,33 +19,34 @@ from .actions import (_ask, _close_commands, _dispatch_many, _insertions_due,
                       _stop_action, attention_items)
 
 
-def stop_criterion(project: Path, cycle: dict, node: dict | None, dag: dict | None = None) -> tuple:
-    """(must_stop, why). Invariant: instructions may only TIGHTEN the stop rule.
+def stop_criterion(cycle: dict, node: dict | None) -> tuple:
+    """(must_stop, why). Invariant: the line's count may only TIGHTEN the stop rule.
 
-    **Whether this line runs on is decided by the node's own mode alone, and the human gate sits in
+    **Whether this line runs on is decided first by the node's own mode, and the human gate sits in
     a different place in each of the three tiers.** `auto` has no human gate: the close opens the
     next node itself; `manual`'s gate is in the slot's session -- the whole slot is a back-and-forth
     with the user, and `completed` on the note is the user's own "mark it done, carry on", so the
     closing beat raises no second gate; `checkpoint`'s gate is on the closing beat: one round runs
     and stops, and the next node opens only once the human has said continue.
 
+    Only then does the line's own `stop_after_nodes` get its word: once this many of its nodes have
+    closed, the line stops too. That count rides on the line record (`sw cycle policy <line>
+    stop_after_nodes <n>`), it is read after the mode, and it can therefore add a stop point but
+    never take the checkpoint gate away; absent, it adds nothing.
+
     `_settle_plan` uses this same rule for the session's own closing call, and nothing a caller says
     can pry it open: the settle takes no `--continue` / `--stop`, so the rule is the only voice.
-    `dag` is the one graph read at the close entry, handed to the instruction pass's scope judgement
-    (the criterion reads the node's status, and the graph is not read again).
     """
     mode = normalize_mode((node or {}).get('mode'))
     if mode == 'checkpoint':
         return True, ('node mode=checkpoint: this round is done, and the next node opens only once '
                       'you say continue')
-    for ins in live_instructions(project, target='boundary', cycle=cycle.get('id'),
-                                 node=(node or {}).get('id'), dag=dag):
-        cap = ins.get('stop_after_nodes')
-        if isinstance(cap, int) and cap >= 0:
-            # "stop after N": this close is the Nth -- by now all N nodes have been delivered.
-            done = len(cycle.get('path') or []) + 1
-            if done >= cap:
-                return True, f'instruction "{ins.get("text", "")[:40]}": stop after {cap} nodes'
+    cap = cycle_policy(cycle).get('stop_after_nodes')
+    if isinstance(cap, int) and cap >= 1:
+        # "stop after N": this close is the Nth -- by now all N nodes have been delivered.
+        done = len(cycle.get('path') or []) + 1
+        if done >= cap:
+            return True, f'line policy stop_after_nodes={cap}: stop after {cap} nodes'
     return False, ''
 
 
@@ -333,7 +333,7 @@ def _settle_plan(project: Path, cycle: dict, node_id: str, sig: dict,
         # A one-slot line's close is its whole round, so the gate is asked whatever the graph has
         # next. A line holding several asks only when nothing was filled: a slot that CAN be
         # refilled carries the line on regardless.
-        must_stop, why = stop_criterion(project, cycle, node_row(dag, node_id), dag=dag)
+        must_stop, why = stop_criterion(cycle, node_row(dag, node_id))
         if must_stop:
             decision, stop_why = 'stop', why
 

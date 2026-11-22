@@ -360,11 +360,11 @@ class TestStopRule(Base):
         self.assertIn('mode=checkpoint', action['note'])
         self.assertEqual(sb.cycle()['status'], 'inactive')
 
-    def test_a_boundary_instruction_can_tighten_it(self):
+    def test_the_lines_own_count_can_tighten_it(self):
         sb = self.make()
         ids = sb.add_chain(3)
         sb.start_cycle()
-        sb.instruct('stop after two nodes', scope='cycle', target='boundary', stop_after_nodes=2)
+        sb.set_policy('cyc', 'stop_after_nodes', 2)
         final, _ = self.run_to_stop(sb)
 
         self.assertEqual(final['action'], 'settle')
@@ -377,7 +377,7 @@ class TestStopRule(Base):
         sb = self.make()
         ids = sb.add_chain(3)
         sb.start_cycle()
-        sb.instruct('stop after two nodes', scope='cycle', target='boundary', stop_after_nodes=2)
+        sb.set_policy('cyc', 'stop_after_nodes', 2)
         final, driver = self.run_to_stop(sb)
 
         self.assertEqual(sb.path_nodes(), ids[:2])
@@ -389,7 +389,7 @@ class TestStopRule(Base):
         sb = self.make()
         ids = sb.add_chain(3)
         sb.start_cycle()
-        sb.instruct('stop after one', scope='cycle', target='boundary', stop_after_nodes=1)
+        sb.set_policy('cyc', 'stop_after_nodes', 1)
         driver = Driver(sb, worker=WorkerSession(sb))
         final = driver.run()
 
@@ -913,7 +913,7 @@ class TestTheModeWord(Base):
         self.assertEqual('dispatch', action['action'], action)
         self.assertEqual('auto', action['mode'], 'the slot the dispatch reports')
 
-        must_stop, why = pipeline.stop_criterion(sb.root, sb.cycle(), {'id': NODE})
+        must_stop, why = pipeline.stop_criterion(sb.cycle(), {'id': NODE})
         self.assertFalse(must_stop, f'the stop rule did not reach auto: {why}')
 
 

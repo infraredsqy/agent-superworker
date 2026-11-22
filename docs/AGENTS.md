@@ -18,6 +18,10 @@
 - tool-modules.md — the shape of tools/' modules: the one loader that loads by path, who decides
   how many copies of a file one process holds, where shared pieces go (read before touching
   cross-file references or adding a shared piece)
+- upstream-alignment.md — which layer the sibling TypeScript checkout shares with this one (the
+  record shape, the word face, the text an agent reads — and the host layer that is each side's
+  own), and how to check an alignment on the spot (read before changing a record's cells, a
+  command's face, or a criterion a skill states)
 
 A plugin's own design — what its metric measures, the debt it watches, the skill that settles it —
 lives with that plugin, in `plugins/<name>/docs/`; what is listed above is the core's contract only.

@@ -1,7 +1,7 @@
 """The standing-instructions account and the scope judgement.
 
 `instruction_is_live` reads an entry's state, `entry_scope` / `scope_binding` resolve its scope,
-`instruction_in_scope` judges visibility, and `live_instructions` lists what is visible.
+and `instruction_in_scope` judges visibility.
 
 That judgement is deliberately THE one: `state/instruct.py` -- what `sw instruction list`
 runs -- loads this module by path and asks it the same question with the reader's own place, rather
@@ -13,7 +13,7 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from .store import _state_module, active_cycles, load_dag, load_instructions, load_state
+from .store import _state_module, active_cycles, load_dag, load_state
 
 
 # ── instructions ─────────────────────────────────────────────────────────────
@@ -108,34 +108,6 @@ def instruction_in_scope(ins: dict, nodes: dict, active: set, cycle: str | None 
             return bound == cycle
         return bound in active
     return True
-
-
-def live_instructions(project: Path, target: str | None = None, cycle: str | None = None,
-                      node: str | None = None, dag: dict | None = None) -> list:
-    """Instructions visible from the step being built, newest last.
-
-    `target` filters to one delivery channel; the scope filter drops entries whose scope no longer
-    reaches here. Both channels are filtered the same way: a stale rhythm instruction must not cap a
-    later run either.
-
-    `cycle` / `node` are the reader's own place (see `instruction_in_scope`): the close passes the
-    line it is settling and the node it is settling, which is how a boundary instruction bound to
-    some other node stops capping this one.
-
-    `dag` is the graph the caller already has: `stop_criterion` hands it in on the close, so the
-    scope judgement does not read the disk a second time for the same run.
-    """
-    nodes, active = _scope_facts(project, dag)
-    out = []
-    for ins in load_instructions(project).get('instructions', []):
-        if not instruction_is_live(ins):
-            continue
-        if target and (ins.get('target') or 'stage') != target:
-            continue
-        if not instruction_in_scope(ins, nodes, active, cycle=cycle, node=node):
-            continue
-        out.append(ins)
-    return out
 
 
 # How an instruction reaches the session that has to obey it: the session runs

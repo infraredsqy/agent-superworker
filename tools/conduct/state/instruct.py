@@ -314,15 +314,18 @@ def _new_entry_binding(scope: str, cycle: str | None, node: str | None,
 
 
 def cmd_instruction_add(text: str, scope: str, target: str, said_by: str,
-                     note: str | None, stop_after_nodes: int | None,
-                     cycle: str | None = None, node: str | None = None) -> None:
+                     note: str | None, cycle: str | None = None,
+                     node: str | None = None) -> None:
     """Record one instruction, VERBATIM.
 
     The caller supplies the sentence and the scope, and nothing else: the cycle and node it was said
     in are read from state, so a busy session does not have to know where it is.
     Defaults are the safe direction -- `global` + `stage` -- because missing a real constraint is
-    silent while an over-broad one is merely noisy, and a rhythm instruction that fires again only
-    parks the run once more, where a human can correct it.
+    silent while an over-broad one is merely noisy.
+
+    **How far a line runs is not recorded here.** "Stop after three nodes" is the line's own
+    `stop_after_nodes` policy (`sw cycle policy <line> stop_after_nodes 3`): the stop rule reads the
+    line record, and an entry in this account takes no part in stopping.
 
     `--scope` is what the entry is scoped to. `--cycle` / `--node` are the caller
     naming that binding itself, which the state cannot do on its own while two cycles are active side
@@ -362,8 +365,6 @@ def cmd_instruction_add(text: str, scope: str, target: str, said_by: str,
             'resolved_at': None,
             'note': note,
         }
-        if stop_after_nodes is not None:
-            entry['stop_after_nodes'] = stop_after_nodes
         items.append(entry)
         _write_instructions(data)
     if scope == 'global':

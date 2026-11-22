@@ -153,8 +153,7 @@ _ROUTES = {
     ('cycle', 'retry'): lambda a: cmd_cycle_retry(a.id, a.node, a.summary, a.drop),
 
     ('instruction', 'add'): lambda a: cmd_instruction_add(a.text, a.scope, a.target, a.said_by,
-                                                          a.note, a.stop_after_nodes, a.cycle,
-                                                          a.node),
+                                                          a.note, a.cycle, a.node),
     ('instruction', 'list'): lambda a: cmd_instruction_list(a.json, a.live, a.project, a.scope,
                                                             a.all_entries, a.node),
     ('instruction', 'resolve'): lambda a: cmd_instruction_resolve(a.ins_id, a.state, a.note,
@@ -269,7 +268,7 @@ def main(argv=None) -> None:
     p_cpo.add_argument('key', choices=list(POLICY_KEYS))
     # The value help is built from the same table the writing side judges with: what `--help` prints
     # and what is accepted cannot drift apart. That table is `state/cycles.py`'s (`POLICY_SPECS`): the
-    # line's own three policies, plus every knob a declaration brings that takes the cycle layer. A
+    # line's own four policies, plus every knob a declaration brings that takes the cycle layer. A
     # policy is this line's own thing, so it is not the settings table `sw config` prints.
     knob_table = POLICY_SPECS
     policy_parts = []
@@ -373,8 +372,6 @@ def main(argv=None) -> None:
                            'only when a node closes (default: stage)')
     p_ia.add_argument('--said-by', default='user')
     p_ia.add_argument('--note', default=None)
-    p_ia.add_argument('--stop-after-nodes', type=int, default=None,
-                      help='Optional machine-checkable cap: stop once this many nodes have run')
     p_il = ins_sub.add_parser(
         'list', help='What the user asked for, as seen from where you stand (the instruction '
                      'channel: nothing is injected into a prompt)',
@@ -437,7 +434,8 @@ def main(argv=None) -> None:
         'config',
         help="One setting on one chain: factory default, then global, project, this line and this "
              "node -- the narrowest layer that states it wins (the line's own `parallel` / "
-             "`when_shelved` / `spawner` are not settings: `sw cycle policy` writes them)",
+             "`when_shelved` / `stop_after_nodes` / `spawner` are not settings: `sw cycle policy` "
+             "writes them)",
         description='Every setting is a knob with a kind, and one chain: this node -> this line -> '
                     'this project -> this machine -> factory default. Narrower layers cover wider '
                     'ones, and the same name may be stated on several layers at once: the '
@@ -447,8 +445,8 @@ def main(argv=None) -> None:
                     'refused. Not every knob takes every layer: a core setting takes the project and '
                     'global layers, a plugin\'s knob takes all four (`set` names the layers a knob '
                     'takes when it refuses one). The line\'s own policies -- `parallel`, '
-                    '`when_shelved`, `spawner` -- are not settings and are not here: they live on '
-                    'the line record, written by `sw cycle policy`. '
+                    '`when_shelved`, `stop_after_nodes`, `spawner` -- are not settings and are not '
+                    'here: they live on the line record, written by `sw cycle policy`. '
                     'The two file layers are `~/.superworker/config.json` (global: travels with the '
                     'person and the machine, never generated for you) and `<project>/.superworker/'
                     'config.json` (travels with the project; `init` puts an empty `{}` there); the '

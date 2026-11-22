@@ -56,7 +56,8 @@ __all__ = ['TestKnobKinds', 'TestKnobTable', 'TestKnobChain', 'TestKnobTicketRea
 
 STATE_DIR = CONDUCT_DIR / 'state'
 #: The settings the core itself reads. Stated here as the expectation, never asked of the tool. The
-#: line's own three policies (`parallel` / `when_shelved` / `spawner`) are not settings: they live on
+#: line's own four policies (`parallel` / `when_shelved` / `stop_after_nodes` / `spawner`) are not
+#: settings: they live on
 #: the cycle record, and `cases_node` / `cases_parallel_slots` are where they are pinned.
 SETTING_NAMES = {'max_agents', 'test_tier', 'worktree_mode'}
 #: A node id the graph knows nothing about: the node layer is one run's own file, not a DAG lookup.
@@ -210,11 +211,11 @@ class TestKnobTable(_Sandbox):
         """With no plugin folder installed the table is exactly the three settings the core reads
         itself: the declarations add knobs, they do not have to be there for the core to work.
 
-        The line's own three policies are not in it: they are the cycle record's, not settings.
+        The line's own four policies are not in it: they are the cycle record's, not settings.
         """
         table = knobs().specs()
         self.assertEqual(SETTING_NAMES, set(table))
-        for name in ('parallel', 'when_shelved', 'spawner'):
+        for name in ('parallel', 'when_shelved', 'stop_after_nodes', 'spawner'):
             self.assertNotIn(name, table, f'{name} is a line policy, not a setting')
 
     def test_a_setting_takes_the_two_wide_layers_and_a_declared_knob_takes_all_four(self):

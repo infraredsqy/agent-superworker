@@ -577,6 +577,21 @@ class TestTheBatch(ProjectCase):
         self.assertEqual([first], nodes[second]['dependencies'])
         self.assertNotIn('ref', nodes[first], 'a ref is for the batch, never the record')
 
+    def test_an_edge_named_twice_in_one_row_lands_once(self):
+        """The same no-op the single `depend` makes: a batch cannot write a record `validate` would
+        then call a duplicate edge."""
+        batch = self.rows([
+            {'ref': 'gateway', 'title': 'the gateway seam'},
+            {'ref': 'pager', 'title': 'the pager', 'depends_on': ['gateway', 'gateway']},
+        ])
+
+        code, out, err = run(self.root, 'add', '--from-file', batch)
+
+        self.assertEqual(0, code, err or out)
+        first, second = self.added(out)
+        self.assertEqual([first], self.graph()['nodes'][second]['dependencies'])
+        self.assertEqual(0, run(self.root, 'validate')[0])
+
     def test_a_row_may_depend_on_a_node_already_on_the_graph(self):
         self.write_graph({A: {'title': 'one slot', 'status': 'todo', 'dependencies': []}})
         batch = self.rows([{'title': 'the newcomer', 'depends_on': [A]}])
@@ -758,6 +773,67 @@ class TestTheSearchTiers(ProjectCase):
 
         self.assertEqual(0, code, err or out)
         self.assertEqual([], json.loads(out))
+
+
+class TestTheValidateChecks(ProjectCase):
+    """`validate` names every record defect it can see, and judges only the three that break the
+    graph: a cycle, a dangling reference, an edge written twice.
+
+    An isolated node is a reading, not a failure: a graph of one is one, and a node the user has
+    built ahead of its neighbours is legal.
+    """
+
+    NODE = 'aaaaaaaa-1111-4111-8111-111111111111'
+    OTHER = 'bbbbbbbb-2222-4222-8222-222222222222'
+
+    def node(self, deps=None):
+        return {'title': 'a slot', 'status': 'todo', 'mode': 'auto', 'dependencies': deps or []}
+
+    def test_a_clean_graph_passes_every_check(self):
+        self.write_graph({self.NODE: self.node(), self.OTHER: self.node([self.NODE])})
+
+        code, out, err = run(self.root, 'validate')
+
+        self.assertEqual(0, code, err or out)
+        self.assertIn('PASS  check=no_cycles', out)
+        self.assertIn('PASS  check=no_dangling', out)
+        self.assertIn('PASS  check=no_duplicate_edges', out)
+
+    def test_an_edge_written_twice_fails(self):
+        self.write_graph({self.NODE: self.node(),
+                          self.OTHER: self.node([self.NODE, self.NODE])})
+
+        code, out, err = run(self.root, 'validate')
+
+        self.assertEqual(1, code, out or err)
+        self.assertIn('FAIL  check=no_duplicate_edges', out)
+        self.assertIn(self.OTHER, out)
+
+    def test_a_dangling_reference_fails(self):
+        self.write_graph({self.NODE: self.node(['dddddddd-4444-4444-8444-444444444444'])})
+
+        code, out, err = run(self.root, 'validate')
+
+        self.assertEqual(1, code, err or out)
+        self.assertIn('FAIL  check=no_dangling', out)
+
+    def test_an_isolated_node_is_named_and_still_passes(self):
+        self.write_graph({self.NODE: self.node(), self.OTHER: self.node()})
+
+        code, out, err = run(self.root, 'validate')
+
+        self.assertEqual(0, code, err or out)
+        self.assertIn('Isolated nodes (2)', out)
+        self.assertIn(self.NODE, out)
+
+    def test_the_only_node_in_a_graph_is_not_called_isolated(self):
+        """One node with nothing around it has nothing to be isolated from."""
+        self.write_graph({self.NODE: self.node()})
+
+        code, out, err = run(self.root, 'validate')
+
+        self.assertEqual(0, code, err or out)
+        self.assertNotIn('Isolated nodes', out)
 
 
 if __name__ == '__main__':

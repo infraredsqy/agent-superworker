@@ -39,7 +39,9 @@ _PIPELINE_CALL_LOCK = threading.RLock()
 
 #: Destinations the real CLI declares `type=int`. A plugin's numeric knobs are compared as numbers,
 #: so a string through here would be a comparison of the wrong type rather than a visible failure.
-_INT_FLAGS = ('stop_after_nodes',)
+#: The state-manage surface declares no such flag today; the tuple stays because the contract pin
+#: reads it, and a second one added later must land here the same time it lands in the parser.
+_INT_FLAGS = ()
 
 
 def _namespace(argv, positional_names, flag_spec, *, variadic=(), int_positionals=(), int_flags=()):
@@ -170,7 +172,6 @@ class FastStateManage:
                      '--node': ('node', True, None),
                      '--target': ('target', True, 'stage'), '--said-by': ('said_by', True, 'user'),
                      '--note': ('note', True, None),
-                     '--stop-after-nodes': ('stop_after_nodes', True, None),
                      }),
         'list': ((), {'--json': ('json', False, False), '--live': ('live', False, False),
                       '--scope': ('scope', True, None), '--all': ('all_entries', False, False),

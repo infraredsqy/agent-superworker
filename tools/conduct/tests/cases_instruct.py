@@ -106,17 +106,16 @@ class TestInstructionScope(Base):
         """The close-out and the reading side stand in the same position -- that is the one
         judgement the position scheme carries.
 
-        A boundary instruction bound to NODE2 (including "stop after N runs") must not be read out
-        when NODE closes: a session standing on NODE cannot see it, so the beat that closes NODE
-        must not be stopped by it either. Were the close-out to judge for itself by "is the bound
-        node done", the same position would read two answers.
+        A boundary instruction bound to NODE2 must not be read out when NODE closes: a session
+        standing on NODE cannot see it. Were the close-out to judge for itself by "is the bound node
+        done", the same position would read two answers.
         """
         sb = self.make()
         sb.add_node(NODE, 'UI design', mode='auto')
         sb.add_node(NODE2, 'another line', mode='auto')
         sb.start_cycle()
-        sb.instruct('only the other node has this constraint', scope='node', target='boundary', node=NODE2,
-                    stop_after_nodes=1)
+        sb.instruct('only the other node has this constraint', scope='node', target='boundary',
+                    node=NODE2)
 
         self.assertEqual(sb.instruct_visible_cli(node=NODE), [])
         self.assertEqual([i['text'] for i in sb.instruct_list()], ['only the other node has this constraint'])
@@ -126,7 +125,7 @@ class TestInstructionScope(Base):
 
         self.assertEqual(action['action'], 'settle', action)
         self.assertFalse(action['parked'],
-                         "another node's rhythm instruction capped this close")
+                         "another node's boundary instruction capped this close")
         # The line carries on: the next advance claims the node the ranking picks, and this settle
         # pinned nobody.
         self.assertIsNone(sb.current_node())

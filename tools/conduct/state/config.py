@@ -12,8 +12,9 @@ reads.
 
 Not every knob takes every layer: a core setting is how this project or this machine behaves (the
 project and global layers), while a knob a plugin declares walks the whole chain. A write into a
-layer the knob does not take is refused here, naming the layers it does take. And three names are
-not settings at all -- `parallel`, `when_shelved` and `spawner` live on the line record, whose writer
+layer the knob does not take is refused here, naming the layers it does take. And four names are
+not settings at all -- `parallel`, `when_shelved`, `stop_after_nodes` and `spawner` live on the line
+record, whose writer
 is `sw cycle policy`: this command does not know them, and saying so here is what keeps a value
 nothing reads out of a config file.
 

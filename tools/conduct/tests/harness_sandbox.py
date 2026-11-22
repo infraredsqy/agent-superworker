@@ -275,8 +275,9 @@ class Sandbox:
     def instruct(self, text, scope=None, target=None, **extra):
         """One `instruction add`. The three scopes are global / cycle / node.
 
-        `stop_after_nodes` and `note` come through `extra`; `cycle` / `node` name the binding by
-        hand, which is what a session does while two lines run side by side.
+        `note` comes through `extra`; `cycle` / `node` name the binding by hand, which is what a
+        session does while two lines run side by side. How far a line runs is not recorded here --
+        that is the line's own `stop_after_nodes` policy (see `set_policy`).
         """
         args = ['instruction', 'add', '--text', text]
         if scope:

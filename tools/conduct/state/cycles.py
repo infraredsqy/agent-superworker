@@ -8,7 +8,8 @@ Claiming is **not** a verb of this group: `hold` is a word of its own (`plancmd.
 claiming is how work is taken, not a property of a line. What lives here is the write it lands
 (`claim_nodes`), under this package's one lock.
 
-A line's policies are its own thing: three of them (`when_shelved` / `parallel` / `spawner`) belong
+A line's policies are its own thing: four of them (`when_shelved` / `parallel` / `stop_after_nodes` /
+`spawner`) belong
 to the line and live nowhere else, and the rest are the knobs the installed plugins declare, which
 this line may state on its own record. Nothing in this file spells a plugin's name -- the thresholds
 a line configures arrive from the declarations of whatever is installed.
@@ -56,19 +57,22 @@ def _require_tags(tags: list, verb: str) -> None:
 
 
 # ── cycle policies: the knobs a line states itself ───────────────────
-# `cycle.policies` is this line's own layer of the knob chain. Three of its keys are the line's and
+# `cycle.policies` is this line's own layer of the knob chain. Four of its keys are the line's and
 # nobody else's -- they are NOT settings and they are not on `state/knobs.py`'s table, because the
 # readers of every one of them truncate the chain to this record: the pick reads `parallel`, the stop
-# answer reads `when_shelved`, `resolve_spawner` reads `spawner`. A value under one of these names in
-# a project or a global file would be a setting nothing reads, which is exactly the "I set it, why is
-# it not in force" this tree refuses to ship -- so `sw config` does not know these three names and
-# `sw cycle policy` is the door that writes them.
+# answer reads `when_shelved` and `stop_after_nodes`, `resolve_spawner` reads `spawner`. A value under
+# one of these names in a project or a global file would be a setting nothing reads, which is exactly
+# the "I set it, why is it not in force" this tree refuses to ship -- so `sw config` does not know
+# these names and `sw cycle policy` is the door that writes them.
 #
 # `when_shelved`: a node closed out without delivering (so it was shelved, waiting for a human to
 # rescue it) -- does this line stop and wait, or go on to pick the next node. Default `stop`: the
 # default must fall on the conservative side.
 # `parallel`: how many nodes this line holds, and how many sessions it opens, at once. Default 1 (one
 # slot at a time). It is a **cap**: whether nodes can run side by side is the dependency graph's call.
+# `stop_after_nodes`: once this many of the line's nodes have closed, the line stops too. No default:
+# absent means no such stop point. It can only ADD a stop point on top of the node's own `mode`, never
+# take one away, so a `checkpoint` node still stops whatever this says.
 # `spawner`: which spawner opens this line's sessions (`dsh` / `zcode`). Words only, never a path:
 # the cycle record merges across machines with `.superworker/`, so a machine-local path landing in the state
 # file is a dead value on another machine; where a path is wanted, use the one-off `--spawner <path>`.
@@ -86,6 +90,14 @@ LINE_POLICIES = {
         'summary': 'how many nodes this line holds and how many sessions it opens at once (a cap: '
                    'whether they can run side by side is the graph\'s call)',
     },
+    'stop_after_nodes': {
+        'kind': 'integer',
+        'default': None,
+        'summary': 'how many nodes this line runs before it stops -- once this many of its nodes '
+                   'have closed, the plan stops. It adds a stop point on top of the node\'s own '
+                   '`mode` and never takes one away, so a `checkpoint` node still stops. `off` '
+                   'means no count, and that is the default',
+    },
     'spawner': {
         'kind': 'word',
         'values': ('dsh', 'zcode'),
@@ -95,7 +107,7 @@ LINE_POLICIES = {
     },
 }
 
-#: The table `cycle policy` judges with: the line's own three, then every knob a declaration brings
+#: The table `cycle policy` judges with: the line's own four, then every knob a declaration brings
 #: that takes the cycle layer. A plugin's thresholds and its switch do walk the whole chain, so this
 #: line may state them (one chain, one place to state a value); the core's own settings do not take
 #: this layer, so `max_agents` is not a policy and `sw cycle policy` refuses it. Derived from
@@ -111,8 +123,8 @@ POLICY_DEFAULTS = {key: LINE_POLICIES[key]['default'] for key in ('when_shelved'
 POLICY_VALUES = {key: tuple(LINE_POLICIES[key].get('values') or ())
                  for key in POLICY_DEFAULTS if LINE_POLICIES[key]['kind'] == 'word'}
 #: Integer policies: an integer value, with `off` to cancel. `parallel` lives here (floor 1: a line
-#: holds at least one slot).
-POLICY_COUNTS = tuple(key for key in POLICY_DEFAULTS if LINE_POLICIES[key]['kind'] == 'integer')
+#: holds at least one slot), and so does `stop_after_nodes` (a count with no default).
+POLICY_COUNTS = tuple(sorted(key for key, spec in _SPECS.items() if spec['kind'] == 'integer'))
 #: Numeric policies: no candidate table, the value parses as a number; `off` cancels (absent means
 #: "not configured"). The thresholds of the plugins that declare a metric land here -- they are
 #: **this line's own rules**, the same kind of thing as `tags`, so they ride on the cycle record.

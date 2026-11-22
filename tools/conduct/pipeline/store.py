@@ -323,20 +323,6 @@ def load_dag(project: Path) -> dict:
     return data
 
 
-def load_instructions(project: Path) -> dict:
-    """The account, exactly as it is on disk.
-
-    Nothing is resolved or stamped here: a reader that needs an entry's scope asks `entry_scope`,
-    the one place the older `lifetime` field is interpreted. The file changes only when someone
-    explicitly migrates it -- a read never rewrites another workspace's account.
-    """
-    data = _jsonio().read_json_strict(ledger_dir(project) / 'instructions.json', 'instructions.json')
-    if not data:
-        return {'instructions': []}
-    data.setdefault('instructions', [])
-    return data
-
-
 def active_cycles(state: dict) -> list:
     return [c for c in state.get('cycles', []) if c.get('status') == 'active']
 

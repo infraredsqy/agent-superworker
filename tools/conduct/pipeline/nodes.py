@@ -321,8 +321,8 @@ def mode_for(node_id: str | None, dag: dict) -> str:
     """The node's own mode, and `auto` when the record leaves the key out.
 
     Nothing overrides it: the node's mode decides on its own whether the line keeps going after it
-    (see `planner.stop_criterion`), so there is no line-level mode left to take precedence over.
-    The fallback goes through `normalize_mode`; it reads the graph that was handed in, so the
+    (see `planner.stop_criterion`), and the line's `stop_after_nodes` can only add a stop point on
+    top. The fallback goes through `normalize_mode`; it reads the graph that was handed in, so the
     caller does not read the disk again for this one value.
     """
     node = ((dag.get('nodes') or {}).get(node_id) or {}) if node_id else {}

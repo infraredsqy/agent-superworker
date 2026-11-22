@@ -156,11 +156,11 @@ def _text_of(offer: dict):
     """One offer's text, evaluated once here, as the builder the graph edit and the mint call.
 
     The plugin's own `spec_of()` runs inside `_insertions_due`'s `try`: `insertion.insert` needs the
-    text before the close lands (`add --desc`), so a builder that raises would stop the close. What
-    goes on into the action is this function instead -- it hands back that one text with the minted
-    uuid filled in where the placeholder was, so `mint` never asks the plugin a second time. A text
-    that is not a string is refused here too: a builder answering `None` would fail while writing
-    `spec.md`, long after the close has run.
+    text before the close lands, so a builder that raises would stop the close before anything is
+    written. What goes on into the action is this function instead -- it hands back that one text
+    with the minted uuid filled in where the placeholder was, so `mint` never asks the plugin a
+    second time. A text that is not a string is refused here too: a builder answering `None` would
+    fail while writing `spec.md`, long after the close has run.
     """
     text = offer['spec_of'](insertion.NEW_NODE)
     if not isinstance(text, str):

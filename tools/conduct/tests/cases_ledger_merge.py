@@ -88,7 +88,7 @@ def ideas(**nodes):
 
 def node(title='one', status='todo', deps=(), updated='2026-10-01T00:00:00.000000Z',
          created='2026-09-01T00:00:00.000000Z', **extra):
-    row = {'title': title, 'description': '', 'status': status, 'mode': 'auto',
+    row = {'title': title, 'status': status, 'mode': 'auto',
            'dependencies': list(deps), 'created_at': created, 'updated_at': updated}
     row.update(extra)
     return row

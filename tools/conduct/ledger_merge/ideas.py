@@ -6,7 +6,7 @@ One record per node, keyed by the uuid. What this engine adds to the generic wal
     three is a conflict, never a guess
   * `dependencies` union, but only while NEITHER side removed an edge: an edge one side cut and the
     other side added is a fight about the same edge, and nobody can settle it but a human
-  * `title` / `description` / `mode` / `tags` are "the later edit wins", read off `updated_at` (the
+  * `title` / `mode` / `tags` are "the later edit wins", read off `updated_at` (the
     one stamp every writer moves), and a pair of stamps that cannot be ordered is a conflict
   * a node `dag-manage rm` deleted on one side and left alone on the other stays deleted (this is the
     one record whose deletions propagate); deleted on one side and EDITED on the other is a conflict
@@ -84,7 +84,7 @@ def _merge_node(label, base, ours, theirs, rep):
             return _node_status(label, b, o, t, rep)
         if key == 'dependencies':
             return _dependencies(label, b, o, t, rep)
-        if key in ('title', 'description', 'mode', 'tags'):
+        if key in ('title', 'mode', 'tags'):
             return _text_field(label, key, b, o, t, ours, theirs, rep)
         if key == 'updated_at':
             return _stamp(label, key, b, o, t, rep, pick=max)

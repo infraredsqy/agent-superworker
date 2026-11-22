@@ -32,7 +32,6 @@ Second source: declare, and call `insert()` / `mint()`. There is nothing to re-i
 
 from __future__ import annotations
 
-import json
 import re
 from pathlib import Path
 
@@ -59,8 +58,9 @@ def insert(project, *, title: str, tags=(), spec_of, after: str | None = None,
     """The whole graph edit as one package: the node, its edges, and the commands that run them.
 
     `title` / `tags` / `spec_of` are what the SOURCE decides, and nothing here looks inside them:
-    `spec_of(node_id)` is the text, called twice on purpose (once here for the `add` description,
-    once more in `mint` with the real uuid) because the uuid does not exist until `add` has run.
+    `spec_of(node_id)` is the text, called twice on purpose (once here so a builder that explodes
+    leaves nothing behind, once more in `mint` with the real uuid) because the uuid does not exist
+    until `add` has run.
 
     `after` / `before` is the place: the new node becomes `after`'s direct dependent, and `before`
     (when named) stops being `after`'s dependent and waits for the new node instead. `before`'s old
@@ -79,7 +79,9 @@ def insert(project, *, title: str, tags=(), spec_of, after: str | None = None,
     """
     tags = [str(t) for t in tags if str(t).strip()]
     spec = spec_of(NEW_NODE)
-    add = ['add', *_add_argv(title, tags), *_description(spec)]
+    if not isinstance(spec, str):
+        raise TypeError(f'`spec_of` must return the node\'s text as a string, got {type(spec).__name__}')
+    add = ['add', *_add_argv(title, tags)]
     commands = [*(close_commands or []), [ADD_MARKER]]
     if after and before:
         commands.append(seam.dag('undepend', before, after))
@@ -94,21 +96,15 @@ def insert(project, *, title: str, tags=(), spec_of, after: str | None = None,
 
 
 def _add_argv(title: str, tags) -> list:
-    """`add`'s own arguments: the title, the tags when there are any, and nothing else."""
+    """`add`'s own arguments: the title, the tags when there are any, and nothing else.
+
+    The generated text does not travel through `add` at all: the node's record carries no cell for
+    it, so `write_spec` puts it in `spec.md` and nowhere else.
+    """
     argv = [title]
     if tags:
         argv += ['--tags', ','.join(tags)]
     return argv
-
-
-def _description(spec: str) -> list:
-    """The spec as `add --desc`.
-
-    The spec travels as one argv element rather than as a shell string: `seam.dag` returns an argv
-    LIST and subprocess quotes it. Encoding it by hand would put a second quoting convention between
-    the tool and the child, and the child is Python.
-    """
-    return ['--desc', json.dumps(spec, ensure_ascii=False, separators=(',', ':'))]
 
 
 # ── the mint: the uuid, the spec, the placeholders ──────────────────────────
@@ -149,11 +145,11 @@ def read_new_node_id(project, argv) -> str:
 def write_spec(project, node_id: str, spec: str) -> Path:
     """Put the generated spec in the new node's ledger directory.
 
-    `dag-manage add` carries the text (so the graph row's description says what the node is for) but
-    creates only the empty directory: what a node's session reads is `spec.md`, and by the time the
-    session boots the graph edit is long over. Writing it here -- from the same `add` step, with the
-    uuid the child just minted -- is what keeps `plan()` a pure reader: the planner builds the text,
-    `apply` is the only thing that touches a file.
+    The text travels one way: it is written here, into the new node's `spec.md`, and nowhere else.
+    The node's record carries no cell for it, so `dag-manage add` is handed the title and the tags
+    and nothing beside them. Writing it here -- from the same `add` step, with the uuid the child
+    just minted -- is what keeps `plan()` a pure reader: the planner builds the text, `apply` is the
+    only thing that touches a file.
 
     `node_id` comes straight from the child process's own output, so it is checked before it reaches
     a path: a uuid from anywhere is still a uuid.

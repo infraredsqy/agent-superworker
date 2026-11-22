@@ -100,6 +100,15 @@ class ProjectCase(unittest.TestCase):
     def graph(self) -> dict:
         return json.loads((self.root / '.superworker' / 'ideas.json').read_text(encoding='utf-8'))
 
+    def nodes_or_empty(self) -> dict:
+        """The node table, or `{}` when no write ever happened.
+
+        A refusal answered by the parser runs before anything touches the ledger, so "nothing was
+        written" is exactly the file not being there at all.
+        """
+        path = self.root / '.superworker' / 'ideas.json'
+        return json.loads(path.read_text(encoding='utf-8'))['nodes'] if path.exists() else {}
+
     def add(self, title: str) -> str:
         code, out, err = run(self.root, 'add', title)
         self.assertEqual(0, code, err or out)
@@ -417,7 +426,7 @@ class TestTheSpecLanding(ProjectCase):
         with mock.patch.dict(os.environ, {'DSH_SESSION_ID': ''}):
             with contextlib.redirect_stdout(out):
                 mod.cmd_add(mod.argparse.Namespace(
-                    title='one slot', description=[], desc=None, depends_on=None,
+                    title='one slot', from_file=None, depends_on=None,
                     mode=None, weight=None, tags=None))
         printed = out.getvalue()
         self.assertIn(sentinel, printed,
@@ -525,7 +534,7 @@ class TestTheSessionNoteIsBestEffort(ProjectCase):
         mod = load_module()
         mod.configure(self.root)
         mod._session_note = self.boom
-        args = mod.argparse.Namespace(title='one slot', description=[], desc=None, depends_on=None,
+        args = mod.argparse.Namespace(title='one slot', from_file=None, depends_on=None,
                                       mode=None, weight=None, tags=None)
         err = io.StringIO()
 
@@ -535,6 +544,220 @@ class TestTheSessionNoteIsBestEffort(ProjectCase):
 
         self.assertEqual(1, len(self.graph()['nodes']), 'the node must have landed in the graph')
         self.assertIn('Warning', err.getvalue())
+
+
+class TestTheBatch(ProjectCase):
+    """`add --from-file`: several nodes as one graph write, with `ref`s to point rows at each other.
+
+    The property under test is the one the shape exists for -- a batch that cannot stand leaves no
+    partial graph behind -- so the refusals below all check the record as well as the message.
+    """
+
+    def rows(self, payload) -> Path:
+        path = self.root / 'rows.json'
+        path.write_text(json.dumps(payload), encoding='utf-8')
+        return path
+
+    def added(self, out: str) -> list:
+        return [line.split(': ', 1)[1].split()[0]
+                for line in out.splitlines() if line.startswith('Node created:')]
+
+    def test_a_batch_lands_every_row_and_wires_the_edges_between_them(self):
+        batch = self.rows([
+            {'ref': 'gateway', 'title': 'the gateway seam', 'tags': ['coding']},
+            {'ref': 'pager', 'title': 'the pager', 'depends_on': ['gateway']},
+        ])
+
+        code, out, err = run(self.root, 'add', '--from-file', batch)
+
+        self.assertEqual(0, code, err or out)
+        first, second = self.added(out)
+        nodes = self.graph()['nodes']
+        self.assertEqual(['coding'], nodes[first]['tags'])
+        self.assertEqual([first], nodes[second]['dependencies'])
+        self.assertNotIn('ref', nodes[first], 'a ref is for the batch, never the record')
+
+    def test_a_row_may_depend_on_a_node_already_on_the_graph(self):
+        self.write_graph({A: {'title': 'one slot', 'status': 'todo', 'dependencies': []}})
+        batch = self.rows([{'title': 'the newcomer', 'depends_on': [A]}])
+
+        code, out, err = run(self.root, 'add', '--from-file', batch)
+
+        self.assertEqual(0, code, err or out)
+        self.assertEqual([A], self.graph()['nodes'][self.added(out)[0]]['dependencies'])
+
+    def test_a_bad_row_refuses_the_whole_batch_and_writes_nothing(self):
+        """The point of one write: the first row is good and must still not land."""
+        batch = self.rows([{'title': 'a good row'}, {'title': 'x', 'bogus': 1}])
+
+        code, out, err = run(self.root, 'add', '--from-file', batch)
+
+        self.assertEqual(2, code, out or err)
+        self.assertIn('unknown field', err)
+        self.assertEqual({}, self.nodes_or_empty(), 'a refused batch left a partial graph')
+
+    def test_a_cycle_inside_the_batch_is_refused_before_anything_lands(self):
+        batch = self.rows([{'ref': 'a', 'title': 'first', 'depends_on': ['b']},
+                           {'ref': 'b', 'title': 'second', 'depends_on': ['a']}])
+
+        code, out, err = run(self.root, 'add', '--from-file', batch)
+
+        self.assertEqual(2, code, out or err)
+        self.assertIn('cycle detected', err)
+        self.assertEqual({}, self.nodes_or_empty())
+
+    def test_two_rows_may_not_carry_the_same_ref(self):
+        batch = self.rows([{'ref': 'a', 'title': 'first'}, {'ref': 'a', 'title': 'second'}])
+
+        code, out, err = run(self.root, 'add', '--from-file', batch)
+
+        self.assertEqual(2, code, out or err)
+        self.assertIn('carried by an earlier row', err)
+        self.assertEqual({}, self.nodes_or_empty())
+
+    def test_an_empty_array_is_not_a_batch(self):
+        code, out, err = run(self.root, 'add', '--from-file', self.rows([]))
+
+        self.assertEqual(2, code, out or err)
+        self.assertIn('non-empty array', err)
+
+    def test_a_file_that_is_not_json_is_refused_by_name(self):
+        path = self.root / 'rows.json'
+        path.write_text('not json at all', encoding='utf-8')
+
+        code, out, err = run(self.root, 'add', '--from-file', path)
+
+        self.assertEqual(2, code, out or err)
+        self.assertIn('is not valid JSON', err)
+
+    def test_the_batch_and_the_per_node_options_are_told_apart(self):
+        batch = self.rows([{'title': 'a row'}])
+
+        code, out, err = run(self.root, 'add', '--from-file', batch, '--tags', 'art')
+
+        self.assertEqual(2, code, out or err)
+        self.assertIn("drop --tags", err)
+        self.assertEqual({}, self.nodes_or_empty())
+
+    def test_a_title_and_a_file_together_are_refused(self):
+        code, out, err = run(self.root, 'add', 'one title', '--from-file', self.rows([{'title': 'x'}]))
+
+        self.assertEqual(2, code, out or err)
+        self.assertIn('give either a title or --from-file', err)
+
+
+class TestTheNodeRecordCarriesNoDescription(ProjectCase):
+    """A node's record holds its title and its cells; what it is FOR lives in `spec.md`.
+
+    The field is gone, so a second positional word is a mistyped call the parser answers -- and the
+    title a node lands with is the whole title, never the first word of one.
+    """
+
+    def test_a_multi_word_title_is_refused_rather_than_split(self):
+        code, out, err = run(self.root, 'add', 'my', 'multi', 'word', 'title')
+
+        self.assertEqual(2, code, out or err)
+        self.assertIn('unrecognized arguments', err)
+        self.assertEqual({}, self.nodes_or_empty())
+
+    def test_the_record_has_no_description_cell_and_info_prints_none(self):
+        uid = self.add('one slot')
+
+        self.assertNotIn('description', self.graph()['nodes'][uid])
+        code, out, err = run(self.root, 'info', uid)
+        self.assertEqual(0, code, err or out)
+        self.assertNotIn('description', json.loads(out))
+
+    def test_update_no_longer_offers_the_description_flag(self):
+        uid = self.add('one slot')
+
+        code, out, err = run(self.root, 'update', uid, '--desc', 'a new description')
+
+        self.assertEqual(2, code, out or err)
+        self.assertIn('unrecognized arguments', err)
+
+    def test_a_call_that_names_no_change_is_a_refusal(self):
+        """It used to answer on stderr with a success code, so a caller could not tell."""
+        uid = self.add('one slot')
+
+        code, out, err = run(self.root, 'update', uid)
+
+        self.assertEqual(2, code, out or err)
+        self.assertIn('No changes', err)
+
+    def test_a_change_that_lands_says_so(self):
+        uid = self.add('one slot')
+
+        code, out, err = run(self.root, 'update', uid, '--title', 'another name')
+
+        self.assertEqual(0, code, err or out)
+        self.assertIn('Updated', out)
+        self.assertEqual('another name', self.graph()['nodes'][uid]['title'])
+
+    def test_a_status_write_says_what_it_reads(self):
+        uid = self.add('one slot')
+
+        code, out, err = run(self.root, 'status', uid, 'completed')
+
+        self.assertEqual(0, code, err or out)
+        self.assertIn('STATUS:', out)
+        self.assertIn('completed', out)
+
+
+class TestTheSearchTiers(ProjectCase):
+    """The default tier matches titles in memory; `--verbose` also reads each node's `spec.md`."""
+
+    def setUp(self):
+        super().setUp()
+        self.uid = self.add('the plain holder')
+
+    def write_spec(self, body: str) -> Path:
+        path = Path(run(self.root, 'open', self.uid)[1])
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(body, encoding='utf-8')
+        return path
+
+    def test_the_default_tier_reads_no_file_and_misses_a_body_only_match(self):
+        self.write_spec('a retry storm at the gateway seam must not double-charge')
+
+        code, out, err = run(self.root, 'search', 'retry')
+
+        self.assertEqual(0, code, err or out)
+        self.assertEqual([], json.loads(out), 'the default tier must not read spec.md')
+
+    def test_the_deep_tier_finds_the_body_and_says_where_it_matched(self):
+        self.write_spec('a retry storm at the gateway seam must not double-charge')
+
+        code, out, err = run(self.root, 'search', 'retry', '--verbose')
+
+        self.assertEqual(0, code, err or out)
+        hit = json.loads(out)[0]
+        self.assertEqual('spec', hit['match'])
+        self.assertIn('retry', hit['snippet'])
+        self.assertEqual(self.uid, hit['id'])
+
+    def test_a_body_hit_hands_back_a_window_not_the_whole_spec(self):
+        self.write_spec('x' * 200 + ' the needle ' + 'y' * 200)
+
+        code, out, err = run(self.root, 'search', 'the needle', '--verbose')
+
+        self.assertEqual(0, code, err or out)
+        snippet = json.loads(out)[0]['snippet']
+        self.assertIn('the needle', snippet)
+        self.assertTrue(snippet.startswith('...') and snippet.endswith('...'))
+        self.assertLess(len(snippet), 400, 'the snippet is a window, not the file')
+
+    def test_a_title_hit_says_so_under_the_deep_tier_too(self):
+        code, out, err = run(self.root, 'search', 'holder', '--verbose')
+
+        self.assertEqual(0, code, err or out)
+        self.assertEqual('title', json.loads(out)[0]['match'])
+
+    def test_a_node_whose_spec_is_not_written_yet_is_skipped_not_an_error(self):
+        code, out, err = run(self.root, 'search', 'anything', '--verbose')
+
+        self.assertEqual(0, code, err or out)
+        self.assertEqual([], json.loads(out))
 
 
 if __name__ == '__main__':

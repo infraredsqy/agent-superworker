@@ -4,7 +4,7 @@
 
 ## 根原则
 
-**先 `--help`，再动手。** 调 `sw dag` 之前，先看 `--help` 了解所有命令和选项，不凭感觉或记忆操作。命令全集以它为准：`search` 按标题/描述正则搜、`info` 看详情与直接依赖、`context` 看完整上下游、`list` 按 urgency×importance 排序、`open` 拿 spec.md 路径，增删改与连边各有自己的命令。
+**先 `--help`，再动手。** 调 `sw dag` 之前，先看 `--help` 了解所有命令和选项，不凭感觉或记忆操作。下面只写帮助页教不了的几个习惯：`search` 按正则匹配节点标题，`search --verbose` 还会读每个候选的 `spec.md` 正文，所以「这个节点是干什么的」在那里可搜。
 
 ## 效率规则
 
@@ -38,4 +38,4 @@ search '合并|集成|迁移|整合|主项目'
 
 ### pattern 引号
 
-所有 pattern 参数（search 的 regex、add 的 title/description）用双引号包起来，防止 shell 解析特殊字符。
+所有 pattern 参数（`dag search` 的 regex、`dag add` 的 title）用双引号包起来，防止 shell 解析特殊字符。

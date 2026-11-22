@@ -62,7 +62,7 @@ AUTO-MERGE  (no question asked)
   * ideas node `status`                               -> the higher rung:
                                                          todo < shelved < completed
   * ideas node `dependencies`                         -> union, when NEITHER side removed an edge
-  * ideas node `title`/`description`/`mode`/`tags`    -> the side with the newer `updated_at`
+  * ideas node `title`/`mode`/`tags`                  -> the side with the newer `updated_at`
   * `updated_at` / `created_at`                       -> the later / the earlier stamp
   * state cycle `path` (append-only)                  -> the longer list when one is a prefix of the
                                                          other; else the two tails merged, ordered by

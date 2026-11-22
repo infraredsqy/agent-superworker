@@ -387,6 +387,11 @@ def _node_tags(node: dict) -> list:
     return [t for t in tags if isinstance(t, str) and t.strip()]
 
 
+def _short(uid: str) -> str:
+    """An id as a receipt writes it: the first segment, enough to tell one slot from another."""
+    return str(uid).split('-', 1)[0]
+
+
 def _in_tag_scope(node: dict, wanted) -> bool:
     """Is this node inside one filter set? At least one tag in common is a hit; a node with no tag at
     all is visible everywhere.
@@ -521,23 +526,22 @@ def _delivery_refusal(uid: str, node: dict) -> str | None:
 # ═══════════════════════════════════════════════════════════════════════════════
 
 def cmd_add(args):
+    if args.from_file is not None:
+        cmd_add_many(args)
+        return
     with _ledger_lock():
         data = _read()
         if not args.title:
             print('Error: title cannot be empty', file=sys.stderr)
             sys.exit(1)
 
-        # Accept description via positional args (nargs='*') or --desc flag
-        desc = args.desc
-        if args.description:
-            desc = ' '.join(args.description)
-
         uid = str(uuid_mod.uuid4())
         now = _now()
         mode = args.mode if args.mode is not None else DEFAULT_MODE
+        # The title is the only text a node's record carries: its requirements live in `spec.md`,
+        # which the caller writes next (`open` prints where).
         data['nodes'][uid] = {
             'title': args.title,
-            'description': desc or '',
             'status': 'todo',
             'mode': mode,
             'dependencies': [],
@@ -596,6 +600,176 @@ def _rollback_add(data: dict, uid: str) -> None:
         shutil.rmtree(node_dir)
 
 
+# ═══════════════════════════════════════════════════════════════════════════════
+#  A batch: one graph write, every row or none
+# ═══════════════════════════════════════════════════════════════════════════════
+# A line of work arrives as several nodes that depend on each other, and registering them one call at
+# a time is where a half-built graph comes from: the second call fails and the first node is already
+# on disk, waiting for nobody. So a batch is ONE write -- every row checked, every edge checked
+# against the graph the batch would produce, and only then does anything land. One bad row refuses
+# the batch and leaves not a byte behind.
+#
+# A row may carry a `ref`, a name for use inside this batch only, so rows can point at each other
+# before any uuid exists. The ref never lands in the record: it resolves to the uuid at the moment
+# the row is taken in, and the edges are written with that uuid.
+
+#: The cells one batch row may carry; any other key is a typo, and the batch is refused for it.
+BATCH_ROW_KEYS = ('ref', 'title', 'mode', 'weight', 'tags', 'depends_on')
+
+
+def _batch_rows(path: str) -> list:
+    """The rows of one `--from-file`, or a refusal: an unreadable file, bad JSON, or not an array."""
+    try:
+        text = Path(path).read_text(encoding='utf-8')
+    except OSError as e:
+        print(f'Error: --from-file {path} could not be read ({e.strerror or e})', file=sys.stderr)
+        sys.exit(2)
+    try:
+        rows = json.loads(text)
+    except json.JSONDecodeError as e:
+        print(f'Error: --from-file {path} is not valid JSON ({e.msg}: line {e.lineno} '
+              f'column {e.colno})', file=sys.stderr)
+        sys.exit(2)
+    if not isinstance(rows, list):
+        print(f'Error: --from-file {path} must hold a JSON array of rows (one object per node)',
+              file=sys.stderr)
+        sys.exit(2)
+    return rows
+
+
+def _string_list_cell(value, field: str, row: int) -> list:
+    """One row's list cell: an array of strings, and nothing else is a usable row."""
+    if not isinstance(value, list) or any(not isinstance(v, str) for v in value):
+        print(f'Error: row {row}: {field} must be an array of strings', file=sys.stderr)
+        sys.exit(2)
+    return value
+
+
+def _batch_node(row: dict, at: int, now: str) -> dict:
+    """One validated row as the record's own shape: the cells the row carries, and nothing else.
+
+    Everything here is checked before any node lands, so a batch that fails leaves no partial graph.
+    The optional cells follow the single-node path's habit: `tags` lands only when the row wrote
+    some, `weight` only for light -- a standard node keeps the shape it has always had.
+    """
+    if not isinstance(row, dict):
+        print(f'Error: row {at}: expected an object with a title', file=sys.stderr)
+        sys.exit(2)
+    unknown = [k for k in row if k not in BATCH_ROW_KEYS]
+    if unknown:
+        print(f'Error: row {at}: unknown field {", ".join(repr(k) for k in unknown)} '
+              f'(allowed: {", ".join(BATCH_ROW_KEYS)})', file=sys.stderr)
+        sys.exit(2)
+    if row.get('ref') is not None and (not isinstance(row['ref'], str) or row['ref'] == ''):
+        print(f'Error: row {at}: ref must be a non-empty string', file=sys.stderr)
+        sys.exit(2)
+    title = row.get('title')
+    if not isinstance(title, str) or title == '':
+        print(f'Error: row {at}: title cannot be empty', file=sys.stderr)
+        sys.exit(2)
+    mode = row.get('mode')
+    if mode is not None and mode not in VALID_MODES:
+        print(f'Error: row {at}: mode must be one of {", ".join(sorted(VALID_MODES))}',
+              file=sys.stderr)
+        sys.exit(2)
+    weight = row.get('weight')
+    if weight is not None and weight not in VALID_WEIGHTS:
+        print(f'Error: row {at}: weight must be one of {", ".join(VALID_WEIGHTS)}',
+              file=sys.stderr)
+        sys.exit(2)
+    tags = [] if row.get('tags') is None else _string_list_cell(row['tags'], 'tags', at)
+    wanted = [] if row.get('depends_on') is None else _string_list_cell(row['depends_on'],
+                                                                       'depends_on', at)
+    node = {
+        'title': title,
+        'status': 'todo',
+        'mode': mode if mode is not None else DEFAULT_MODE,
+        'dependencies': [],
+        'created_at': now,
+        'updated_at': now,
+    }
+    if tags:
+        node['tags'] = tags
+    if weight == 'light':
+        node['weight'] = 'light'
+    return node, wanted
+
+
+def cmd_add_many(args):
+    """`add --from-file`: register a batch as one graph write.
+
+    The rows are read and checked first (fields, refs, edges, cycles), then every node and its edges
+    land in one `_write`. A refusal happens before the write, so a batch that cannot stand leaves
+    the graph exactly as it was -- no partial set of nodes for a later step to trip over.
+    """
+    rows = _batch_rows(args.from_file)
+    if not rows:
+        print('Error: a batch needs a non-empty array of rows (one object per node)',
+              file=sys.stderr)
+        sys.exit(2)
+    with _ledger_lock():
+        data = _read()
+        now = _now()
+        planned = []            # (uid, record, wanted dependencies, ref)
+        by_ref = {}
+        for at, row in enumerate(rows, start=1):
+            node, wanted = _batch_node(row, at, now)
+            ref = row.get('ref')
+            if ref is not None:
+                if ref in by_ref:
+                    print(f'Error: row {at}: ref {ref!r} is carried by an earlier row',
+                          file=sys.stderr)
+                    sys.exit(2)
+                if ref in data['nodes']:
+                    print(f'Error: row {at}: ref {ref!r} is already a node id on the graph',
+                          file=sys.stderr)
+                    sys.exit(2)
+                by_ref[ref] = str(uuid_mod.uuid4())
+            planned.append((by_ref.get(ref) or str(uuid_mod.uuid4()), node, wanted, ref))
+
+        # Edges resolve against the refs of this batch first, then the graph: a row may name a
+        # sibling by its ref or an existing node by its id (or a prefix of one, the same verdict the
+        # single-node path gives). Everything is checked before the write.
+        for uid, node, wanted, _ref in planned:
+            for dep in wanted:
+                target = by_ref.get(dep)
+                if target is None:
+                    target = _resolve_uuid(dep, data)
+                if target == uid:
+                    print('Error: self-dependency is not allowed', file=sys.stderr)
+                    sys.exit(2)
+                if target not in [p[0] for p in planned] and target not in data['nodes']:
+                    print(f'Error: dependency {dep} not found', file=sys.stderr)
+                    sys.exit(2)
+                node['dependencies'].append(target)
+
+        # The batch as the graph would be: the cycle check reads the merged view, so an edge that
+        # only closes a loop through a sibling is refused here, not after half of it has landed.
+        upcoming = {uid: n for uid, n, _w, _r in planned}
+        merged = {**data['nodes'], **upcoming}
+        found, path = _graph()._detect_cycle(_graph()._adjacency(merged))
+        if found:
+            print(f'Error: cycle detected: {" → ".join(path)}', file=sys.stderr)
+            sys.exit(2)
+
+        data['nodes'].update(upcoming)
+        _write(data)
+
+        session = os.environ.get('DSH_SESSION_ID')
+        for uid, node, _wanted, _ref in planned:
+            (NODES_DIR / uid).mkdir(parents=True, exist_ok=True)
+        if session:
+            for uid, _n, _w, _r in planned:
+                _note_session(uid, session)
+
+    for uid, node, _wanted, ref in planned:
+        line = f'Node created: {uid}'
+        if ref is not None:
+            line += f'  (ref {ref})'
+        print(line)
+        print(f'Spec path (nonexistent): {_spec_path(uid)}')
+
+
 def cmd_rm(args):
     with _ledger_lock():
         data = _read()
@@ -637,7 +811,8 @@ def cmd_rm(args):
 def cmd_update(args):
     with _ledger_lock():
         data = _read()
-        node = data['nodes'][_resolve_uuid(args.uuid, data)]
+        uid = _resolve_uuid(args.uuid, data)
+        node = data['nodes'][uid]
         if args.tags is not None and args.clear_tags:
             print('Error: give --tags and --clear-tags one at a time (the first swaps a set in, '
                   'the second takes them all off)', file=sys.stderr)
@@ -645,9 +820,6 @@ def cmd_update(args):
         changed = False
         if args.title is not None:
             node['title'] = args.title
-            changed = True
-        if args.desc is not None:
-            node['description'] = args.desc
             changed = True
         if args.mode is not None:
             node['mode'] = args.mode
@@ -676,9 +848,13 @@ def cmd_update(args):
         if changed:
             node['updated_at'] = _now()
             _write(data)
+            print(f'Updated {_short(uid)}')
         else:
-            print('No changes: provide --title, --desc, --mode, --weight, --tags and/or --clear-tags',
+            # A call that names no change is a line this word cannot take, and it answers like one:
+            # the sentence on stderr, and the refusal's own code (never a success code beside it).
+            print('No changes: provide --title, --mode, --weight, --tags and/or --clear-tags',
                   file=sys.stderr)
+            sys.exit(2)
 
 
 def cmd_depend(args):
@@ -738,7 +914,8 @@ def cmd_undepend(args):
 def cmd_status(args):
     with _ledger_lock():
         data = _read()
-        node = data['nodes'][_resolve_uuid(args.uuid, data)]
+        uid = _resolve_uuid(args.uuid, data)
+        node = data['nodes'][uid]
         status = args.status
         if status not in VALID_STATUSES:
             print(
@@ -750,8 +927,8 @@ def cmd_status(args):
         node['status'] = status
         node['updated_at'] = _now()
         # The completion moment is the node's own fact and does not hide inside some cycle's path:
-        # it is what orders "finished most recently". updated_at cannot serve here -- a title,
-        # description or mode change bumps it.
+        # it is what orders "finished most recently". updated_at cannot serve here -- a title or
+        # mode change bumps it.
         # It is taken off when the node leaves completed: a node that is not completed should not
         # carry a completion moment.
         if status == 'completed':
@@ -759,6 +936,9 @@ def cmd_status(args):
         else:
             node.pop('completed_at', None)
         _write(data)
+    # The receipt is what a caller confirms the write with: `status` used to land silently, so a
+    # script could not tell an accepted word from one it never ran.
+    print(f'STATUS: {_short(uid)} → {status}')
 
 
 def cmd_approve(args):
@@ -949,7 +1129,6 @@ def cmd_info(args):
         'title': node.get('title', ''),
         'status': node.get('status', 'todo'),
         'mode': node.get('mode', DEFAULT_MODE),
-        'description': node.get('description', ''),
         'depends_on': deps_list,
         'depended_by': dep_by_list,
         # It has to say the same thing as list (see _node_ready): it is todo itself and every
@@ -1047,11 +1226,13 @@ def cmd_context(args):
 
 
 def cmd_search(args):
-    """Search nodes by title/description using regex.
+    """Search nodes by regex; titles by default, spec bodies with --verbose.
 
-    Title matches sort before description-only matches.
-    On title match: description is printed in full.
-    On description-only match: single-occurrence → snippet, 2+ → full.
+    The default tier matches the title only, in memory: nothing under the node directories is
+    opened, so no `spec.md` is read. `--verbose` is the deep tier: each candidate's `spec.md` is read
+    too, every hit says which cell matched, and a body hit carries a short excerpt around the match
+    -- never the whole spec, because reading it in full is `open`'s business once the node is found.
+    A candidate whose `spec.md` is not written yet is skipped in the deep tier, not an error.
     """
     import re
     graph = _graph()
@@ -1064,58 +1245,50 @@ def cmd_search(args):
     except re.error as e:
         print(f'Error: invalid regex: {e}', file=sys.stderr)
         sys.exit(1)
-    title_match = lambda t: bool(pattern.search(t))
-    desc_match = lambda d: bool(pattern.search(d))
-    desc_count = lambda d: len(list(pattern.finditer(d))) if d else 0
-    first_pos = lambda d: pattern.search(d).start()
 
-    def _snippet(desc: str) -> str:
-        """Return ±20 char window around the first match."""
-        pos = first_pos(desc)
-        PAD = 20
-        start = max(0, pos - PAD)
-        end = min(len(desc), pos + PAD)
-        out = desc[start:end]
+    #: Width of the window a body hit hands back either side of the match.
+    SNIPPET_PAD = 40
+
+    def _snippet(text: str) -> str:
+        """A short window around the first match, whitespace flattened onto one line."""
+        found = pattern.search(text)
+        if found is None:
+            return ''
+        start = max(0, found.start() - SNIPPET_PAD)
+        end = min(len(text), found.end() + SNIPPET_PAD)
+        excerpt = ' '.join(text[start:end].split())
         if start > 0:
-            out = '...' + out
-        if end < len(desc):
-            out = out + '...'
-        return out
+            excerpt = '...' + excerpt
+        if end < len(text):
+            excerpt = excerpt + '...'
+        return excerpt
 
-    title_hits = []
-    desc_hits = []
-
+    hits = []
     for uid, node in nodes.items():
-        title = node.get('title', '')
-        desc = node.get('description', '')
-        t_hit = title_match(title)
-        d_hit = desc_match(desc)
-
-        if not t_hit and not d_hit:
-            continue
-
-        status = node.get('status', 'todo')
-        entry = {
+        cells = {
             'id': uid,
-            'title': title,
-            'status': status,
+            'title': node.get('title', ''),
+            'status': node.get('status', 'todo'),
             # The same thing `list`/`info` say (see _node_ready).
             'ready': graph._node_ready(node, data['nodes']),
         }
+        if pattern.search(cells['title']):
+            hits.append({**cells, 'match': 'title'} if args.verbose else cells)
+            continue
+        if not args.verbose:
+            continue
+        # A node's requirements live in its spec.md, so this is where "what a node is for" is
+        # searchable; the path is the one `open` prints, never a second spelling.
+        try:
+            body = Path(_spec_path(uid)).read_text(encoding='utf-8')
+        except (OSError, UnicodeDecodeError):
+            continue
+        if not pattern.search(body):
+            continue
+        hits.append({**cells, 'match': 'spec', 'snippet': _snippet(body)})
 
-        if desc:
-            if t_hit:
-                entry['description'] = desc
-            else:
-                entry['description'] = (
-                    desc if desc_count(desc) >= 2 else _snippet(desc)
-                )
-
-        (title_hits if t_hit else desc_hits).append(entry)
-
-    result = title_hits + desc_hits
-    limit = args.limit if args.limit > 0 else len(result)
-    print(json.dumps(result[:limit], ensure_ascii=False))
+    limit = args.limit if args.limit > 0 else len(hits)
+    print(json.dumps(hits[:limit], ensure_ascii=False))
 
 
 def cmd_open(args):
@@ -1178,12 +1351,17 @@ def _build_parser() -> argparse.ArgumentParser:
     subs.required = True
 
     # add
-    p = subs.add_parser('add', help='Add a new idea node')
-    p.add_argument('title', help='Node title')
-    p.add_argument('description', nargs='*', default=[],
-                   help='Description text (positional, space-separated)')
-    p.add_argument('--desc', default=None,
-                   help='Description text (flag, alternative to positional)')
+    p = subs.add_parser('add', help='Add a new idea node (or a batch with --from-file)')
+    # The title is one word: a node's name describes itself, and the rest of what it is for lives in
+    # the spec.md the caller writes next. A second word here is a mistyped call, so the parser takes
+    # it as one (`unrecognized arguments`) instead of folding it into a cell the record no longer has.
+    p.add_argument('title', nargs='?', default=None, help='Node title')
+    p.add_argument('--from-file', default=None, metavar='FILE',
+                   help='Register a batch from a JSON file instead of a title: one node per row. A '
+                        'row may carry a `ref` (a name for use inside this batch, so rows can '
+                        'depend on each other), `title`, `mode`, `weight`, `tags` and `depends_on`. '
+                        'The whole batch is one graph write: any bad row, unknown dependency or '
+                        'cycle refuses all of it and not a byte is written')
     p.add_argument('--depends-on', default=None,
                    help='Comma-separated dependency UUIDs')
     p.add_argument('--mode', choices=VALID_MODES, default=None,
@@ -1208,10 +1386,9 @@ def _build_parser() -> argparse.ArgumentParser:
     p.set_defaults(func=cmd_rm)
 
     # update
-    p = subs.add_parser('update', help='Update title and/or description')
+    p = subs.add_parser('update', help='Update the title, mode, weight or tags')
     p.add_argument('uuid', help='Node UUID')
     p.add_argument('--title', default=None, help='New title')
-    p.add_argument('--desc', default=None, help='New description')
     p.add_argument('--mode', choices=VALID_MODES, default=None,
                    help='New execution mode: manual/checkpoint/auto')
     p.add_argument('--weight', choices=VALID_WEIGHTS, default=None,
@@ -1292,11 +1469,17 @@ def _build_parser() -> argparse.ArgumentParser:
     p.set_defaults(func=cmd_context)
 
     # search
-    p = subs.add_parser('search', help='Search nodes by title/description using regex')
+    p = subs.add_parser('search',
+                        help='Search nodes by regex; titles by default, spec bodies with --verbose')
     p.add_argument('query',
                    help="Regex pattern (case-insensitive). Always quote: search 'IYL|loading'")
     p.add_argument('--limit', '-n', type=int, default=5,
                    help='Max results (0 = unlimited)')
+    p.add_argument('--verbose', action='store_true',
+                   help='Deep tier: also read each candidate\'s spec.md and match its body; hits '
+                        'say where they matched (title / spec) and body hits carry an excerpt. The '
+                        'default tier matches titles only and opens no file under the node '
+                        'directories')
     p.add_argument('--active-only', action='store_true',
                    help='Exclude completed nodes from results')
     p.set_defaults(func=cmd_search)
@@ -1335,6 +1518,19 @@ def main():
         # parser.
         parser.print_help()
         return
+    if args.command == 'add':
+        # A batch carries the rows' own fields, so a per-node option alongside it has nothing to
+        # shape: one title or one file, and the rows' cells instead of the flags.
+        if args.from_file is not None and args.title is not None:
+            p = parser._subparsers._group_actions[0].choices['add']
+            p.error('give either a title or --from-file')
+        if args.from_file is not None:
+            alongside = [flag for flag, value in (
+                ('--depends-on', args.depends_on), ('--mode', args.mode),
+                ('--weight', args.weight), ('--tags', args.tags)) if value is not None]
+            if alongside:
+                p = parser._subparsers._group_actions[0].choices['add']
+                p.error(f'--from-file takes the rows\' own fields; drop {", ".join(alongside)}')
     args.func(args)
 
 

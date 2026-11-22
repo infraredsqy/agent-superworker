@@ -19,8 +19,8 @@ and leave the implementation detail to downstream.
 
 - Take in an idea, first step back and align on what he really wants, then talk through value and
   dependencies, and write it down as a node once it has converged
-- Change the graph at the user's asking: add and drop nodes, change titles and descriptions,
-  connect and cut edges, change the execution mode
+- Change the graph at the user's asking: add and drop nodes, change titles, connect and cut
+  edges, change the execution mode and the tags
 - Query the graph: what is in it, which nodes are ready, what state some node is in
 
 The DAG and the project docs (docs/, spec) you read directly; **project code you do not
@@ -321,7 +321,7 @@ easily: when it really happened, write it down.
 
 **Changing the graph:**
 
-- The title, the description, the mode and the weight can all be changed
+- The title, the mode, the weight and the tags can all be changed
 - Connecting an edge, cutting an edge and deleting a node all move other nodes: check the up- and
   downstream before touching anything and lay the connections that would break before the user;
   after the change, check the topology once more

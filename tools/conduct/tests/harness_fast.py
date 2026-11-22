@@ -303,8 +303,8 @@ class InProcessDagManage:
     #: positional names, then per-flag (namespace attribute, takes a value, default). The keys are
     #: the whole of what `handle` serves: a verb not in here is answered with a non-zero exit.
     _SPEC = {
-        'add': (('title', 'description'),
-                {'--desc': ('desc', True, None),
+        'add': (('title',),
+                {'--from-file': ('from_file', True, None),
                  '--depends-on': ('depends_on', True, None),
                  '--mode': ('mode', True, None),
                  '--weight': ('weight', True, None),
@@ -323,8 +323,9 @@ class InProcessDagManage:
     #: Verb -> the module's own command function, by name (`getattr(mod, ...)`).
     _CALLS = {'add': 'cmd_add', 'list': 'cmd_list', 'status': 'cmd_status',
               'depend': 'cmd_depend', 'undepend': 'cmd_undepend'}
-    #: Verb -> the positionals its parser declares `nargs='*'`.
-    _VARIADIC = {'add': ('description',)}
+    #: Verb -> the positionals its parser declares `nargs='*'`. `add`'s title is `nargs='?'` (one
+    #: word, or a batch through `--from-file`), so no verb here carries a variadic positional.
+    _VARIADIC = {}
     #: Destinations dag-manage's parser declares `type=int` (`list --limit/-n`); there are no
     #: int-typed positionals on the five verbs.
     _INT_FLAGS = ('limit',)

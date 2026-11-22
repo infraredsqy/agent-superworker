@@ -6,10 +6,9 @@
 ## The root principle
 
 **`--help` first, then act.** Before calling `sw dag`, look at `--help` to learn every command and
-option; do not work from feel or memory. The full set of commands follows it: `search` searches
-titles / descriptions by regex, `info` shows the detail and the direct dependencies, `context`
-shows the full up- and downstream, `list` sorts by urgency×importance, `open` gives spec.md's
-path, and adding, changing, dropping and connecting each have their own command.
+option; do not work from feel or memory. What follows here are only the habits a help page cannot
+teach: `search` matches a node's title by regex, and `search --verbose` also reads each candidate's
+`spec.md` body, so what a node is *for* is searchable there.
 
 ## The efficiency rules
 
@@ -47,5 +46,5 @@ is `search`'s job.**
 
 ### Quoting a pattern
 
-Every pattern argument (search's regex, add's title / description) goes in double quotes, to stop
+Every pattern argument (`dag search`'s regex, `dag add`'s title) goes in double quotes, to stop
 the shell from parsing special characters.

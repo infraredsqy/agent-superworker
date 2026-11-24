@@ -1,38 +1,31 @@
 ---
 name: sw-instruct
-description: Record one constraint in the project instruction list, so that agents working later follow it (used inside a sw session).
+description: Append a constraint to the project's instruction list for subsequent pipeline sessions (pipeline sessions only).
 disable-model-invocation: true
 ---
 
 # sw-instruct
 
-> Who runs me: the user, only inside a sw-route / sw-conduct session — those are the only ones that read this list
-> What I am for: record one sentence of the user's own words into the project instruction list
-> Do I dispatch subagents: no
+> Caller: the user, inside `sw-route` / `sw-conduct` sessions only (subsequent sessions read this list explicitly via `sw instruction list` during startup).
+> Responsibility: record one user constraint **verbatim** in the project instruction list.
+> Dispatches subagents: no.
 
-Typed anywhere else, it is typed in the wrong place: say so, and record nothing in the list.
+If invoked outside a pipeline session, inform the user and do not write to the list.
 
-Copy that sentence from the call line into the list **word for word**; `--scope` is required, and
-it decides who can see the entry:
+All pipeline commands go through the `sw` CLI (`sw instruction --help` prints full usage).
+
+Copy the user's constraint **verbatim** into the list. `--scope` is required and controls who sees the entry:
 
 ```pwsh
-# global: every session that reads the list from now on sees it, and it stays in force
-sw instruction add --text "<the user's own words>" --scope global
+# global: visible to all future sessions that read the list, until removed
+sw instruction add --text "<user's verbatim text>" --scope global
 
-# cycle: the sessions in this cycle see it, and it is gone when the cycle ends
-sw instruction add --text "<the user's own words>" --scope cycle --cycle <id>
-
-# node: it governs only the node it was recorded on, and it is gone when that node closes
-sw instruction add --text "<the user's own words>" --scope node --node <id>
+# cycle: visible only to sessions in this cycle; expires when the cycle ends
+sw instruction add --text "<user's verbatim text>" --scope cycle --cycle <id>
 ```
 
-- With two lines side by side, `--cycle <id>` / `--node <id>` has to be named; when it cannot
-  bind, the tool refuses the call
-- A working run reads the list once when it starts: what you record midway is unseen by the run
-  already in flight, and takes effect from the next one
-- Words about "how far it runs, when it stops" (stop after three) do not belong to this list: they
-  are the line's own policy key, written with `cycle policy <line> stop_after_nodes 3`. It can
-  only add a stop point to that line — the node's own `mode` still speaks first (`checkpoint` stops
-  just the same) — and `off` takes the count away. Entries in this list take no part in stopping,
-  and recording one here will not stop anything
-- Once it is recorded, read the entry's id and scope back to the user
+- **Two scopes only**: `global` and `cycle`. Constraints that apply to a single node belong in that node's `spec.md`, not here.
+- **Concurrent cycles**: specify `--cycle <id>` explicitly; if the cycle cannot be resolved, `sw` rejects the call.
+- **Immediate effect**: takes effect as soon as it is written; subsequent sessions running `sw instruction list` pick it up automatically.
+- **Stop conditions do not belong here**: run-length limits (e.g., "stop after 3 nodes") are line-layer policies set via `sw config set stop_after_nodes 3 --cycle <cycle>` (`sw config unset stop_after_nodes --cycle <cycle>` clears the limit). This only adds a cycle-level stop point—each node's `mode` still takes precedence (`checkpoint` still stops). Instruction entries never trigger stops.
+- **Confirmation**: once recorded, report the entry's `id` and `scope` back to the user.

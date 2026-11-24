@@ -13,7 +13,7 @@ development discipline (the dispatch path is live ammunition).
   plugin is not here: it lives in that plugin's own folder
   (`plugins/<name>/skills/<lang>/<method>/`) and is linked too, so it is installed and removed with
   the plugin.
-  Common cards are named after themselves (`philosophy.md`, `subagents.md`, `toolcraft.md`, …) —
+  Common cards are named after themselves (`philosophy.md`, `subagents.md`, `talking.md`, …) —
   `AGENTS.md` / `CLAUDE.md` are host-reserved names, case-insensitive: whichever directory one
   falls into, the host injects it as instructions into every session that starts work there
 - tools/ — the `sw` command and its implementation: the `bin/` entry, the `conduct/` pipeline, the

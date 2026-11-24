@@ -1,72 +1,59 @@
 ---
 name: sw-issue-discuss
-description: The pool's human face: record one entry, look at the state, review which entries really need the user's call, then settle the external ones batch by batch.
+description: Human interface for the issue pool: record entries, inspect status, filter false externals, and settle external decisions in batches.
 disable-model-invocation: true
 ---
 
 # sw-issue-discuss
 
-> Plugin I bind: `issue` — this skill is installed and removed with that plugin; the plugin not installed, this skill is not here
-> Who runs me: the user (`/sw-issue-discuss`)
-> What I am for: reading, writing and ruling on the pool — take one entry in, look at the state, rule autofix/external, and put what needs the call in front of the user
-> Do I dispatch subagents: no. To repair, go to `/sw-issue-repair`; to scan, go to `/sw-issue-scan`
+> Plugin: `issue` (installed and removed with the plugin).
+> Caller: the user (`/sw-issue-discuss`).
+> Responsibility: read, write, and triage the issue pool—record new entries, report status, filter false `external` entries, and settle true decisions with the user.
+> Dispatches subagents: no. Use `/sw-issue-repair` for batch repair and `/sw-issue-scan` for code scanning.
 
-Tools and conventions are in [`../sw-issue-repair/pool.md`](../sw-issue-repair/pool.md): commands go through
-`sw issue` only, and run `--help` before touching anything.
+Pool commands and conventions live in [`../sw-issue-repair/pool.md`](../sw-issue-repair/pool.md). Run `sw issue --help` (and `sw issue <verb> --help`) for exact flags.
 
-## Read the intent at the door
+## Intent routing
 
-| The user says | What to do |
+| User input example | Action |
 |---|---|
-| "the highlight covers the expand arrow on hover" | **Record**: make a kebab-case id, `add --severity P3 --decision unknown --source manual --title "<his own words>"`, and answer "recorded: `<id>`" |
-| "how much is in the pool right now" | **Look at the state**: `status` + `top --limit 10`, reporting the total and the grades by severity and by source |
-| "that one is fixed" | **Settle it**: locate with `search` → `resolve <id>`; when you are not sure which one it is, lay them out for the user to pick |
-| "walk me through the external ones" | **Rule**: go through the two steps below |
-| "fix this bug" | A single debug goes to `/trace`; a batch of same-domain debt goes to `/sw-issue-repair` |
+| "the highlight covers the expand arrow on hover" | **Record**: generate a kebab-case id, run `sw issue add --id <id> --severity P3 --decision unknown --source manual --title "<user's words>"`, and reply `recorded: <id>` |
+| "how many issues are in the pool" | **Inspect status**: run `sw issue status` + `sw issue top --limit 10`, reporting the total and breakdowns by severity and `source` |
+| "that one is fixed" | **Resolve**: locate via `sw issue search "<pattern>"` → `sw issue resolve <id>`; if ambiguous, list candidates for the user to pick |
+| "walk me through the external issues" | **Triage**: review and filter first, then discuss in batches |
+| "fix this bug" | Handle a single bug debug directly in this session; route same-domain batch debt to `/sw-issue-repair` |
 
-When recording, do not cross-examine: one sentence is enough to record it. When the user says more
-about the file or the module, fill in `--module` / `--files` / `--description` in passing.
+Do not interrogate the user when recording—one sentence is enough. If the user mentions files or a module, populate `--module` / `--files` / `--description` in passing.
 
-## Ruling
+## Triage workflow
 
-### 1. Review first; put no fake external up
+### 1. Filter out false `external` entries first
 
-Go through the entries with `decision=external` one at a time: when the suggestion is already
-clear enough that no trade-off is needed →
-`update <id> --decision autofix --reason "no discussion needed: <the one-line fix>"`. What is left
-over is what really needs the user's call.
+Review entries marked `decision=external`: if an entry's `suggestion` is already concrete with no genuine trade-off, reclassify it first (`sw issue update <id> --decision autofix --status open --reason "<why>"`). Present only genuine user decisions next.
 
-### 2. Discuss batch by batch, at most 4 decisions at a time
+### 2. Discuss in batches (≤4 decisions per batch)
 
-More burns the judgement, so what is over goes into the next batch.
+More than 4 decisions per batch degrades decision quality; defer the rest to the next batch.
 
-- Putting it to the user means **plain words**: what this trouble is, why it is dangerous, which
-  roads there are, and what each of them costs. Function names / variable names / line numbers /
-  call chains stay with the entry itself — that is the machine language for whoever does the work.
-  The two languages live side by side and do not stand in for each other.
-- Once the user has settled it, settle each entry:
-  - **A simple problem** (extracting a single function, replacing a constant, about 5 changed
-    lines) → `update <id> --decision autofix --status open --reason "<the settled call>"`
-  - **A complex problem** (spanning several files, needing a new interface designed) → first write
-    the design into `.superworker/issues/specs/<id>.md`, then
-    `update <id> --decision autofix --status open --plan-path <path> --reason "<the settled call>"`
-  - Not fixing it → `reject <id> --reason "<why>"`; putting it off →
-    `acknowledge <id> --reason "<waiting for what>"` (a deferred entry still counts toward the
-    weight, see pool.md)
-- **`--reason` carries what the user settled itself** ("report errors uniformly"), not "discussed"
-  — the one who does the work can read that sentence only.
-- Close each batch with one line: how many externals are left.
+- **Presentation**: follow [`../shared/superworker/talking.md`](../shared/superworker/talking.md)—one trade-off at a time, all four lines present. Keep function names, variable names, line numbers, and call chains inside the issue entry for the implementer rather than dumping them on the user.
+- **Recording decisions**: settle each decided entry with its own `sw issue` call (`update`, `reject`, and `acknowledge` each take a single `<id>`):
+  - **Simple fix** (single helper extraction, constant replacement, ~5 lines) → `sw issue update <id> --decision autofix --status open --reason "<settled decision>"`
+  - **Complex fix** (multi-file change, new interface design) → write the design to `.superworker/issues/specs/<id>.md`, then run `sw issue update <id> --decision autofix --status open --plan-path <path> --reason "<settled decision>"`
+  - **Won't fix** → `sw issue reject <id> --reason "<why>"`
+  - **Defer** → `sw issue acknowledge <id> --reason "<waiting on what>"`
+- **`--reason` must state the decision itself** (e.g., "report errors uniformly"), never just "discussed"—downstream executors only see that line.
+- End each batch by stating how many `external` entries remain.
 
 ## Boundaries
 
-| Situation | What to do |
+| Situation | Handling |
 |---|---|
-| Talking a single entry's implementation through at length | suggest moving to `/engineering` |
-| A large-scale refactor signal | an entry of its own (threshold and conventions in [`../sw-issue-repair/pool.md`](../sw-issue-repair/pool.md)), and suggest moving to `/engineering` |
-| A batch to repair | `/sw-issue-repair` |
-| The pool is due for a refresh | `/sw-issue-scan` |
-| A new feature that should enter the graph | `/sw-route` |
+| Deep dive into one entry's implementation details | Suggest `/sw-conduct` (aligns requirements with code during preparation) |
+| Large-scale refactor signal | Log as its own entry (thresholds in [`../sw-issue-repair/pool.md`](../sw-issue-repair/pool.md)) and suggest `/sw-route` to schedule it as a DAG node |
+| Batch repair | `/sw-issue-repair` |
+| Refresh the pool | `/sw-issue-scan` |
+| New feature for the DAG | `/sw-route` |
 
 ## Anti-patterns
 
-Before starting, read [`./anti-patterns.md`](./anti-patterns.md) and check yourself against it.
+Check [`./anti-patterns.md`](./anti-patterns.md) before starting.

@@ -66,15 +66,14 @@ def _project(named_project) -> Path:
 
 
 def _several(project: Path, pipeline) -> bool:
-    """Whether a bare call is ambiguous: more than one line in service.
+    """Whether a bare call is ambiguous: more than one line running (holding nodes).
 
     Prints the refusal (the candidates, and the flag that names one) and answers True, so a caller
     stops there instead of guessing.
     """
-    running = [c['id'] for c in pipeline.load_state(project).get('cycles', [])
-               if c.get('status') == 'active']
+    running = [c['id'] for c in pipeline.running_cycles(pipeline.load_state(project))]
     if len(running) > 1:
-        print('Error: several cycles are active (' + ', '.join(running)
+        print('Error: several cycles are running (' + ', '.join(running)
               + '); a bare call cannot pick one. Name the line: --cycle <id>', file=sys.stderr)
         return True
     return False
@@ -119,11 +118,11 @@ def cmd_hold(args) -> None:
     state = pipeline.load_state(project)
     cycle_id = args.cycle
     if cycle_id is None:
-        # A bare claim takes the one line in service; the node itself names no line (it may be
-        # waiting for a line to take it), so the line's status is the only thing to read.
-        service = [c['id'] for c in state.get('cycles', []) if c.get('status') == 'active']
+        # A bare claim takes the one line running (holding nodes); the node itself names no line
+        # (it may be waiting for a line to take it), so the hand is the only thing to read.
+        service = [c['id'] for c in pipeline.running_cycles(state)]
         if len(service) != 1:
-            print(f'Error: a bare `hold` needs exactly one line in service, and there are '
+            print(f'Error: a bare `hold` needs exactly one line holding nodes, and there are '
                   f'{len(service)} ({", ".join(service) or "none"}). Name the line: --cycle <id>. '
                   f'Nothing was claimed.', file=sys.stderr)
             sys.exit(2)
@@ -200,9 +199,9 @@ def cmd_settle(args) -> None:
 def cmd_advance(args) -> None:
     """Claim, land the material, open the sessions -- the composed word, in that order.
 
-    It settles nothing (that is `settle`) and it never moves a node's status; the one line-level
-    write is the plan's own answer, turning a line `inactive` when its plan stopped with nothing in
-    hand. With no opener behind it, the session half answers `spawn_error` and claims nothing.
+    It settles nothing (that is `settle`), and it writes no status on a node or on the line: a stop
+    is a reading (`line_stop_gate`), and the plan's answer names the gate and the one move that
+    clears it. With no opener behind it, the session half answers `spawn_error` and claims nothing.
     """
     pipeline = _load_pipeline()
     project = _project(args.project)
@@ -243,7 +242,7 @@ def cmd_dispatch(args) -> None:
     The one question it asks of the tree before spawning is the dispatch gate (`pipeline.gates`): the
     plugins installed at that timing say whether a session may open now, and this verb is a dispatch
     -- skipping it here would leave `sw dispatch` as the way around a gate. A refused gate writes
-    nothing, opens nothing and leaves the line in service, exactly like `advance`'s refusal.
+    nothing, opens nothing and leaves the line's hand exactly as it is, like `advance`'s refusal.
     """
     pipeline = _load_pipeline()
     cycle_id, as_json, spawner, named_project = args.id, args.json, args.spawner, args.project
@@ -258,12 +257,6 @@ def cmd_dispatch(args) -> None:
         print(f'Error: no cycle named {cycle_id!r} in {pipeline.ledger_dir(root)}; nothing to '
               f'dispatch.', file=sys.stderr)
         sys.exit(2)
-    # The account carries exactly the two words, so this one comparison is the whole judgement.
-    if cycle.get('status') != 'active':
-        print(f'Error: cycle "{cycle_id}" is {cycle.get("status")!r}, not active: a line that is not '
-              f'in service does not dispatch. `sw cycle status {cycle_id} active` '
-              f'puts it back.', file=sys.stderr)
-        sys.exit(2)
     holding = _holding_ids(cycle)
     if not holding:
         print(f'Error: cycle "{cycle_id}" is holding no node, so there is nothing to dispatch. '
@@ -272,9 +265,9 @@ def cmd_dispatch(args) -> None:
         sys.exit(2)
     # The dispatch gate belongs HERE as much as on `advance`'s path: "may a session open now?" is
     # the dispatch moment's own question, and this verb is a dispatch. Asked before any spawn, so a
-    # refused dispatch writes nothing and opens nothing -- the line keeps its hand and stays in
-    # service (`advance` asks the same gate again on the next step). Read-only: one plugin folder
-    # scan, no writes.
+    # refused dispatch writes nothing, opens nothing and leaves the line's hand exactly as it is
+    # (`advance` asks the same gate again on the next step). Read-only: one plugin folder scan,
+    # no writes.
     blocked = pipeline.gates(
         'dispatch', pipeline.Context(root, cycle=cycle, node_id=holding[0]))
     if blocked:

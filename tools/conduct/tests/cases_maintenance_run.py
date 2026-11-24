@@ -78,8 +78,9 @@ class CliCases:
         self.assertEqual(sb.holding_ids(), [], 'the insertion pinned a node')
         self.assertFalse((sb.root / '.superworker' / 'meta' / 'launch' / 'cyc' / made).exists())
         self.assertNotIn('prompt', action)
-        # 3. the NEXT call is what dispatches it -- the pick decides, not the insertion
-        dispatched, proc = sb.advance_cli()
+        # 3. the NEXT call is what dispatches it -- the pick decides, not the insertion.
+        # The settle emptied the one-slot hand, so the word names its line.
+        dispatched, proc = sb.advance_cli('--cycle', 'cyc')
         self.assertEqual(proc.returncode, 0, proc.stderr)
         self.assertEqual(dispatched['plan']['action'], 'dispatch')
         self.assertEqual(dispatched['plan']['node_id'], made)
@@ -159,8 +160,11 @@ class DriveCases:
         self.assertEqual(sb.path_nodes(), [NODE, debt_node, NODE2],
                          'the debt node runs between the node it was inserted after and '
                          'the node that was already picked')
-        self.assertEqual(terminal['action'], 'settle')
-        self.assertTrue(terminal['parked'], 'the last round was not parked')
+        # the run ends at the plan's own stop: every node delivered, nothing ready, and nothing
+        # written anywhere to say so -- a stop is a reading the next advance names again
+        self.assertEqual(terminal['action'], 'stop_pipeline', terminal)
+        self.assertIn('no ready node', terminal['reason'])
+        self.assertNotIn('status', sb.cycle(), 'the stop wrote nothing on the line')
         self.assertEqual(sb.dag()['nodes'][debt_node]['status'], 'completed')
         self.assertEqual(sb.dag()['nodes'][NODE2]['status'], 'completed')
         # the inserted node is an ordinary node: it is dispatched itself and delivers its own note

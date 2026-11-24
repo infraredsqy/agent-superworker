@@ -6,14 +6,15 @@ the file has). What this engine adds to the generic walk:
   * `path` is append-only: a prefix extends, two different tails are merged in the order walked, and
     the same node recorded twice with two different outcomes is a conflict (`_path` hands that rule to
     `_extend_or_union`)
-  * `status` is `active` / `inactive`: two sides naming two different words really do disagree, and a
-    conflict is what a human settles -- never a coin toss
   * no cycle entry is ever deleted: neither tool has a command that removes one, so a missing entry is
     "this side never had it" and the entry comes back (`propagate_delete` off)
+
+A cycle's record carries no status word, so there is no rule for one here: a `status` cell left by
+an older tool falls to the generic field rule, like any other plain field.
 """
 
-from .generic import (_MISSING, _UNDECIDED, _as_dict, _extend_or_union, _merge_collection,
-                      _merge_mapping, _plain_field, _stamp, _three_way)
+from .generic import (_as_dict, _extend_or_union, _merge_collection,
+                      _merge_mapping, _plain_field, _stamp)
 
 
 def merge_state(base, ours, theirs, rep) -> dict:
@@ -34,8 +35,6 @@ def _merge_cycle(label, base, ours, theirs, rep):
     def resolve(key, b, o, t):
         if key == 'path':
             return _path(label, b, o, t, rep)
-        if key == 'status':
-            return _cycle_status(label, b, o, t, rep)
         if key == 'updated_at':
             return _stamp(label, key, b, o, t, rep, pick=max)
         if key == 'created_at':
@@ -43,20 +42,6 @@ def _merge_cycle(label, base, ours, theirs, rep):
         return _plain_field(label, key, b, o, t, rep)
 
     return _merge_mapping(_as_dict(base), _as_dict(ours), _as_dict(theirs), rep, label, resolve)
-
-
-def _cycle_status(label, base_value, ours_value, theirs_value, rep):
-    """`active` / `inactive`: the account carries exactly these two.
-
-    Two sides that name two different ones really do disagree -- that is a conflict a human settles,
-    never a coin toss.
-    """
-    got = _three_way(base_value, ours_value, theirs_value)
-    if got is not _UNDECIDED:
-        return got
-    rep.conflict(label, 'status', ours_value, theirs_value,
-                 'the two sides name two different words for the cycle status')
-    return _MISSING
 
 
 def _path(label, base_value, ours_value, theirs_value, rep):

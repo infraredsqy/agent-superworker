@@ -19,17 +19,33 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from cases_base import ACTION_VOCABULARY, Base, NODE, NODE2, NODE3, pipeline, normalise  # noqa: E402
 from harness import (  # noqa: E402
-    CONDUCT_DIR, Sandbox, WorkerSession, plugins_dir, patched, write_plugin,
+    CONDUCT_DIR, DAG_MANAGE, Sandbox, WorkerSession, plugins_dir, patched, run_argv, write_plugin,
     _dag_hook as harness_dag_hook,
 )
 
 __all__ = [
     'TestNodeOwnershipAcrossCycles',
+    'TestTheStopGateTakesTheStatusWordsPlace',
     'TestContract',
     'TestPurity',
     'TestOneChildProcessPath',
     'TestTheInsertionActionShape',
 ]
+
+
+def two_lines(sb):
+    """Two auto cycles in one sandbox: `one` on a two-node line, `other` on a single-node line.
+
+    The second start pins `tail` and not `a` -- a node in another line's hand is out of the
+    ranking -- which is the ownership the cases around this fixture are about, working before any
+    of them runs.
+    """
+    a = sb.add_node(NODE, 'UI design', mode='auto')
+    bridge = sb.add_node(NODE2, 'middle', mode='auto', deps=[a])
+    sb.start_cycle('one')
+    tail = sb.add_node(NODE3, 'close out', mode='auto')
+    sb.start_cycle('other')
+    return sb, a, bridge, tail
 
 
 class TestNodeOwnershipAcrossCycles(Base):
@@ -44,18 +60,9 @@ class TestNodeOwnershipAcrossCycles(Base):
         """Two auto cycles: `one` on a two-node line, `other` on a single-node line (`tail`).
 
         Built on the fast in-process path on purpose: the subject is the words the CLI runs, and
-        only those calls go through the real process (`settle_cli` / `plan_cli`). The fixture's own
-        cycle start / cycle status steps are scaffolding the tool consumes off disk, and the fast
-        path writes the same files the CLI would (one case in `TestContract` keeps the two paths
-        honest).
+        only those calls go through the real process (`settle_cli` / `plan_cli`).
         """
-        sb = self.make()
-        a = sb.add_node(NODE, 'UI design', mode='auto')
-        bridge = sb.add_node(NODE2, 'middle', mode='auto', deps=[a])
-        sb.start_cycle('one')
-        tail = sb.add_node(NODE3, 'close out', mode='auto')
-        sb.start_cycle('other', force=True)
-        return sb, a, bridge, tail
+        return two_lines(self.make())
 
     def deliver(self, sb, cycle_id, node_id, status='completed'):
         sb.write_signal(cycle_id, node_id, status, 'done')
@@ -65,8 +72,8 @@ class TestNodeOwnershipAcrossCycles(Base):
         self.deliver(sb, cycle_id, node_id, status)
         return sb.settle(node_id, cycle_id=cycle_id)
 
-    def test_a_settle_names_its_own_cycle_when_another_one_is_active(self):
-        """The node names its own line. Reading the cycle off "the single active one" would answer
+    def test_a_settle_names_its_own_cycle_while_another_line_is_running(self):
+        """The node names its own line. Reading the cycle off "the single running one" would answer
         about a step that is not the caller's -- and the caller is the one session that must not
         have to know cycle bookkeeping."""
         sb, a, bridge, tail = self.two_lines()
@@ -84,145 +91,155 @@ class TestNodeOwnershipAcrossCycles(Base):
         """A node another line is pinned on is work this one cannot pick, even though the DAG calls
         it ready (its dependencies are met).
 
-        The line goes out of service on that stop (every stop does), so looking again is the human
-        act of putting it back in -- the same command the stop reason names.
+        The stop is a reading, and it writes nothing: this line simply cannot pick while `one`
+        holds the node, and the same plan asked again after `one` runs it out picks normally.
         """
         sb, a, bridge, tail = self.two_lines()
         self.assertEqual(sb.current_node('other'), tail)
 
-        # The second line finishes its own node; the row behind the shelved one is still shelved.
+        # The second line finishes its own node; the row behind the held one is still held there.
         self.settle_node(sb, 'other', tail)
-        self.assertEqual(sb.cycle('other')['status'], 'inactive')
-        sb.set_cycle_status('other', 'active')
         action = sb.plan('other')
 
         self.assertEqual(action['action'], 'stop_pipeline')
         self.assertIn(a, action['reason'])
         self.assertIn('one', action['reason'])
+        self.assertIn('another cycle already occupies', action['reason'])
+        self.assertNotIn('commands', action, 'a preview hands the caller a runbook')
         self.assertEqual(sb.dag_status(a), 'todo', 'nothing was marked by a mere pick')
-        # and the shelved node is not in this line's ready set at all
+        # and the held node is not in this line's ready set at all
         self.assertNotIn(a, [n['id'] for n in pipeline.ranked_ready_nodes(sb.root)])
         self.assertEqual(pipeline.node_holders(sb.root).get(a), 'one')
 
-    def test_a_shelved_node_is_named_as_shelved(self):
+    def test_the_held_node_is_named_as_held_not_as_tag_blocked(self):
         """Another line being busy is not a fault of this line, so the two reasons must not read
         alike: a reader who cannot tell them apart goes hunting for a tag that is not there."""
         sb, a, bridge, tail = self.two_lines()
         self.settle_node(sb, 'other', tail)
-        sb.set_cycle_status('other', 'active')
         action = sb.plan('other')
 
         self.assertEqual(action['action'], 'stop_pipeline')
         self.assertIn('another cycle already occupies', action['reason'])
         self.assertNotIn('filter set', action['reason'])
 
-    def test_an_inactive_line_settles_its_own_node_and_stays_out_of_service(self):
-        """The settle gate does not look at the line's status: a stopped line is still pinned on the
-        node it never closed out, and it stays pinned until it does.
 
-        But this gate only records -- it books the step, marks the DAG, and writes not one word to
-        the status the human gave the line (inactive). `hold` never runs: a line out of service is
-        not handed a next node to claim.
-        """
-        sb, a, bridge, tail = self.two_lines()
-        self.deliver(sb, 'one', a)
-        sb.set_cycle_status('one', 'inactive')
-        self.assertEqual(sb.cycle('one')['status'], 'inactive')
-        before = sb.state()
+class TestTheStopGateTakesTheStatusWordsPlace(Base):
+    """A line's "stopped" is a derived gate, not a word on its record.
 
-        settled, proc = sb.settle_cli(a)
+    The record carries no status: a line runs while it holds nodes, waits while a stop gate stands
+    (`pipeline.line_stop_gate`), and is idle otherwise -- all of it read off records that are already
+    there. The human moves that clear a gate (`sw dag approve` / `sw dag revive` / `sw config
+    unset`) are what the old "put the line back in service" was, and the tool writes no word for any
+    of it: nothing on disk says "stopped", so nothing can go stale saying it.
+    """
 
-        self.assertEqual(proc.returncode, 0, proc.stderr)
+    def gated_line(self):
+        """One checkpoint node, delivered and settled: the line stands behind its approval gate."""
+        sb = self.make()
+        a = sb.add_node(NODE, 'UI design', mode='checkpoint')
+        bridge = sb.add_node(NODE2, 'middle', mode='auto', deps=[a])
+        sb.start_cycle()
+        sb.write_signal('cyc', a, 'completed', 'done')
+        settled = sb.settle(a)
+        return sb, a, bridge, settled
+
+    def approve(self, sb, node_id):
+        """The human's `sw dag approve`, as the real process against this sandbox."""
+        proc = run_argv([DAG_MANAGE, 'approve', node_id], cwd=sb.root, check=False)
+        self.assertEqual(0, proc.returncode, proc.stderr)
+
+    def test_a_settle_records_while_a_gate_stands(self):
+        """The settle gate minds the node, never the line: a finished node is written down behind a
+        gate the same as anywhere else. The gate decides only what is picked next -- and a bare
+        plan on a line that holds nothing asks, naming the line and the flag that names it."""
+        sb, a, bridge, settled = self.gated_line()
+
         self.assertEqual(settled['action'], 'settle')
-        self.assertFalse(settled['parked'], 'a line out of service had its status written again')
-        self.assertIn('only records', settled['note'])
-        self.assertEqual(sb.path_nodes('one'), [a])
+        self.assertEqual(sb.path_nodes(), [a])
         self.assertEqual(sb.dag_status(a), 'completed')
-        self.assertIsNone(sb.current_node('one'), 'a node was picked for an inactive line')
-        self.assertEqual(sb.cycle('one')['status'], 'inactive',
-                         'the tool wrote a cycle status the human owns')
-        self.assertEqual(sb.current_node('other'), tail, 'the other line was disturbed')
-        self.assertNotIn('hold', ' '.join(settled.get('did', [])))
-        self.assertNotIn('cycle status', ' '.join(settled.get('did', [])))
-        self.assertNotEqual(before, sb.state(), 'only the accounting should have moved')
+        self.assertNotIn('parked', settled, 'the settle carried the old park flag')
+        self.assertIsNone(sb.current_node(), 'the gate settle pinned a successor')
+        self.assertNotIn('status', sb.cycle(), 'the record grew a status word')
 
-    def test_an_advance_cannot_pry_an_inactive_line_open(self):
-        """`advance` on a line that is not in service claims nothing and opens nothing: the only
-        command that resumes a line is the human's, and it is named."""
-        sb, a, bridge, tail = self.two_lines()
-        self.deliver(sb, 'one', a)
-        sb.set_cycle_status('one', 'inactive')
+        named = sb.plan('cyc')
+        self.assertEqual(named['action'], 'stop_pipeline')
+        self.assertIn('dag approve', named['reason'])
+        self.assertNotIn('commands', named, 'a preview hands the caller a runbook')
 
-        receipt = sb.advance('one')
+        bare = sb.plan()
+        self.assertEqual(bare['action'], 'ask_user')
+        self.assertIn('no cycle is running', bare['question'])
+        self.assertIn('sw advance --cycle cyc', bare['hint'])
+
+    def test_an_approval_clears_the_gate_and_the_line_picks_again(self):
+        """`sw dag approve` is the whole of the human's answer at a checkpoint gate: after it, the
+        same named plan that stood behind the gate picks the work it was holding back."""
+        sb, a, bridge, _ = self.gated_line()
+        self.assertEqual('stop_pipeline', sb.plan('cyc')['action'], 'the gate did not stand')
+
+        self.approve(sb, a)
+
+        action = sb.plan('cyc')
+        self.assertEqual(action['action'], 'open_node', action)
+        self.assertEqual([bridge], action['nodes'])
+        self.assertNotIn('status', sb.cycle(), 'clearing a gate wrote a word on the record')
+
+    def test_an_advance_at_the_gate_claims_and_opens_nothing(self):
+        """`advance` on a gated line is the stop read again: nothing pinned, no session, and the
+        reason names the one move that clears it."""
+        sb, a, bridge, _ = self.gated_line()
+
+        receipt = sb.advance('cyc')
 
         self.assertEqual(receipt['pinned'], [])
-        self.assertEqual(receipt['spawned'], [], 'a session was started for an inactive line')
-        self.assertFalse(receipt['parked'])
-        self.assertEqual(receipt['plan']['action'], 'ask_user')
-        self.assertIn('cycle status one active', receipt['plan']['hint'])
-        self.assertEqual(sb.cycle('one')['status'], 'inactive')
-        self.assertEqual(sb.current_node('one'), a)
+        self.assertEqual(receipt['spawned'], [], 'a session was started behind a gate')
+        self.assertEqual(receipt['plan']['action'], 'stop_pipeline')
+        self.assertIn('dag approve', receipt['plan']['reason'])
+        self.assertIsNone(sb.current_node('cyc'))
+        self.assertNotIn('status', sb.cycle())
 
-    def test_a_settle_on_an_inactive_line_does_not_open_the_node_it_holds(self):
-        """A name a human typed must not be swallowed in silence: a line that is not in service is
-        never handed a successor, and the reason has to name the node that lost out."""
-        sb, a, bridge, tail = self.two_lines()
-        self.deliver(sb, 'one', a)
-        sb.set_cycle_status('one', 'inactive')
+    def test_the_derived_state_is_read_off_the_records(self):
+        """running / waiting / idle are readings (`cycle_derived_state`), not cells: the same record
+        reads differently as its hand and the graph move, and no write marks the change."""
+        sb, a, bridge, _ = self.gated_line()
+        nodes = sb.dag()['nodes']
 
-        settled, proc = sb.settle_cli(a)
+        self.assertEqual('waiting', pipeline.cycle_derived_state(sb.cycle(), nodes))
 
-        self.assertEqual(proc.returncode, 0, proc.stderr)
-        self.assertIsNone(sb.current_node('one'), f'{bridge} was opened anyway')
-        self.assertIn(a[:8], settled['note'])
-        self.assertEqual(sb.cycle('one')['status'], 'inactive')
+        self.approve(sb, a)
+        self.assertEqual('idle', pipeline.cycle_derived_state(sb.cycle(), sb.dag()['nodes']))
 
-    def test_a_plan_aimed_at_an_inactive_line_neither_picks_nor_dispatches(self):
-        """A driven plan does not touch a line that is not active -- whether or not another line is
-        running.
+        sb.hold(bridge)
+        self.assertEqual('running', pipeline.cycle_derived_state(sb.cycle(), sb.dag()['nodes']))
 
-        The judgement rides on this line's own status: another line may be running, and a stopped
-        line is still not picked from and not dispatched -- the human never put it to work.
-        """
-        sb, a, bridge, tail = self.two_lines()
-        sb.set_cycle_status('one', 'inactive')
-        before = sb.state()
-
-        aimed = sb.plan('one')
-        self.assertEqual(aimed['action'], 'ask_user')
-        self.assertIn('not active', aimed['question'])
-        self.assertIn('cycle status one active', aimed['hint'])
-        self.assertEqual(sb.state(), before, 'a driven plan wrote something')
-
-        # the same refusal through the shipped process, which is where the flag is spelled
-        cli_action, proc = sb.plan_cli('--cycle', 'one')
-        self.assertEqual(proc.returncode, 0, proc.stderr)
-        self.assertEqual(cli_action['action'], 'ask_user')
-        self.assertIn('cycle status one active', cli_action['hint'])
-        self.assertEqual(sb.state(), before)
-        self.assertFalse(cli_action.get('commands'))
-
-        # The other line is still in service, and a bare `plan` reads THAT one -- the parked line
-        # stays exactly as the human left it.
-        bare = sb.plan()
-        self.assertNotEqual(bare['action'], 'ask_user')
-        self.assertEqual(bare['cycle'], 'other')
-        self.assertEqual(sb.current_node('one'), a, 'the parked line moved')
-        self.assertEqual(sb.current_node('other'), tail)
-
-    def test_a_bare_plan_with_every_line_out_of_service_names_the_way_back(self):
-        """With no line in service at all, the answer must not be "no cycle": the lines are right
-        there, stopped, and possibly still pinned on a node."""
-        sb, a, bridge, tail = self.two_lines()
-        sb.set_cycle_status('one', 'inactive')
-        sb.set_cycle_status('other', 'inactive')
+    def test_a_bare_plan_with_two_lines_running_asks_which_one(self):
+        """Several lines holding nodes: a bare call cannot pick one, and the ask names them."""
+        sb, a, bridge, tail = two_lines(self.make())
 
         action = sb.plan()
 
         self.assertEqual(action['action'], 'ask_user')
         self.assertEqual(sorted(action['candidates']), ['one', 'other'])
-        self.assertIn('cycle status', action['hint'])
-        self.assertEqual(sb.cycle('other')['status'], 'inactive')
+        self.assertIn('several cycles are running', action['question'])
+
+    def test_an_idle_line_is_asked_bare_and_answers_when_named(self):
+        """A line holding nothing and standing behind no gate is idle: a bare plan says no line is
+        running and names it; the same line, named, answers with the ready-set stop."""
+        sb = self.make()
+        sb.add_node(NODE, 'UI design', mode='auto')
+        sb.start_cycle()
+        sb.write_signal('cyc', NODE, 'completed', 'done')
+        sb.settle(NODE)
+        self.assertNotIn('status', sb.cycle())
+
+        bare = sb.plan()
+        self.assertEqual('ask_user', bare['action'])
+        self.assertIn('no cycle is running', bare['question'])
+
+        named = sb.plan('cyc')
+        self.assertEqual('stop_pipeline', named['action'])
+        self.assertEqual('the DAG has no ready node left', named['reason'])
+        self.assertNotIn('commands', named, 'a preview hands the caller a runbook')
 
 
 class TestContract(Base):
@@ -500,12 +517,13 @@ class TestContract(Base):
             self.assertNotEqual(before, after, action)
 
     def test_the_snapshot_answers_one_shape(self):
-        """`_snapshot` answers one shape: on disk or off it, all three slots are there and mean the
-        same thing.
+        """`_snapshot` answers one shape: on disk or off it, both slots are there and mean the same
+        thing.
 
-        The contract run reads it by `[0]` / `[1]` for what it writes into `progress`; with the
-        meanings shifted in the other shape, the absent-line run would read something else -- with
-        no line on disk every slot answers "nothing".
+        The contract run reads it by position for what it writes into `progress`; with the meanings
+        shifted in the other shape, the absent-line run would read something else -- with no line on
+        disk every slot answers "nothing". A line's own record has no third movable cell: a stop
+        writes nothing, so the snapshot is the hand and the path and nothing else.
         """
         sb = self.make()
         sb.add_node(NODE, 'UI design', mode='auto')
@@ -514,9 +532,9 @@ class TestContract(Base):
         on_disk = pipeline._snapshot(sb.root, 'cyc')
         absent = pipeline._snapshot(sb.root, 'no-such-cycle')
 
-        self.assertEqual(3, len(on_disk))
+        self.assertEqual(2, len(on_disk))
         self.assertEqual(len(on_disk), len(absent), '_snapshot\'s two paths do not answer one shape')
-        self.assertEqual((None, None, None), absent)
+        self.assertEqual((None, None), absent)
 
     def test_the_fast_path_and_the_cli_agree(self):
         """The in-process path and the shipped processes produce the same project.
@@ -792,22 +810,25 @@ class TestTheInsertionActionShape(Base):
         there is -- and the walk stops there and answers `insert_node`: the caller commits and
         pushes, and the step after it picks and dispatches. One plugin answers with one node, so the
         graph never grows by a burst from it.
+
+        The line is named here (`--cycle`): a line holding nothing is idle, and a bare plan would
+        ask instead of reading the pick -- naming it is the caller saying which line to read.
         """
         sb = self.make()
         sb.add_node(NODE, 'Write code A', mode='auto', tags=['coding'])
         sb.create_cycle('cyc', tags=['coding'])
         self.fixture(sb, timing='pick')
 
-        planned = sb.plan()
+        planned = sb.plan('cyc')
 
         self.assertEqual('insert_node', planned['action'], planned)
         self.assertNotIn('prompt', planned, 'an insertion is not a dispatch')
         self.assertNotIn('prompt_text', planned)
         self.assertEqual([], sb.holding_ids(), 'the pick pinned a node before the insertion landed')
-        self.assertEqual('active', sb.cycle()['status'])
+        self.assertNotIn('status', sb.cycle(), 'the record grew a status word')
         self.assertEqual(1, len(sb.dag()['nodes']), 'plan wrote the node it only promised')
 
-        walked = sb.advance()
+        walked = sb.advance('cyc')
 
         self.assertEqual(1, len(walked['inserted']),
                          f'a bare advance did not land the insertion itself: {walked}')
@@ -824,7 +845,7 @@ class TestTheInsertionActionShape(Base):
         self.assertFalse((sb.root / '.superworker' / 'meta' / 'launch' / 'cyc' / made[0]).exists(),
                          'an insertion opened a session')
 
-        dispatched = sb.advance()['plan']
+        dispatched = sb.advance('cyc')['plan']
 
         self.assertEqual('dispatch', dispatched['action'], dispatched)
         self.assertIn(dispatched['node_id'], (NODE, made[0]),

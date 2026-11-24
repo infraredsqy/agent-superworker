@@ -90,8 +90,9 @@ def seed_pool(sb, *issues) -> None:
 
 
 def pool_ids(sb) -> list:
-    """The ids the pool holds right now, read off the tool's own listing."""
-    out = _run_proc(sb.root, [ISSUE_MANAGE, 'list', '--brief']).stdout
+    """The ids the pool holds right now, read off the tool's own listing (`--all`: the whole
+    account, settled rows included -- this is a store inventory, not the debt view)."""
+    out = _run_proc(sb.root, [ISSUE_MANAGE, 'list', '--brief', '--all']).stdout
     return [item['id'] for item in json.loads(out or '[]')]
 
 
@@ -381,7 +382,7 @@ class ChannelCases:
         configured_action = configured.settle(NODE)
 
         self.assertEqual(control_action['action'], 'settle')
-        self.assertFalse(control_action['parked'])
+        self.assertNotIn('parked', control_action, 'a settle is a record, never a stop')
         self.assertFalse(control_action.get('insertions'), 'nothing crossed, nothing inserted')
         self.assertEqual(normalise(control_action), normalise(configured_action),
                          'a line that is not crossed must change nothing at all')
@@ -406,9 +407,9 @@ class ChannelCases:
         action = sb.settle(NODE)
 
         self.assertEqual(action['action'], 'settle')
-        self.assertFalse(action['parked'])
+        self.assertNotIn('parked', action, 'a settle is a record, never a stop')
         self.assertFalse(action.get('insertions'), 'nothing crossed, nothing inserted')
-        self.assertEqual(sb.advance()['plan']['node_id'], NODE2,
+        self.assertEqual(sb.advance('cyc')['plan']['node_id'], NODE2,
                          'the ordinary step did not pick the node the close had')
         self.assertEqual(len(sb.dag()['nodes']), 2)
 
@@ -420,9 +421,9 @@ class ChannelCases:
         action = sb.settle(NODE)
 
         self.assertEqual(action['action'], 'settle')
-        self.assertFalse(action['parked'])
+        self.assertNotIn('parked', action, 'a settle is a record, never a stop')
         self.assertFalse(action.get('insertions'), 'nothing crossed, nothing inserted')
-        self.assertEqual(sb.advance()['plan']['node_id'], NODE2,
+        self.assertEqual(sb.advance('cyc')['plan']['node_id'], NODE2,
                          'the ordinary step did not pick the node the close had')
         self.assertEqual(sb.current_node(), NODE2)
         self.assertEqual(len(sb.dag()['nodes']), 2, 'nothing crossed, nothing inserted')
@@ -471,7 +472,7 @@ class ChannelCases:
         self.assertNotIn('prompt', action)
         self.assertNotIn('prompt_text', action)
         self.assertEqual(sb.holding_ids(), [], 'an insertion must not pin a node')
-        self.assertEqual(sb.cycle()['status'], 'active', 'an insertion must not park the line')
+        self.assertNotIn('status', sb.cycle(), 'an insertion writes nothing on the line')
 
     def test_an_insertion_opens_no_session(self):
         """The whole difference from a dispatch, read off the disk: no prompt file, no started stamp.
@@ -553,7 +554,7 @@ class ChannelCases:
         self.assertEqual(nodes[keep]['status'], 'todo')
         self.assertEqual(sb.holding_ids(), [],
                          'a settle claims nothing -- the fill is the next advance step')
-        claimed = sb.advance()['pinned']
+        claimed = sb.advance('cyc')['pinned']
         self.assertIn(keep, claimed, 'the rest of the fill is in the ranking the advance reads')
         self.assertEqual(nodes[deferred[0]]['status'], 'todo',
                          'the node the insertion deferred still waits in the graph')
@@ -641,7 +642,7 @@ class ChannelCases:
         inserted = sb.settle(NODE)
         made = inserted['inserted_node']
 
-        again = sb.advance()['plan']
+        again = sb.advance('cyc')['plan']
 
         self.assertEqual(again['action'], 'dispatch')
         self.assertEqual(again['node_id'], made)
@@ -713,9 +714,9 @@ class SwitchCases:
     def assert_not_inserted(self, sb, action):
         """Not inserted: the close walks its original pick as usual, and the graph grows nothing."""
         self.assertEqual(action['action'], 'settle')
-        self.assertFalse(action['parked'])
+        self.assertNotIn('parked', action, 'a settle is a record, never a stop')
         self.assertFalse(action.get('insertions'), 'nothing crossed, nothing inserted')
-        self.assertEqual(sb.advance()['plan']['node_id'], NODE2,
+        self.assertEqual(sb.advance('cyc')['plan']['node_id'], NODE2,
                          'the ordinary step did not pick the node the close had')
         self.assertEqual(sb.current_node(), NODE2)
         self.assertEqual(sb.path_nodes(), [NODE])
@@ -772,7 +773,7 @@ class SwitchCases:
         self.assert_not_inserted(sb, sb.settle(NODE))
 
     def test_the_cycle_layer_can_turn_it_off(self):
-        """The line is a layer of its own: `cycle policy cyc <knob> off` shuts this line only, and the
+        """The line is a layer of its own: `config set <knob> off --cycle cyc` shuts this line only, and the
         close reads it before the project layer."""
         sb = self.crossed_line(layer='cycle', value='off')
 
@@ -853,7 +854,7 @@ class ThresholdCases:
         sb.add_node(NODE, 'Write code A', mode='auto', tags=['coding'])
         sb.add_node(NODE2, 'Write code B', mode='auto', tags=['coding'], deps=[NODE])
         sb.start_cycle(tags=['coding'])
-        set_config(sb, self.DEBT.line, self.DEBT.at)     # the project layer, not `cycle policy`
+        set_config(sb, self.DEBT.line, self.DEBT.at)     # the project layer, not the line's own
         sb.advance()['plan']
         self.DEBT.report(sb, NODE, self.DEBT.over)
 
@@ -924,9 +925,9 @@ class ScopeCases:
         action = sb.settle(NODE)
 
         self.assertEqual(action['action'], 'settle')
-        self.assertFalse(action['parked'])
+        self.assertNotIn('parked', action, 'a settle is a record, never a stop')
         self.assertFalse(action.get('insertions'), 'nothing crossed, nothing inserted')
-        self.assertEqual(sb.advance()['plan']['node_id'], NODE2,
+        self.assertEqual(sb.advance('cyc')['plan']['node_id'], NODE2,
                          'the ordinary step did not pick the node the close had')
         self.assertEqual(len(sb.dag()['nodes']), 2)
 
@@ -1041,14 +1042,15 @@ class DedupCases:
 
         # the next dispatch is what pins it; then its own close reports another over-the-line number:
         # no second insert, and the close walks on.
-        sb.advance()['plan']
+        sb.advance('cyc')['plan']
         self.assertEqual(sb.holding_ids(), [made])
         self.DEBT.report(sb, made, self.DEBT.over)
         second = sb.settle(made)
         self.assertEqual(second['action'], 'settle')
-        self.assertFalse(second['parked'])
+        self.assertNotIn('parked', second, 'a settle is a record, never a stop')
         self.assertEqual(len(sb.dag()['nodes']), 3, 'a second debt node was inserted')
-        self.assertEqual(sb.advance()['pinned'], [NODE2], 'the deferred pick still came next')
+        self.assertEqual(sb.advance('cyc')['pinned'], [NODE2],
+                         'the deferred pick still came next')
 
     def test_a_finished_debt_node_frees_the_metric_again(self):
         """The debt node is delivered (`completed`) with the number back under the line, and the debt
@@ -1070,7 +1072,7 @@ class DedupCases:
 
         # the debt node ran and repaid the debt -> its work is delivered and this metric is
         # insertable again
-        sb.advance()['plan']                                  # the dispatch that pins what the insertion created
+        sb.advance('cyc')['plan']                             # the dispatch that pins what the insertion created
         self.assertEqual(sb.holding_ids(), [made])
         self.DEBT.report(sb, made, self.DEBT.under)
         sb.settle(made)
@@ -1362,7 +1364,7 @@ class TestTheTwoLinesInOneClose(Base):
         self.assertEqual('completed', nodes[NODE]['status'])
         self.assertEqual([], sb.holding_ids())
 
-        again = sb.advance()['plan']
+        again = sb.advance('cyc')['plan']
 
         self.assertEqual(again['action'], 'dispatch', 'the line stopped where it always went on')
         self.assertEqual(again['node_id'], made[0])

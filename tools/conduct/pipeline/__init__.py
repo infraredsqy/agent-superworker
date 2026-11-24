@@ -57,7 +57,7 @@ __all__ = [
 
     # store: the read layer, and the door to the session notes under `.superworker/meta/sessions/`
     'ledger_dir', 'meta_dir', 'load_state', 'load_signal', 'load_dag',
-    'active_cycles', 'find_cycle', 'cycle_path',
+    'running_cycles', 'find_cycle', 'cycle_path',
     'POLICY_DEFAULTS', 'POLICY_VALUES', 'POLICY_NUMBERS', 'POLICY_COUNTS',
     'POLICY_WORDS', 'POLICY_WORD_CHOICES', 'cycle_policy',
     '_holding_of', '_holding_ids',
@@ -72,8 +72,8 @@ __all__ = [
     'Context', 'insertions', 'gates', 'registry', 'PLUGIN_REGISTRY_PY',
 
     # instruct: the account, and the scope judgement
-    'instruction_is_live', 'SCOPES', 'DEFAULT_SCOPE', 'entry_scope',
-    'scope_binding', '_scope_facts', 'instruction_in_scope',
+    'instruction_is_live', 'SCOPES', 'RETIRED_SCOPES', 'DEFAULT_SCOPE', 'entry_scope',
+    'instruction_is_retired', 'scope_binding', '_scope_facts', 'instruction_in_scope',
 
     # nodes: the ready set, the tag filter, the pick
     'dag_ready_nodes', 'node_in_tag_scope', 'tag_blocked_lines', 'cross_line_reason',
@@ -94,8 +94,9 @@ __all__ = [
     '_retry_wait', '_sessions_wait', '_close_commands', '_stop_action', 'render_action',
     'render_advance',
 
-    # planner: plan() and one node's closing reading
-    'stop_criterion', 'plan', '_settle_plan', '_settle_action', '_named_node_outside_scope',
+    # planner: plan() and one node's closing reading, plus the two derived line readings
+    'stop_criterion', 'line_stop_gate', 'cycle_derived_state', 'plan',
+    '_settle_plan', '_settle_action', '_named_node_outside_scope',
 
     # writer: apply(), and the three words built on it
     '_snapshot', 'resolve_spawner', 'spawn_session', 'clean_launch_dir',

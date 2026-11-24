@@ -12,11 +12,12 @@ reads.
 
 Not every knob takes every layer: a core setting is how this project or this machine behaves (the
 project and global layers), while a knob a plugin declares walks the whole chain. A write into a
-layer the knob does not take is refused here, naming the layers it does take. And four names are
-not settings at all -- `parallel`, `when_shelved`, `stop_after_nodes` and `spawner` live on the line
-record, whose writer
-is `sw cycle policy`: this command does not know them, and saying so here is what keeps a value
-nothing reads out of a config file.
+layer the knob does not take is refused here, naming the layers it does take. The line's own knobs
+(`when_shelved` / `parallel` / `stop_after_nodes` / `model` / `spawner`) are the mirror image: they
+take the cycle layer only, and this command is their one door -- `config set <key> <value> --cycle
+<line>` writes them onto the line record (through the cycle record's own writer), and a wide write
+of one of them is refused, because a value in a project or a global file would be a setting nothing
+reads.
 
 The two *file* override layers are written here: the project layer (`<project>/.superworker/config.json`,
 written by `init` as an empty object) and the global layer (`~/.superworker/config.json`, which nobody
@@ -192,8 +193,28 @@ def cmd_config_list(project: str | None = None, cycle=None, node: str | None = N
 
 
 def cmd_config_get(key: str, project: str | None = None, cycle=None, node: str | None = None) -> None:
-    """It prints the value alone: this one line is what a caller (a skill, a script) gets."""
-    print(_shown(resolve_config(project, cycle, node)[key]))
+    """It prints the value alone: this one line is what a caller (a skill, a script) gets.
+
+    A knob whose narrowest layer is a record (`cycle` / `node`) cannot be read without naming that
+    record: a wide reading of it is a value nothing would ever be in force from (`resolve` leaves
+    it out of a wide reading for exactly that reason), so this refuses and says what is missing
+    instead of printing `-`. A knob that takes a wide layer answers from it, whatever else it also
+    takes.
+    """
+    spec = knobs.specs().get(key)
+    if spec is not None and not cycle and not node:
+        allowed = set(knobs.layers_of(spec))
+        if not allowed & {'project', 'global'}:
+            narrow = 'cycle' if 'cycle' in allowed else 'node'
+            print(f'Error: {key} takes the {narrow} layer only -- name the record to read it on '
+                  f'(sw config get {key} --{narrow} <id>)', file=sys.stderr)
+            sys.exit(1)
+    effective = resolve_config(project, cycle, node)
+    if key not in effective:
+        print(f'Error: unknown key {key!r}; configurable: {", ".join(sorted(knobs.specs()))}',
+              file=sys.stderr)
+        sys.exit(1)
+    print(_shown(effective[key]))
 
 
 def cmd_config_set(key: str, value: str, layer: str = 'project', project: str | None = None,

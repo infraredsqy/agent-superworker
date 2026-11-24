@@ -60,10 +60,13 @@ class TestCLIEntryPoints(Base):
             self.assertIn('unrecognized arguments', refused.stderr)
             self.assertEqual(sb.path(), [])               # every refusal closed nothing
 
-        settled = self.cli(sb, 'settle', waiting['node_id'], '--json')
-        self.assertEqual(settled.returncode, 0, settled.stderr)
-        self.assertEqual(json.loads(settled.stdout)['action'], 'settle')
-        self.assertEqual(sb.cycle()['status'], 'inactive')
+        settled = json.loads(self.cli(sb, 'settle', waiting['node_id'], '--json').stdout)
+        self.assertEqual(settled['action'], 'settle')
+        self.assertNotIn('parked', settled, 'the settle carried the old park flag')
+        self.assertEqual('the graph has no ready node left', settled['note'],
+                         'the round ended on the ready set, and the note says so')
+        self.assertNotIn('status', sb.cycle(), 'the record carries no status word')
+        self.assertIsNone(sb.current_node())
 
     def test_hold_and_cycle_close_are_the_two_state_commands(self):
         """The CLI surface that claims a node and then closes it: `hold`, `cycle close`.
@@ -99,20 +102,26 @@ class TestCLIEntryPoints(Base):
         self.assertIn('action: dispatch', proc.stdout)
         self.assertIn(NODE, proc.stdout)
 
-    def test_the_rendered_ask_names_the_way_back_into_service(self):
-        """A question with no visible answer is a dead end: the resume command lives in `hint`, so
-        the rendering has to print it -- the reader who is not using `--json` is the one who needs it.
+    def test_the_rendered_ask_names_the_way_on(self):
+        """A question with no visible answer is a dead end: the way on lives in `hint`, so the
+        rendering has to print it -- the reader who is not using `--json` is the one who needs it.
+
+        A line holding nothing is idle, and a bare plan says so and names the line: naming it
+        (`--cycle`) is what makes the plan say why it stands still.
         """
         sb = self.make(cli=True)
         sb.add_node(NODE, 'UI design', mode='auto')
         sb.start_cycle()
-        sb._tool('cycle', 'status', 'cyc', 'inactive')
+        waiting = finish_node(sb)
+        settled = self.cli(sb, 'settle', waiting['node_id'])
+        self.assertEqual(settled.returncode, 0, settled.stderr)
 
-        proc = self.cli(sb, 'plan', '--cycle', 'cyc')
+        proc = self.cli(sb, 'plan')
 
         self.assertEqual(proc.returncode, 0, proc.stderr)
         self.assertIn('action: ask_user', proc.stdout)
-        self.assertIn('cycle status cyc active', proc.stdout)
+        self.assertIn('no cycle is running', proc.stdout)
+        self.assertIn('advance --cycle cyc', proc.stdout)
 
     def test_the_rendered_output_carries_what_needs_a_human(self):
         """The `attention` list has to survive the non-`--json` path too.
@@ -158,29 +167,36 @@ class TestCLIEntryPoints(Base):
         self.assertIn('signal: completed', after.stdout)
 
     def test_the_line_readings_carry_the_tag_scope(self):
-        """`cycle list` / `cycle current` print each line's tags.
+        """`cycle list` / `cycle current` print each line's tags beside its derived state.
 
-        Which nodes a line can pick is the one fact a human needs before putting a parked line
-        back in service, and both readings must answer it -- especially for a line that is out of
-        service, which is exactly the one a handoff decision is about.
+        Which nodes a line can pick is the one fact a human needs before clearing the gate it waits
+        at, and both readings must answer it -- especially for a waiting line, which is exactly the
+        one a handoff decision is about. The state word is derived (`running` / `waiting`), never
+        stored: the same line reads `running` in its hand and `waiting` behind its gate.
         """
         sb = self.make(cli=True)
-        sb.add_node(NODE, 'UI design', mode='auto', tags=['coding'])
+        sb.add_node(NODE, 'UI design', mode='checkpoint', tags=['coding'])
         sb.start_cycle(tags='coding,art')
 
         listed = self.cli(sb, 'cycle', 'list')
         self.assertEqual(listed.returncode, 0, listed.stderr)
         self.assertIn('coding,art', listed.stdout)
+        self.assertIn('running', listed.stdout)
 
         current = self.cli(sb, 'cycle', 'current')
-        self.assertIn('[active]', current.stdout)
+        self.assertIn('[running]', current.stdout)
         self.assertIn('tags: coding,art', current.stdout)
 
-        sb.set_cycle_status('cyc', 'inactive')
-        parked = self.cli(sb, 'cycle', 'current')
-        self.assertIn('[inactive]', parked.stdout)
-        self.assertIn('tags: coding,art', parked.stdout,
-                      'a parked line is exactly the one whose scope a human must read')
+        waiting = finish_node(sb)
+        settled = self.cli(sb, 'settle', waiting['node_id'])
+        self.assertEqual(settled.returncode, 0, settled.stderr)
+
+        held_back = self.cli(sb, 'cycle', 'current')
+        self.assertIn('[waiting]', held_back.stdout)
+        self.assertIn('tags: coding,art', held_back.stdout,
+                      'a waiting line is exactly the one whose scope a human must read')
+        listed_again = self.cli(sb, 'cycle', 'list')
+        self.assertIn('waiting', listed_again.stdout)
 
     def test_plan_help_documents_the_surface(self):
         proc = run_argv([STATE_MANAGE, 'plan', '--help'], check=False)

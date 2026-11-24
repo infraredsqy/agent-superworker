@@ -48,7 +48,8 @@ class TestStartCycle(Base):
         sb.start_cycle()
 
         self.assertEqual(sb.current_node(), NODE)
-        self.assertEqual(sb.cycle()['status'], 'active')
+        self.assertNotIn('status', sb.cycle(),
+                         'a line is running while it holds a node; the record keeps no status word')
 
     def test_start_cycle_refuses_an_empty_graph(self):
         sb = self.make()
@@ -61,13 +62,14 @@ class TestStartCycle(Base):
     def test_a_cycle_with_no_node_in_hand_takes_the_top_ready_row(self):
         """Several ready rows do not stop the line: the ranking decides alone at every close
         (`pick_node` takes the top row), and the line's first pick takes the same row. Naming one is
-        a human's move (`--node`, `cycle hold`), not a question asked here."""
+        a human's move (`--node`, `cycle hold`), not a question asked here. A created line holds no
+        node, so a bare reading cannot tell which line is asking -- the case names it."""
         sb = self.make()
         sb.add_node(NODE, 'UI design', mode='auto')
         sb.add_node(NODE2, 'another line', mode='auto')
         sb.create_cycle(cycle_id='cyc')
 
-        action = sb.plan()
+        action = sb.plan('cyc')
         self.assertEqual(action['action'], 'open_node')
         self.assertEqual(action['node_id'], NODE)
 
@@ -168,7 +170,6 @@ class TestNodeTags(Base):
         closed = sb.settle(waiting['node_id'])
 
         self.assertEqual(closed['action'], 'settle')
-        self.assertTrue(closed['parked'], 'the plan stopped and the settle had to park the line')
         reason = closed['note']
         self.assertIn('Write copy', reason)                 # which node is ready
         self.assertIn(self.W, reason)
@@ -178,22 +179,22 @@ class TestNodeTags(Base):
         self.assertNotIn('--launch-mode', reason, 'the deleted lever is back in the suggested command')
         self.assertNotIn('the graph has no ready node left', reason)
 
-        # Being blocked is not the same as an unmet dependency: no status, no dependency edge and
-        # not one shelved node moved.
+        # Being blocked is not the same as an unmet dependency: no node status, no dependency edge
+        # and not one shelved node moved.
         self.assertEqual(sb.dag_status(self.W), 'todo')
         self.assertEqual(sb.node(self.W)['dependencies'], [self.K])
-        # Stopping is one sentence: inactive. This line's work is done and the other line still has
-        # someone waiting to start -- and "there is work left" is not written into a line's status
-        # (a graph grows, and whether a stopped line should run on is a human's call), so this stop
-        # is inactive too, and the way onto that line is the command the reason gives, typed for
-        # real.
-        self.assertEqual(sb.cycle()['status'], 'inactive')
-        # The way onto that line, the command the reason gives, typed for real: with no --force it
-        # has to work. `check=True` means a refusal raises right there, so the two assertions below
-        # holding means this one passed.
+        # Stopping writes nothing: the stop is a reading, and this line's record carries no word
+        # about it. The line holds no node and no gate stands, so it reads idle -- and the way
+        # onto it is a line of its own, the command the reason gives.
+        self.assertNotIn('status', sb.cycle())
+        self.assertEqual('idle', pipeline.cycle_derived_state(sb.cycle(), sb.dag()['nodes']))
+        # The way onto that other line, the command the reason gives, typed for real: a second line
+        # is legal now, so the call has to just work. `check=True` means a refusal raises right
+        # there, so the assertions below holding means this one passed.
         sb.start_cycle('other', title='another line', tags=['writing'])
-        self.assertEqual(sb.cycle('other')['status'], 'active')
         self.assertEqual(sb.cycle('other')['tags'], ['writing'])
+        self.assertEqual(sb.current_node('other'), self.W,
+                         'the new line pinned the node its own filter set ranks first')
         self.assertEqual(waiting['node_id'], node)
 
     def test_the_second_pick_path_says_the_same_thing(self):
@@ -220,10 +221,11 @@ class TestNodeTags(Base):
         # the second entry reads the same graph and the same filter: the settle recorded the step
         # and claimed nothing, so the next advance is where the freed slot is filled. Which node that
         # is comes from the one ranking both entries share -- read here through the pipeline's own
-        # reading, so the case pins "the two agree" without restating the scores.
+        # reading, so the case pins "the two agree" without restating the scores. The line holds no
+        # node now, so a bare call cannot tell which line is asking: the advance names it.
         self.assertIsNone(sb.current_node(), 'the settle claims nothing')
         top = [n['id'] for n in pipeline.ranked_ready_nodes(sb.root, limit=1, tags=['coding'])]
-        claimed = sb.advance()['pinned']
+        claimed = sb.advance('cyc')['pinned']
         self.assertEqual(claimed, top, 'the advance claims the head of the ranking the plan reads')
         self.assertEqual([n['id'] for n in pipeline.tag_blocked_ready_nodes(sb.root, ['coding'])], [])
         self.assertEqual(sb.dag_status(self.P), 'completed')
@@ -240,10 +242,12 @@ class TestNodeTags(Base):
         action = sb.settle(self.K)
 
         self.assertEqual(action['action'], 'settle')
-        self.assertTrue(action['parked'])
         self.assertIn('the graph has no ready node left', action['note'])
         self.assertNotIn('tag', action['note'])
-        self.assertEqual(sb.cycle()['status'], 'inactive')
+        # The stop itself is written nowhere: the line holds no node and no gate stands behind it,
+        # so the derived reading is idle.
+        self.assertNotIn('status', sb.cycle())
+        self.assertEqual('idle', pipeline.cycle_derived_state(sb.cycle(), sb.dag()['nodes']))
 
     def test_an_untagged_cycle_picks_what_it_always_picked(self):
         """An empty filter set makes a cycle byte-for-byte what it was before this plugin: the
@@ -318,10 +322,14 @@ class TestNodeTags(Base):
 
         picked = [node for node, _ in driver.dispatched]
         self.assertEqual(picked, [a, b])
-        self.assertEqual(terminal['action'], 'settle')
-        self.assertTrue(terminal['parked'])
-        self.assertIn(self.W, terminal['note'])
+        # The walk ends at the plan's stop: the settle that closed `b` left the line with no node
+        # in hand, and the next reading says stop -- naming the line whose nodes are ready and the
+        # command that opens it. A stop writes nothing: no status, no gate, just the note.
+        self.assertEqual(terminal['action'], 'stop_pipeline')
+        self.assertIn(self.W, terminal['reason'])
+        self.assertNotIn('status', sb.cycle())
         self.assertEqual(sb.cycle()['tags'], ['coding'])
+        self.assertEqual('idle', pipeline.cycle_derived_state(sb.cycle(), sb.dag()['nodes']))
 
     def test_start_cycle_tags_reach_the_pick_and_the_record(self):
         """`--tags` has to reach the pick and stay in the cycle record.
@@ -365,7 +373,7 @@ class TestNodeTags(Base):
         sb = self.make()
         sb.add_node(self.W, 'Write copy', mode='auto', tags=['writing'])
 
-        sb._tool('cycle', 'create', 'img', '--tags', 'art', '--force', cli=True)
+        sb._tool('cycle', 'create', 'img', '--tags', 'art', cli=True)
 
         self.assertEqual(sb.cycle('img')['tags'], ['art'])
 
@@ -481,30 +489,38 @@ class TestCycleSelection(Base):
         self.assertEqual(action['action'], 'ask_user')
         self.assertEqual(action['requested'], 'nope')
 
-    def test_two_active_cycles_asks(self):
-        """The planner asks about two active cycles -- a state `cycle create` refuses to create
-        without `--force`. Forged with `--force`, because the planner still has to answer for a
-        machine that already has two, and `ask_user` is the answer: an unattended run cannot pick."""
+    def test_two_running_cycles_asks(self):
+        """The planner asks about two running cycles -- two lines each holding a node. `cycle
+        create` no longer refuses a second line, so the state arises by a plain `cycle start` on a
+        graph with two ready nodes, and `ask_user` is the answer: an unattended run cannot pick."""
         sb = self.make()
-        sb.create_cycle('one')
-        sb.create_cycle('two', force=True)
+        sb.add_node(NODE, 'UI design', mode='auto')
+        sb.add_node(NODE2, 'another line', mode='auto')
+        sb.start_cycle('one')
+        sb.start_cycle('two')
+
+        self.assertEqual([NODE, NODE2], sorted([sb.current_node('one'), sb.current_node('two')]),
+                         'the fixture needs both lines holding a node')
         action = sb.plan()
         self.assertEqual(action['action'], 'ask_user')
         self.assertEqual(sorted(action['candidates']), ['one', 'two'])
 
-    def test_a_line_out_of_service_is_asked_about_not_silently_restarted(self):
-        """Taking a line out of service is a human's decision to stop driving it; the planner hands
-        back the one command that puts it back in, and drives nothing."""
+    def test_an_idle_line_is_asked_about_not_silently_driven(self):
+        """A line that holds no node is not driven by a bare call: the plan cannot say why it is
+        idle (a stop gate standing, or nothing ready), so it names the line and the flag, and
+        drives nothing."""
         sb = self.make()
         sb.add_node(NODE, 'UI design', mode='auto')
         sb.start_cycle()
-        sb.set_cycle_status('cyc', 'inactive')
-        self.assertEqual(sb.cycle()['status'], 'inactive')
+        sb.write_signal('cyc', NODE, 'completed', 'done')
+        sb.settle(NODE)
+        self.assertEqual('idle', pipeline.cycle_derived_state(sb.cycle(), sb.dag()['nodes']))
 
-        action = sb.plan('cyc')
+        action = sb.plan()
         self.assertEqual(action['action'], 'ask_user')
-        self.assertIn('not active', action['question'])
-        self.assertIn('cycle status cyc active', action['hint'])
+        self.assertIn('no cycle is running', action['question'])
+        self.assertIn('sw advance --cycle cyc', action['hint'])
+        self.assertIsNone(sb.current_node(), 'the bare call picked nothing')
 
 
 class TestNodeWeight(Base):

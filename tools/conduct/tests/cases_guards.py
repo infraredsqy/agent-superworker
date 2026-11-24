@@ -4,11 +4,12 @@ Each of them pins one sentence that otherwise lives in prose, and each is writte
 sources rather than against a snapshot, so a rename that keeps the behaviour keeps the guard green
 and a behaviour put back the old way turns it red.
 
-  1. **The approval on a checkpoint line is written by a human action, and nothing else.** A
-     `checkpoint` node's delivery carries `approved_at`, and putting the line back in service is the
-     human's whole answer at that gate; `sw dag approve` is the other hand that says the same thing.
-     The guard walks the call chain from the one write site outwards and requires the two human doors
-     -- and no third caller anywhere in the shipped tree.
+  1. **The approval on a checkpoint node is written by a human action, and nothing else.** A
+     `checkpoint` node's delivery carries `approved_at`, and `sw dag approve` is the human's word
+     that writes it. The gate that stops a line behind an unapproved delivery is a READING
+     (`planner.line_stop_gate`, through `delivery_approved`), so the guard walks the call chain from
+     the one write site outwards and requires the two doors -- and no caller anywhere in the shipped
+     tree that could write the signature by itself.
   2. **The core names no installed plugin.** The six name groups a declaration INVENTS for itself --
      its knob keys, its readings, its claimed source names, its command words, its dedupe tags and its
      method names -- may not appear in any module of this tool outside `plugins/`. They are read off
@@ -143,27 +144,24 @@ def callers_of(record: dict, name: str) -> set:
     return {where for where, entry in record.items() if name in entry['calls']}
 
 
-# ── 1. the approval: one write site, two human doors ────────────────────────
+# ── 1. the approval: one write site, the human's word, and the reading gate ──
 
 class TestTheApprovalHasTwoHumanDoors(Base):
-    """`approved_at` is written by the two human actions, and by nothing else.
+    """`approved_at` is written by a human's word, and read by the gate that waits on it.
 
     The chain is the whole guard: one write site (`approve_delivery`), the two doors that reach it
     (`sw dag approve`'s own command, and `approve_node`, the door another tool's command comes
-    through), and the one function that reaches that second door -- the release that puts a
-    checkpoint line back in service. A third caller anywhere is the failure this rules out: a
-    checkpoint gate whose signature the pipeline can write by itself is a gate that says yes.
+    through -- nothing shipped calls it any more: the line-side release that used to is gone, and
+    the gate that stops a line is a reading, not a writer). What is pinned is both halves: nothing
+    in the shipped tree writes the signature except through those two doors, and the only reader is
+    the gate's borrowed judgement (`delivery_approved`), so a checkpoint whose answer the pipeline
+    could write by itself is a gate that says yes.
     """
 
-    #: The write site, and the two doors the human actions come through.
+    #: The write site, and the two doors allowed to reach it.
     CHAIN = (
-        # the one write site, and the two callers allowed to reach it
         ('approve_delivery', {('dag/dag-manage.py', 'cmd_approve'),
                               ('dag/dag-manage.py', 'approve_node')}),
-        # the other tool's door, reached from the human's release and nowhere else
-        ('approve_node', {('conduct/state/cycles.py', '_approve_gate_delivery')}),
-        # the release itself: the `cycle status` command, and nowhere else
-        ('_approve_gate_delivery', {('conduct/state/cycles.py', 'cmd_cycle_status')}),
     )
 
     def test_the_approval_is_written_only_by_the_two_human_doors(self):
@@ -179,8 +177,7 @@ class TestTheApprovalHasTwoHumanDoors(Base):
                              f'{writer}() is reached from somewhere else: '
                              f'{sorted(found - allowed)}')
 
-        # And the two doors really are the two human actions: `sw dag approve`'s own command, and the
-        # `cycle status` route a human runs to put the line back in service.
+        # And the door a human types really is the `approve` word's own command.
         dag = _fresh_module('dag_parser_for_the_guard', DAG_MANAGE)._build_parser()
         verbs = next(action for action in dag._actions
                      if isinstance(action, argparse._SubParsersAction)).choices
@@ -189,34 +186,14 @@ class TestTheApprovalHasTwoHumanDoors(Base):
         self.assertEqual('cmd_approve', approve.__name__,
                          'the `approve` word no longer reaches the command this guard pins')
 
-        route = _route('cycle', 'status')
-        self.assertEqual({'cmd_cycle_status'}, _called_names(route),
-                         'the `cycle status` route no longer reaches the release')
-
-
-def _route(verb: str, sub: str):
-    """One `_ROUTES` entry's value, out of `state-manage.py`'s own source."""
-    tree = ast.parse(STATE_MANAGE.read_text(encoding='utf-8'))
-    for node in ast.walk(tree):
-        if not (isinstance(node, ast.Assign) and isinstance(node.value, ast.Dict)):
-            continue
-        if not any(isinstance(target, ast.Name) and target.id == '_ROUTES'
-                   for target in node.targets):
-            continue
-        for key, value in zip(node.value.keys, node.value.values):
-            if not isinstance(key, ast.Tuple):
-                continue
-            words = [element.value for element in key.elts
-                     if isinstance(element, ast.Constant)]
-            if words == [verb, sub]:
-                return value
-    raise AssertionError(f'`_ROUTES` has no ({verb!r}, {sub!r}) entry')
-
-
-def _called_names(expr) -> set:
-    """The plain functions one expression calls (`lambda a: cmd_x(a.id)` -> {'cmd_x'})."""
-    return {node.func.id for node in ast.walk(expr)
-            if isinstance(node, ast.Call) and isinstance(node.func, ast.Name)}
+        # The gate reads and never writes: `delivery_approved` is the graph's own judgement,
+        # borrowed by the one stop gate that waits on it -- and nowhere else.
+        self.assertEqual({('conduct/pipeline/planner.py', 'line_stop_gate')},
+                         callers_of(record, 'delivery_approved'),
+                         'the approval reading is borrowed from somewhere else')
+        self.assertEqual(set(), callers_of(record, 'approve_node'),
+                         'a shipped module reached the other tool\'s approval door: the human '
+                         'word is the only writer, and this would be a second one')
 
 
 # ── 2. the core names no plugin ────────────────────────────────────────────

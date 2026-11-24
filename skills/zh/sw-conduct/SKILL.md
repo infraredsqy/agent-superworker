@@ -89,7 +89,7 @@ spec 里有 `method: <技能名>` 一行时，read `~/.agents/skills/<名>/SKILL
 
 **验证分档**：每轮快档，节点收尾跑一次全量。两者都从项目文档取（`slow` 标记、两个入口、无档即全量，各项目形状不同），别照抄别的项目的写法；`minimal` 档就是它口径里那几条检查，**不为它造套件**；快档慢得忍不了时，那是分档或压缩的事，归测试体检那条路（跑一次 `sw doctor`，看装了哪些插件、哪个插件认这个度量、它点名的方法），别靠多跑或少跑全量来绕。报告里带实际命令、计数，`full` 档还要**套件的实际实测耗时秒数**，拿不到证据就算没跑过。
 
-spec 与项目文档都没写验证命令时，停下来请用户去 sw-route 补——那是 sw-route 的债。项目写 `minimal` 而这条线又配了一条要全量套件耗时的读数时，把矛盾报给用户，附上关掉它的命令（`cycle policy <cycle> <那个键> off`——`<那个键>` 收的是**旋钮名**，看 `sw doctor` 印的插件清单：那条读数所属的插件下面列着它声明的旋钮，一行一个，带它自己那句摘要；读数那个槽的名字不是键名，填进去会被拒）。
+spec 与项目文档都没写验证命令时，停下来请用户去 sw-route 补——那是 sw-route 的债。项目写 `minimal` 而这条线又配了一条要全量套件耗时的读数时，把矛盾报给用户，附上关掉它的命令（`config set <那个键> off --cycle <cycle>`——`<那个键>` 收的是**旋钮名**，看 `sw doctor` 印的插件清单：那条读数所属的插件下面列着它声明的旋钮，一行一个，带它自己那句摘要；读数那个槽的名字不是键名，填进去会被拒）。
 
 ### 节点 tag
 
@@ -97,12 +97,12 @@ tag 说清一个节点属于哪条线：`writing`（文案）、`coding`（代�
 
 - 图里有两条线并行时，每次开机把它钉在 cycle 上：`cycle start <slug> --tags coding,writing`。钉住之后这条 cycle 一生只在这条线里挑节点：第一个节点到最后一个节点都算。
 - 本条线做完而另一条线还有就绪节点，收尾命令会给你一句 `reason`：点名谁就绪、被哪个 tag 挡住，并附上另开一个 cycle 的命令。连它一起念给用户。
-- 过滤语义与两条 active cycle 并排时的规矩：`docs/conduct-node-tags.md`。
+- 过滤语义与几条线并排跑时的规矩：`docs/conduct-node-tags.md`。
 
 ## 东西住哪一层
 
 - **工作区**：依赖图与它上面的维护节点判定、状态文件的写互斥——这些由工具管，你照本子里那几条命令走就行，不用为并发加任何东西。**代码的合流不归它**：每个节点的 worktree 与合回这几步你自己敲，工具只管记录与命名（见「并行：worktree」）
-- **线（cycle）**：`tags`（挑谁）、`when_shelved`、`parallel`（同时握几个节点、开几个会话）、`stop_after_nodes`（跑够几个节点就停）、两条维护阈值；写它们用 `cycle policy`，读它们用 `cycle current` 的 `Policy:` 行。线之间没有别的耦合：两条线并排跑，各自握各自的那几个节点
+- **线（cycle）**：`tags`（挑谁）、`when_shelved`、`parallel`（同时握几个节点、开几个会话）、`stop_after_nodes`（跑够几个节点就停）、`model`（这条线的会话用什么模型）、两条维护阈值；写它们用 `config set <键> <值> --cycle <cycle>`，读它们用 `cycle current` 的 `Policy:` 行。线之间没有别的耦合：两条线并排跑，各自握各自的那几个节点
 - **节点**：mode、weight、tags、`intention.md` 与 `spec.md` 两份、报告集、FORK 记录——随图与节点目录走，一个节点一处
 
 并发上限从外到内分三层：图上的依赖边（谁挡着谁）决定哪些节点**可以**并排；这条线的 `parallel`（`cycle current` 的 `Policy:` 行）决定这条线同时**握**几个节点；`sw config get max_agents`（见 [`../shared/superworker/subagents.md`](../shared/superworker/subagents.md)）决定这个会话同时**进行中**几个子 agent。第三层在最外面：握着的每一个节点都可能同时开着自己的孩子，它们加起来不许越过它。
@@ -121,9 +121,9 @@ tag 说清一个节点属于哪条线：`writing`（文案）、`coding`（代�
 | 输入 | 走哪 |
 |---|---|
 | `/sw-conduct status` | `cycle list` + `cycle current`，只看不推进 |
-| `/sw-conduct`，恰好一条 active cycle | 接着跑：`advance --json`（裸 `advance` 跟的就是这条唯一 active 的线） |
-| `/sw-conduct`，多条 active cycle | 裸 `advance` 会被拒，报错列出候选线并指 `--cycle` —— 把候选念给用户，他点名哪条就走哪条：`advance --cycle <cycle id> --json`（这一条钉住这条线腾得出的节点、落好各自那份 prompt，再把会话开出来，见「派发通路」） |
-| `/sw-conduct`，线都在、只是没一条 `active` | `cycle status <id> active` 把它放回服务，再接着跑。不在服务中的线点名也驱动不动（`advance` 回 `ask_user`，把那条命令原文给你），但它握着的那个节点照样 `settle` 得掉——只登记、不派发；要重做 `shelved` 的节点，先 `sw dag revive <node_id>`。多条候选摆出来让用户点名，别替他挑——这个决定本该在 sw-route 里就跟节点一起定掉；刚从那儿过来的，线应该已经是 `active` 的，直接走上一行 |
+| `/sw-conduct`，恰好一条在跑的 cycle | 接着跑：`advance --json`（裸 `advance` 跟的就是这条手里有活的线） |
+| `/sw-conduct`，多条线在跑 | 裸 `advance` 回 `ask_user`，报错列出候选线并指 `--cycle` —— 把候选念给用户，他点名哪条就走哪条：`advance --cycle <cycle id> --json`（这一条钉住这条线腾得出的节点、落好各自那份 prompt，再把会话开出来，见「派发通路」） |
+| `/sw-conduct`，盘上有线、但手里都没活 | 点名一条线，读计划怎么说：`advance --cycle <cycle id> --json`。空转的线门前立着一道停闸（`checkpoint` 交付等着批、节点被搁置等着救、或 `stop_after_nodes` 跑够了），也可能图里暂时没有就绪节点——答案会点名是哪一种，并附上放行的那条命令（`sw dag approve <node>` / `sw dag revive <node>` / `config unset stop_after_nodes --cycle <cycle>`）。多条候选摆出来让用户点名，别替他挑——这个决定本该在 sw-route 里就跟节点一起定掉；哪条线跑起来了就走上一行 |
 | `/sw-conduct`，还没有 cycle | 走下面「开机」 |
 | 用户直接说要做的事，还没有 cycle | 走「开机」，`--title` 用他那句话 |
 
@@ -134,11 +134,11 @@ sw cycle start <slug> --title "<用户原话>" --tags coding,writing
 sw advance --json
 ```
 
-已有 active cycle 时 `cycle start` 会被拒，`--force` 才放行——先想清楚为什么同时有两个。`--tags` **必给**：工具拒收没有它的调用；图里只有一条线也照样写。`--title` 只放用户原话，它进的是 cycle 的名字，不进任何 prompt。
+几条线并排跑是合法的，`cycle start` 不会因为已有一条线就拒绝——要不要开第二条是 sw-route 的决定，跟用户定好再落笔。`--tags` **必给**：工具拒收没有它的调用；图里只有一条线也照样写。`--title` 只放用户原话，它进的是 cycle 的名字，不进任何 prompt。
 
 `advance` 那一条命令钉住这条线腾得出的节点（图排名的头几个，`parallel` 允许几个就钉几个）、把材料落盘（各自那份 prompt 与本轮 run 文档），再把手里这些格子交给 opener —— 每个格子开一个会话。**你这一趟到此结束，别在这里等**：要么本会话直接收手，要么用 `[pipeline]` 调用行继续。开完告诉用户你会推到哪儿；全自动就说：「已进入全自动，会一直推到图里没有就绪节点、或某条指令说停。」
 
-**这条线跑多远，先看节点自己的 mode**：`checkpoint` 的节点收尾就停下交人；`manual` 的节点整个活在对话里，用户明确放行（「标成完成，继续」）之后线照 `auto` 一样接着走；`auto` 的节点干完自己开下一个。线的 `stop_after_nodes` 只在这之上再加一个停点（`cycle policy <cycle> stop_after_nodes <n>`，不写就没有），放宽不了 mode。**停由计划拍板**：计划说停（`checkpoint`、没交付而 `when_shelved=stop`、跑够了 `stop_after_nodes`、或图里没有就绪节点了）而手里又没有活时，`settle` 自己把线转成 `inactive`；人用 `cycle status <cycle> active` 把它放回服务，它才会接着挑下一个节点（为什么放回服务只有人能写，见 `docs/conduct-state.md`「两个入口」）。
+**这条线跑多远，先看节点自己的 mode**：`checkpoint` 的节点收尾就停下交人；`manual` 的节点整个活在对话里，用户明确放行（「标成完成，继续」）之后线照 `auto` 一样接着走；`auto` 的节点干完自己开下一个。线的 `stop_after_nodes` 只在这之上再加一个停点（`config set stop_after_nodes <n> --cycle <cycle>`，不写就没有），放宽不了 mode。**停下来，门前立一道闸**：计划说停（`checkpoint`、没交付而 `when_shelved=stop`、跑够了 `stop_after_nodes`、或图里没有就绪节点了）而手里又没有活时，下一次 `advance` 回 `stop_pipeline`，把闸的原话连同放行的那条命令一起交给你。闸是读出来的，档案上一个字都落不下——清掉闸后的那一步（批一次交付、救一个搁置的节点、撤掉那个数）就是人的那句「继续」，清完线接着挑（见 `docs/conduct-state.md`「两个入口」）。
 
 ## 准备
 
@@ -159,7 +159,7 @@ sw instruction list --project <项目根绝对路径>
 - **别读 `instructions.json`，跑命令**：那份文件里的内部字段会把注意力引到登记与标记上。
 - 加条目只有 `/sw-instruct` 一个入口——用户敲了由那个 skill 落笔；他没敲，随口说的话就不记，当轮本来就在上下文里。
 - 指令只有两态：生效中、已归档。`scope: global` 的照做即可，它一直在生效中，**不必核销**——条目还能不能读到，是每次现读现算的，不靠会话替它画句号。把一条指令归档只有用户能做，放回来也只有用户能做，会话别去动这笔记录。
-- **这条线自己的策略**（`when_shelved`、`parallel`、`stop_after_nodes`、两条维护线、`spawner`）在 `cycle current` 的 `Policy:` 行里；写它用 `cycle policy <cycle> <键> <值>`，数值型那条用 `off` 取消。
+- **这条线自己的旋钮**（`when_shelved`、`parallel`、`stop_after_nodes`、两条维护线、`model`、`spawner`）在 `cycle current` 的 `Policy:` 行里；写它用 `config set <键> <值> --cycle <cycle>`，数值与词条用 `off` 取消。
 
 **2｜读**，一口气读完再动手：
 
@@ -301,7 +301,7 @@ sw handoff <cycle> <node> completed -s "<一行总结>" -o '<照上一条填>'
 sw settle <node> --json
 ```
 
-`--form` 那条只印形状，不动状态；`sw handoff <cycle> <node> completed -o …` 那条**只写交接单**，不关节点、也不拉会话；`settle <node>` 那条**收掉这个节点**：判决从盘上那张交接单读出来，记进这条线的路径，认领落定，图上的节点落成 `completed` / `shelved`，收尾时机的插件接缝跑一遍（那里的一笔 offer 可以往图里插一个维护节点）。它**不钉任何节点、不开会话、不落 prompt**；计划说这一轮到头了，它就把线转成 `inactive`。想先看一眼这一收会写什么，跑 `plan --after <node> --json`（只读的收尾演练，一个字节都不写），或 `settle <node> --dry-run`。三条都不拉会话；交接单见「交接单与读数」。
+`--form` 那条只印形状，不动状态；`sw handoff <cycle> <node> completed -o …` 那条**只写交接单**，不关节点、也不拉会话；`settle <node>` 那条**收掉这个节点**：判决从盘上那张交接单读出来，记进这条线的路径，认领落定，图上的节点落成 `completed` / `shelved`，收尾时机的插件接缝跑一遍（那里的一笔 offer 可以往图里插一个维护节点）。它**不钉任何节点、不开会话、不落 prompt**，线的档案也一个字都不写——停下来时门前立一道闸，答案的 `note` 里写着放行的那条命令。想先看一眼这一收会写什么，跑 `plan --after <node> --json`（只读的收尾演练，一个字节都不写），或 `settle <node> --dry-run`。三条都不拉会话；交接单见「交接单与读数」。
 
 **然后提交**（两种档走的不是同一条路）：
 
@@ -333,7 +333,7 @@ git -C .superworker push                # 这份仓库有远端才推
 
 - `dispatch`：**交票即止**——交接单已落盘、节点已 `settle`，下一棒由 `advance` 开出来，本会话到此收手；接力被关掉、或下一棒迟迟没有开出来时，才由人补那一条命令：`advance --cycle <cycle>`（或只开会话的 `dispatch <cycle>`）——这个进程没有 opener 时它只回一句 `spawn_error`、一个节点都不认领，并把面板与每一份 prompt 的路径念给你（见「派发通路」）
 - 插了维护节点：`settle` 的答案点名这一次插进来的那些节点（各自的 spec 落在哪儿）——它们挂在「这一收本该开的下一个节点」之前，下一次挑选按正常排序就第一个取它；收尾这一笔什么都没认领、也没开会话。照常提交、推送，然后跑 `advance --cycle <cycle> --json`：挑选按正常规则把它们挑出来、落好各自那份 prompt、把会话开出来（没有 opener 时，把那几份 prompt 与它们那一行交给用户；越线时插的维护节点就是这么来的，见下面「维护节点」）
-- `stop_pipeline`：把 `reason` 照原话说给用户（`attention` 有内容就一起念），然后停手 —— 停由计划拍板，`settle` 已经把线转成 `inactive`；线里还有别的节点进行中时它不停这条线，`reason` 会说。要接着跑：`cycle status <cycle> active`，再 `advance --cycle <cycle>`
+- `stop_pipeline`：把 `reason` 照原话说给用户（`attention` 有内容就一起念），然后停手 —— 停下来门前立一道闸，`reason` 里写着放行的那条命令。线里还有别的节点进行中时它不停这条线，`reason` 会说。要接着跑：照 `reason` 点的那条命令做（批一次交付、救一个节点、或撤掉那个数），再 `advance --cycle <cycle>`
 - `wait`：读它的 `note` / `close_with`，照那条命令做（收这一格的那条就是 `settle <node>`），**绝不轮询**
 
 `attention` 里的 `node_shelved` = 这个节点没交付，出局等人（图上标 `shelved`，它的下游停着）：要重做就 `sw dag revive <node_id>` 放回 `todo`。
@@ -342,14 +342,14 @@ git -C .superworker push                # 这份仓库有远端才推
 
 **手敲进来的**（没有 `[pipeline]`）把结果直接报给用户，报清产物落在哪；那三条命令不跑、也不派发，提交与 push 照跑。
 
-**`checkpoint` 的节点走到这里就停下等人**：计划对这一格的答案就是 `stop_pipeline`，`settle` 与推送之后线转成 `inactive`，`note` 里写着「这一轮跑完了，等你说了继续才开下一个节点」，并附上接着走的那两条命令。把这一轮交了什么、记录落在哪讲给用户，然后等他的答复——他说继续，就按顺序跑：
+**`checkpoint` 的节点走到这里就停下等人**：计划对这一格的答案就是 `stop_pipeline`，`note` 里写着「这一轮跑完了，下一格等你批了这次交付才开」，并附上接着走的那条命令（`sw dag approve <node>`，然后 `sw advance --cycle <cycle> --json`）。把这一轮交了什么、记录落在哪讲给用户，然后等他的答复——他说继续，就按顺序跑：
 
 ```pwsh
-sw cycle status <cycle> active
+sw dag approve <node>
 sw advance --cycle <cycle> --json
 ```
 
-停手把线转成 `inactive`，所以放回服务那一条不能省；`advance --cycle <cycle>` 钉住下一个节点、落好它的 prompt、把会话开出来，本会话到这里收手。提交与推送照旧排在派发之前，一个字节都不省。节点跑完到收到你的答复之间可能隔很久，那个节点和它的记录都已经落定——中途换过会话也没关系，记录在盘上。
+批落在图上，闸从图上把它读出来；`advance --cycle <cycle>` 钉住下一个节点、落好它的 prompt、把会话开出来，本会话到这里收手。提交与推送照旧排在派发之前，一个字节都不省。节点跑完到收到你的答复之间可能隔很久，那个节点和它的记录都已经落定——中途换过会话也没关系，记录在盘上。
 
 **维护节点**：收尾那一次越过了这条线的维护阈值时，`settle` 里的插件接缝把维护节点插进**图里**：它挂在「这一收本该开的下一个节点」之前，下一次挑选按正常排序就第一个取它。`settle` 的答案点名这一次插进来的节点（各自那份 spec 落在哪儿）和一句 `note`，这一笔**什么都没认领、也没开会话**，线的持有没有动。**它可以带不止一个节点**（越线的债不只一条时，见 `docs/conduct-state.md` 的「维护通道」一节）。照常提交、推送，然后跑 `advance --cycle <cycle> --json`：挑选按正常规则把它们挑出来、落好各自那份 prompt、把会话开出来；每个都走普通节点那一套。它们干完就走，停下来等人回话不在它们的选项里。**每个节点的 spec 里都带着 `method: ` 一行**（点名的是哪个方法由装进来的插件声明写，`sw doctor` 印得出来）：准备那一步读到它就照那个技能自己跑——分批、派人、落定全在你手里，循环还是本流程的「执行」那一节；范围由插入它的 spec 定，别自己扩到全库。干完照常收尾，接着走下一个。
 
@@ -434,7 +434,7 @@ $rec | ConvertTo-Json | Set-Content -Encoding utf8 .superworker/meta/FORK-<节�
 
 ## 派发通路
 
-派发这一步开新会话，两步分开：**`advance` 先落材料**（各自那份 prompt 与本轮 run 文档），**opener 再把会话开出来**。本仓的 opener 是 **spawner 脚本**，**总是带 `-PromptFile`**；哪一份 spawner 由工具回答，不用你挑——最具体的答案赢：`--spawner dsh|zcode|路径`（当场点名）> 这条线的 `spawner` 策略（`cycle policy <cycle> spawner dsh|zcode`，随线记录走）> `DSH_CONDUCT_SPAWNER` > 宿主自认（探测答不上来就退到 `dsh`）。谁调它、断了看哪儿，见 `docs/conduct-dsh-dispatch.md`。
+派发这一步开新会话，两步分开：**`advance` 先落材料**（各自那份 prompt 与本轮 run 文档），**opener 再把会话开出来**。本仓的 opener 是 **spawner 脚本**，**总是带 `-PromptFile`**；哪一份 spawner 由工具回答，不用你挑——最具体的答案赢：`--spawner dsh|zcode|路径`（当场点名）> 这条线的 `spawner` 旋钮（`config set spawner dsh|zcode --cycle <cycle>`，随线记录走）> `DSH_CONDUCT_SPAWNER` > 宿主自认（探测答不上来就退到 `dsh`）。谁调它、断了看哪儿，见 `docs/conduct-dsh-dispatch.md`。
 
 会话真的开出来之后才写 `started` 认领——认领落了盘，这一格就不会再被派第二次。**没有 opener 的进程里没有开会话的接缝**：`advance` 照印计划、照钉节点、照落材料，开会话那一步只回一句 `spawn_error`、一个节点都不认领，并把每一份 prompt 的路径念给你；`dispatch <cycle>` 在这种进程里读一眼盘上的 `started` 就够——不在就当场拒，退出码 2，一个字节都不写。演练走 `DSH_CONDUCT_SPAWN_DRY_RUN=1`：调用照走完、答案照回，会话不开、`started` 认领也不落盘——所以演练过的那一格什么都不用撤，直接真派即可。
 

@@ -18,7 +18,8 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from cases_base import NODE, NODE2, NODE3, Base, pipeline, skill_of  # noqa: E402
 from cases_maintenance import POOL, TICKET  # noqa: E402
-from harness import CONDUCT_DIR, Driver, WorkerSession, _dag_hook, requires_plugin  # noqa: E402
+from harness import (CONDUCT_DIR, Driver, WorkerSession, _dag_hook,  # noqa: E402
+                     requires_plugin, run_dag)
 
 #: The implementation package's own directory. `graph_readers` recognizes "a caller inside the
 #: package" by the stack frame's **directory**, not by a substring of the file name: the paths of the
@@ -148,36 +149,50 @@ class TestSettleAndClose(Base):
         action = sb.settle(NODE)
 
         self.assertEqual(action['action'], 'settle')
-        self.assertFalse(action['parked'])
+        self.assertNotIn('parked', action,
+                         'a settle carries no line-level fact: the gate is a reading')
         self.assertEqual(sb.path_nodes(), [NODE])
         self.assertEqual(sb.dag_status(NODE), 'completed')
         self.assertIsNone(sb.current_node(), 'the settle pinned a successor')
 
-        receipt = sb.advance()
+        # The line holds nothing now, so a bare advance cannot find it: the settle's own note
+        # names the line, and that is the word the host runs.
+        receipt = sb.advance('cyc')
 
         self.assertEqual(receipt['pinned'], [NODE2])
         self.assertEqual(receipt['plan']['action'], 'dispatch')
         self.assertEqual(receipt['plan']['node_id'], NODE2)
         self.assertEqual(sb.current_node(), NODE2)
 
-    def test_a_non_delivery_stop_parks_a_line_that_still_has_work(self):
-        """The stop rule is the plan's alone: a `when_shelved=stop` line parks on a node that did not
-        deliver even though the graph still holds ready work."""
+    def test_a_non_delivery_stops_the_line_behind_its_shelved_gate(self):
+        """The stop rule is the plan's alone: a `when_shelved=stop` line stops on a node that did
+        not deliver even though the graph still holds ready work. The stop is the shelved gate, a
+        reading -- and `dag revive` is what clears it."""
         sb = self.pinned(extra_nodes=1)
         sb.write_signal('cyc', NODE, 'failed', 'nothing delivered')
         action = sb.settle(NODE)
 
         self.assertEqual(action['action'], 'settle')
-        self.assertTrue(action['parked'])
-        self.assertEqual(sb.cycle()['status'], 'inactive')
         self.assertEqual(sb.dag_status(NODE), 'shelved')
-        self.assertIsNone(sb.current_node(), 'the step that was settled is over, parked or not')
+        self.assertIsNone(sb.current_node(), 'the step that was settled is over')
         self.assertEqual(sb.path_nodes(), [NODE])
+        self.assertIn(f'sw dag revive {NODE}', action['note'])
 
-    def test_a_stop_on_the_last_node_writes_the_same_status(self):
-        """Stopping has one word to write: `inactive`. "Is there work left in the graph" asks about
-        the graph at that moment, and a graph grows -- whether a stopped line should run on is a
-        human's call."""
+        stop = sb.plan('cyc')
+        self.assertEqual(stop['action'], 'stop_pipeline')
+        self.assertEqual(stop['node_id'], NODE)
+        self.assertIn(f'node {NODE[:8]} did not deliver (failed) and is shelved', stop['reason'])
+
+        run_dag(sb.root, 'revive', NODE)
+        receipt = sb.advance('cyc')
+
+        self.assertEqual(receipt['pinned'], [NODE],
+                         'the cleared gate let the pick through, and the revived node is the '
+                         'work that comes back')
+
+    def test_a_stop_at_the_gate_is_spoken_not_stored(self):
+        """A checkpoint close ends the round, and the stop lands nowhere on the line's own record:
+        the note says it, the gate reading says it again, and clearing the approval clears it."""
         sb = self.make()
         sb.add_node(NODE, 'UI design', mode='checkpoint')
         sb.start_cycle()
@@ -185,13 +200,19 @@ class TestSettleAndClose(Base):
         action = sb.settle(NODE)
 
         self.assertEqual(action['action'], 'settle')
-        self.assertTrue(action['parked'])
-        self.assertEqual(sb.cycle()['status'], 'inactive')
+        self.assertIn('mode=checkpoint', action['note'])
+        self.assertNotIn('status', sb.cycle(),
+                         'the line record carries no status for a stop to land in')
 
-    def test_a_non_delivery_goes_shelved_in_the_dag_and_the_cycle_goes_inactive(self):
+        stop = sb.plan('cyc')
+        self.assertEqual(stop['action'], 'stop_pipeline')
+        self.assertIn(f'sw dag approve {NODE}', stop['reason'])
+
+    def test_a_non_delivery_goes_shelved_in_the_dag_and_the_line_stands_behind_its_gate(self):
         """`failed` on the ticket is the worker saying it delivered nothing. The DAG's status is the
-        single source of truth for that (the node becomes `shelved`: out of play, waiting for a human),
-        the ticket says why in the worker's own words, and the run stops for a human."""
+        single source of truth for that (the node becomes `shelved`: out of play, waiting for a
+        human), the ticket says why in the worker's own words, and the plan answers the same gate
+        until the node is revived."""
         sb = self.pinned()
         sb.write_signal('cyc', NODE, 'failed', 'I produced nothing')
         action = sb.settle(NODE)
@@ -199,12 +220,13 @@ class TestSettleAndClose(Base):
         self.assertEqual(action['action'], 'settle')
         self.assertEqual(action['result'], 'failed')
         self.assertEqual(action['graph'], 'shelved')
-        self.assertTrue(action['parked'])
         self.assertEqual(sb.dag_status(NODE), 'shelved')
         self.assertEqual(sb.path()[0]['result'], 'failed')
-        self.assertEqual(sb.cycle()['status'], 'inactive')
         self.assertEqual(sb.read_signal('cyc', NODE)['summary'], 'I produced nothing')
         self.assertIn('did not deliver', action.get('note', ''))
+
+        stop = sb.plan('cyc')
+        self.assertEqual(stop['action'], 'stop_pipeline', 'the shelved gate stopped the pick')
 
     def test_no_flag_can_loosen_a_non_delivery(self):
         """The old closing call took a `--continue` / `--stop` answer a caller could contradict the
@@ -220,21 +242,20 @@ class TestSettleAndClose(Base):
         self.assertIn('--continue', proc.stderr)
         self.assertEqual(sb.tree_hashes(), before, 'a refused flag still wrote something')
         action = sb.settle(NODE)
-        self.assertTrue(action['parked'])
         self.assertEqual(sb.dag_status(NODE), 'shelved')
 
-    def test_stopped_parks_the_node_and_stops_the_run(self):
+    def test_stopped_shelves_the_node_and_stops_the_run(self):
         """A ticket that is not `completed` is the worker saying it did not deliver: the node is
-        parked in the DAG (`shelved`) and the line stops. The step records the word the ticket used."""
+        shelved in the DAG (out of play) and the line stops behind the gate. The step records the
+        word the ticket used."""
         sb = self.pinned()
         sb.write_signal('cyc', NODE, 'stopped', 'the user stopped it')
         action = sb.settle(NODE)
 
         self.assertEqual(action['action'], 'settle')
-        self.assertTrue(action['parked'])
         self.assertIn(sb.path()[0]['result'], ('stopped', 'failed'))
-        self.assertEqual(sb.dag_status(NODE), 'shelved', 'a non-delivery parked the node')
-        self.assertEqual(sb.cycle()['status'], 'inactive')
+        self.assertEqual(sb.dag_status(NODE), 'shelved', 'a non-delivery shelved the node')
+        self.assertEqual(sb.plan('cyc')['action'], 'stop_pipeline')
 
     def test_the_settle_pins_no_successor(self):
         """A settle is not an advance: the node that runs next is the next `advance`'s own claim, and
@@ -266,7 +287,7 @@ class TestSettleAndClose(Base):
         sb = self.pinned(extra_nodes=1)
         sb.write_signal('cyc', NODE, 'completed', 'done')
         sb.settle(NODE)
-        receipt = sb.advance()
+        receipt = sb.advance('cyc')
 
         self.assertEqual(sb.path_nodes(), [NODE])
         self.assertEqual(receipt['pinned'], [NODE2])
@@ -274,16 +295,16 @@ class TestSettleAndClose(Base):
 
 
 class TestStopRule(Base):
-    """Instructions may only TIGHTEN the stop rule, never loosen it.
+    """The line's count may only TIGHTEN the stop rule, never loosen it.
 
-    **Whether to carry on depends on the node's own mode alone**: `checkpoint` stops at the closing
+    **Whether to carry on depends on the node's own mode first**: `checkpoint` stops at the closing
     beat and hands back to a human; `manual`'s gate is in the slot's session (the whole slot moves
     back and forth with the user, and the note's `completed` is the user's "mark it done, carry on"),
     so it carries on like `auto` after the settle; this one judgement has this one source, and the
     settle takes no answer that could contradict it.
 
-    A run ends at the settle that parks the line (`parked`), because nothing else moves by itself
-    after that.
+    A stop is written nowhere: the run's last visible action is the stop reading itself, and the
+    settle before it spoke the decision in its own note.
     """
 
     def test_auto_carries_on_to_the_node_behind_it(self):
@@ -295,8 +316,8 @@ class TestStopRule(Base):
         sb.start_cycle()
         final, driver = self.run_to_stop(sb)
 
-        self.assertEqual(final['action'], 'settle')
-        self.assertTrue(final['parked'])
+        self.assertEqual(final['action'], 'stop_pipeline')
+        self.assertEqual('the DAG has no ready node left', final['reason'])
         self.assertEqual(len(driver.dispatched), 2, 'both nodes were dispatched')
         self.assertEqual(sb.path_nodes(), [NODE, NODE2])
 
@@ -310,8 +331,7 @@ class TestStopRule(Base):
         sb.start_cycle()
         final, driver = self.run_to_stop(sb)
 
-        self.assertEqual(final['action'], 'settle')
-        self.assertTrue(final['parked'])
+        self.assertEqual(final['action'], 'stop_pipeline')
         self.assertEqual(sb.path_nodes(), [NODE, NODE2])
         self.assertEqual(len(driver.dispatched), 2)
 
@@ -320,25 +340,22 @@ class TestStopRule(Base):
         waits for a human to say "carry on".
 
         The only difference from `auto` is one place -- the settle does not open the next node
-        itself; inside a node the run is exactly the same.
-        """
+        itself; inside a node the run is exactly the same. The stop the next plan answers with is
+        the checkpoint gate, naming the approval that clears it."""
         sb = self.make()
         sb.add_node(NODE, 'UI design', mode='checkpoint')
         sb.add_node(NODE2, 'carry on', mode='auto', deps=[NODE])
         sb.start_cycle()
         final, driver = self.run_to_stop(sb)
 
-        self.assertEqual(final['action'], 'settle')
-        self.assertTrue(final['parked'], 'the checkpoint gate did not park the line')
+        self.assertEqual(final['action'], 'stop_pipeline')
         self.assertEqual(sb.path_nodes(), [NODE], 'this node was handed back')
         self.assertEqual(sb.dag_status(NODE), 'completed')
         self.assertEqual(len(driver.dispatched), 1, 'the next node was not opened')
         self.assertEqual(sb.dag_status(NODE2), 'todo')
-        self.assertIn('checkpoint', final['note'])
-        self.assertEqual(sb.cycle()['status'], 'inactive',
-                         'stopping turns the line inactive; the command that puts it back in '
-                         'service is in the note')
-        self.assertIn('cycle status cyc active', final['note'])
+        self.assertIn('mode=checkpoint', final['reason'])
+        self.assertIn(f'sw dag approve {NODE}', final['reason'],
+                      'the gate names the one move that clears it')
 
     def test_the_stop_rule_has_no_lever_that_could_loosen_it(self):
         """The hole the rule exists to close: a caller saying carry on while the node's own mode says
@@ -353,12 +370,13 @@ class TestStopRule(Base):
 
         rehearsal = sb.plan(after=NODE)
         self.assertEqual(rehearsal['action'], 'settle')
-        self.assertTrue(rehearsal['parked'], f'the rehearsal already stops: {rehearsal}')
+        self.assertIn('mode=checkpoint', rehearsal['note'],
+                      f'the rehearsal already stops: {rehearsal}')
 
         action = sb.settle(NODE)
-        self.assertTrue(action['parked'])
         self.assertIn('mode=checkpoint', action['note'])
-        self.assertEqual(sb.cycle()['status'], 'inactive')
+        self.assertEqual(sb.plan('cyc')['action'], 'stop_pipeline',
+                         'the checkpoint gate stands after the close')
 
     def test_the_lines_own_count_can_tighten_it(self):
         sb = self.make()
@@ -367,8 +385,9 @@ class TestStopRule(Base):
         sb.set_policy('cyc', 'stop_after_nodes', 2)
         final, _ = self.run_to_stop(sb)
 
-        self.assertEqual(final['action'], 'settle')
-        self.assertTrue(final['parked'])
+        self.assertEqual(final['action'], 'stop_pipeline')
+        self.assertIn('stop_after_nodes=2', final['reason'])
+        self.assertIn('config unset stop_after_nodes --cycle cyc', final['reason'])
         self.assertEqual(sb.path_nodes(), ids[:2])
         self.assertEqual(sb.dag_status(ids[2]), 'todo')
 
@@ -382,7 +401,7 @@ class TestStopRule(Base):
 
         self.assertEqual(sb.path_nodes(), ids[:2])
         self.assertEqual(len(driver.dispatched), 2)
-        self.assertTrue(final['parked'])
+        self.assertEqual(final['action'], 'stop_pipeline')
 
     def test_a_stop_after_nodes_one_means_one_node(self):
         """The v1 defect this pins: an off-by-one in the cap ran one node too many."""
@@ -393,38 +412,46 @@ class TestStopRule(Base):
         driver = Driver(sb, worker=WorkerSession(sb))
         final = driver.run()
 
-        self.assertEqual(final['action'], 'settle')
-        self.assertTrue(final['parked'])
+        self.assertEqual(final['action'], 'stop_pipeline')
+        self.assertIn('stop_after_nodes=1', final['reason'])
         self.assertEqual(sb.path_nodes(), ids[:1])
 
 
-class TestTheApprovalAtTheGate(Base):
-    """The human's "continue" at a checkpoint gate, and what the tool writes down for it.
+class TestTheGatesStandUntilAnswered(Base):
+    """The three stop gates, and the one move that clears each.
 
-    The gate's own sentence is that the next node opens only once the human says continue, and the
-    command they say it with -- putting the line back in service -- is also where that word becomes a
-    record: the delivery the line stopped on is approved. The approval belongs to one delivery, so a
-    delivery that comes again lapses the old one by itself.
+    A gate is a reading over the line's path, its policies and the graph -- never a record -- so
+    what stands behind it is a human act on the record the gate reads: `dag approve` under a
+    checkpoint, `dag revive` under a shelved stop, `config unset` under the line's own count.
+    Whatever clears the condition lets the next pick through; nothing else has to be undone.
     """
 
-    def parked_at_the_gate(self, behind='auto'):
-        """One checkpoint node with a node behind it, the line parked at the gate."""
+    def at_the_checkpoint_gate(self, behind='auto'):
+        """One checkpoint node with a node behind it, the line stopped at the gate."""
         sb = self.make()
         sb.add_node(NODE, 'UI design', mode='checkpoint')
         sb.add_node(NODE2, 'carry on', mode=behind, deps=[NODE])
         sb.start_cycle()
-        action, _ = self.run_to_stop(sb)
-        return sb, action
+        final, _ = self.run_to_stop(sb)
+        return sb, final
 
-    def test_releasing_the_line_approves_the_delivery_it_stopped_on(self):
-        sb, action = self.parked_at_the_gate()
+    def test_the_checkpoint_gate_holds_until_the_delivery_is_approved(self):
+        sb, final = self.at_the_checkpoint_gate()
 
-        self.assertEqual(action['action'], 'settle')
-        self.assertTrue(action['parked'])
-        self.assertEqual(sb.cycle()['status'], 'inactive', 'the gate parks the line')
+        self.assertEqual(final['action'], 'stop_pipeline')
+        stop = sb.plan('cyc')
+        self.assertEqual(stop['action'], 'stop_pipeline')
+        self.assertEqual(
+            stop['reason'],
+            f'node mode=checkpoint ({NODE[:8]}): this round is done, and the next node opens only '
+            f'once you approve it; to carry on: sw dag approve {NODE}, then '
+            f'sw advance --cycle cyc --json')
+        self.assertEqual(stop['node_id'], NODE)
+        self.assertEqual(sb.holding_ids(), [])
+        self.assertEqual(sb.dag_status(NODE), 'completed')
         self.assertNotIn('approved_at', sb.node(NODE))
 
-        sb.set_cycle_status('cyc', 'active')
+        run_dag(sb.root, 'approve', NODE)
 
         node = sb.node(NODE)
         self.assertIn('approved_at', node)
@@ -434,39 +461,13 @@ class TestTheApprovalAtTheGate(Base):
                          'the record changed, so its own moment has to move with it')
         self.assertNotIn('approved_at', sb.node(NODE2), 'the node behind the gate was approved too')
 
-    def test_a_line_that_ended_on_an_auto_node_records_nothing(self):
-        """Releasing a line is the gate's word, and there is no gate here: the node is left exactly
-        as it is -- not one byte, its own moment included."""
-        sb = self.ready_sandbox()
-        sb.write_signal('cyc', NODE, 'completed', 'done')
-        action = sb.settle(NODE)
+        receipt = sb.advance('cyc')
 
-        self.assertEqual(action['action'], 'settle')
-        self.assertTrue(action['parked'])
-        self.assertEqual(sb.cycle()['status'], 'inactive')
-        before = sb.node(NODE)
+        self.assertEqual(receipt['pinned'], [NODE2], 'the cleared gate let the pick through')
 
-        sb.set_cycle_status('cyc', 'active')
-
-        self.assertEqual(before, sb.node(NODE),
-                         'releasing a line that did not stop at a checkpoint gate wrote to the node')
-
-    def test_releasing_an_already_approved_gate_writes_nothing_at_all(self):
-        """The repeat: the approval is already the record of this delivery, so the second release is
-        a no-op down to the node's own moment."""
-        sb, _ = self.parked_at_the_gate()
-        sb.set_cycle_status('cyc', 'active')
-        approved = sb.node(NODE)
-
-        sb.set_cycle_status('cyc', 'inactive')
-        sb.set_cycle_status('cyc', 'active')
-
-        self.assertEqual(approved, sb.node(NODE),
-                         'the second release touched the node the first one had approved')
-
-    def test_a_gate_whose_node_did_not_deliver_records_nothing(self):
-        """The checkpoint node closed without delivering (its ticket said no, so it is shelved):
-        there is no delivery an approval could be about, so releasing the line writes nothing."""
+    def test_the_shelved_gate_is_cleared_by_a_revive(self):
+        """A checkpoint node that did not deliver lands `shelved`, and the gate that stops the line
+        is the shelved one: the approval has nothing to be about, and the revive is the way back."""
         sb = self.make()
         sb.add_node(NODE, 'UI design', mode='checkpoint')
         sb.add_node(NODE2, 'carry on', mode='auto', deps=[NODE])
@@ -476,54 +477,59 @@ class TestTheApprovalAtTheGate(Base):
         sb.settle(NODE)
 
         self.assertEqual(sb.dag_status(NODE), 'shelved')
-        self.assertEqual(sb.cycle()['status'], 'inactive')
-        before = sb.node(NODE)
+        self.assertNotIn('approved_at', sb.node(NODE))
 
-        sb.set_cycle_status('cyc', 'active')
+        stop = sb.plan('cyc')
+        self.assertEqual(
+            stop['reason'],
+            f'node {NODE[:8]} did not deliver (failed) and is shelved; to carry on: '
+            f'sw dag revive {NODE}, then sw advance --cycle cyc --json')
 
-        self.assertEqual(before, sb.node(NODE))
+        run_dag(sb.root, 'revive', NODE)
 
-    def test_a_node_taken_off_the_graph_does_not_fail_the_release(self):
-        """The gate's node can be gone by the time the human says continue (`rm` took it off the
-        graph, or a merge did). The release is their command and it still stands."""
-        sb, _ = self.parked_at_the_gate()
-        self.assertEqual(sb.cycle()['status'], 'inactive')
-        sb.write_dag({})
+        receipt = sb.advance('cyc')
+        self.assertEqual(receipt['pinned'], [NODE],
+                         'the revived node is itself the work that comes back')
 
-        sb.set_cycle_status('cyc', 'active')
-
-        self.assertEqual(sb.cycle()['status'], 'active')
-        self.assertEqual(sb.dag()['nodes'], {})
-
-    def test_a_checkpoint_delivery_closed_on_a_line_already_out_of_service(self):
-        """The other way a line comes to hold an unapproved checkpoint delivery: the human took the
-        line out of service first, so the close only records (it writes not one word of the line's
-        status). Their release is still the gate's word, and the delivery is approved from here."""
+    def test_the_count_gate_is_cleared_by_unsetting_the_policy(self):
         sb = self.make()
-        sb.add_node(NODE, 'UI design', mode='checkpoint')
-        sb.add_node(NODE2, 'carry on', mode='auto', deps=[NODE])
+        ids = sb.add_chain(2)
         sb.start_cycle()
-        sb.set_cycle_status('cyc', 'inactive')
-        sb.write_signal('cyc', NODE, 'completed', 'done')
+        sb.set_policy('cyc', 'stop_after_nodes', 1)
+        final, _ = self.run_to_stop(sb)
 
+        self.assertEqual(sb.path_nodes(), ids[:1])
+        stop = sb.plan('cyc')
+        self.assertEqual(
+            stop['reason'],
+            f'line policy stop_after_nodes=1: stop after 1 nodes (ran 1); to carry on: '
+            f'sw config unset stop_after_nodes --cycle cyc, then sw advance --cycle cyc --json')
+
+        sb.config('unset', 'stop_after_nodes', cycle='cyc')
+
+        receipt = sb.advance('cyc')
+        self.assertEqual(receipt['pinned'], [ids[1]], 'the unset let the pick through')
+
+    def test_an_end_that_is_no_gate_names_the_empty_graph_instead(self):
+        """A run that ends because the graph has nothing left stands behind no gate at all: the
+        stop names the graph, and nothing writes an approval that was never asked for."""
+        sb = self.ready_sandbox()
+        sb.write_signal('cyc', NODE, 'completed', 'done')
         action = sb.settle(NODE)
 
         self.assertEqual(action['action'], 'settle')
-        self.assertFalse(action['parked'], 'a line out of service had its status written again')
-        self.assertIn('only records', action['note'])
-        self.assertEqual(sb.cycle()['status'], 'inactive')
-        self.assertEqual(sb.dag_status(NODE), 'completed')
-        self.assertNotIn('approved_at', sb.node(NODE))
+        before = sb.node(NODE)
 
-        sb.set_cycle_status('cyc', 'active')
+        stop = sb.plan('cyc')
 
-        node = sb.node(NODE)
-        self.assertIn('approved_at', node)
-        self.assertGreaterEqual(node['approved_at'], node['completed_at'])
+        self.assertEqual(stop['action'], 'stop_pipeline')
+        self.assertEqual(stop['reason'], 'the DAG has no ready node left')
+        self.assertEqual(before, sb.node(NODE),
+                         'an end with no gate touched the node anyway')
 
-    def test_a_gate_a_wide_line_stops_at_with_another_node_in_flight(self):
-        """A line `parallel` wide stops at this gate like any other, and the human's way back is the
-        same one command -- so the delivery is approved from here too."""
+    def test_a_gate_with_another_node_still_in_hand(self):
+        """A line `parallel` wide stops at this gate like any other, and the delivery is approved
+        from the record the same way -- while the other node stays in hand."""
         sb = self.make()
         sb.add_node(NODE, 'UI design', mode='checkpoint')
         sb.add_node(NODE2, 'in flight', mode='auto')
@@ -534,22 +540,59 @@ class TestTheApprovalAtTheGate(Base):
         action = sb.settle(NODE)
 
         self.assertEqual(action['action'], 'settle')
-        self.assertTrue(action['parked'])
-        self.assertIn('checkpoint', action['note'])
-        self.assertEqual(sb.cycle()['status'], 'inactive')
+        self.assertIn('mode=checkpoint', action['note'])
         self.assertEqual(sb.holding_ids(), [NODE2], 'the other node is still in hand')
 
-        sb.set_cycle_status('cyc', 'active')
+        run_dag(sb.root, 'approve', NODE)
 
         node = sb.node(NODE)
         self.assertIn('approved_at', node)
         self.assertGreaterEqual(node['approved_at'], node['completed_at'])
         self.assertNotIn('approved_at', sb.node(NODE2))
 
+    def test_a_gate_reading_tolerates_a_node_taken_off_the_graph(self):
+        """The gate's node can be gone by the time the plan reads again (`rm` took it off, or a
+        merge did): the gate reads an absent node as no gate, and the plan says what is true of
+        the graph now."""
+        sb, _ = self.at_the_checkpoint_gate()
+        self.assertEqual(sb.plan('cyc')['action'], 'stop_pipeline')
+        sb.write_dag({})
+
+        stop = sb.plan('cyc')
+
+        self.assertEqual(stop['action'], 'stop_pipeline')
+        self.assertEqual(stop['reason'], 'the DAG has no ready node left',
+                         'with the node gone there is no delivery for the gate to be about')
+
+    def test_the_gate_reads_the_last_step_the_line_walked(self):
+        """The gate is a reading off the path's LAST step: both closes of a wide line land their
+        step and their DAG mark, and when an `auto` close is the one that came last, the line
+        carries on to the pick -- the earlier checkpoint step is history, not the gate."""
+        sb = self.make()
+        sb.add_node(NODE, 'UI design', mode='checkpoint')
+        sb.add_node(NODE2, 'in flight', mode='auto')
+        sb.start_cycle(tags=['coding'], parallel=2)
+        sb.write_signal('cyc', NODE, 'completed', 'done')
+        first = sb.settle(NODE)
+        sb.write_signal('cyc', NODE2, 'completed', 'done')
+        second = sb.settle(NODE2)
+
+        self.assertEqual(first['action'], 'settle')
+        self.assertEqual(second['action'], 'settle')
+        self.assertEqual([s['result'] for s in sb.path()], ['completed', 'completed'])
+        self.assertEqual(sb.dag_status(NODE), 'completed')
+        self.assertEqual(sb.dag_status(NODE2), 'completed')
+        self.assertEqual(sb.holding_ids(), [], 'both closes laid their claims down')
+
+        stop = sb.plan('cyc')
+        self.assertEqual(stop['action'], 'stop_pipeline')
+        self.assertEqual(stop['reason'], 'the DAG has no ready node left',
+                         'the last step was an auto close, so no gate stands')
+
 
 class TestAttention(Base):
-    """What a human has to look at travels with the settle that parks the line; nothing else can
-    carry it."""
+    """What a human has to look at travels with the stop package, whichever shape it takes: a
+    settle's own answer, or the stop reading the next plan names."""
 
     def kinds(self, action):
         return [item['kind'] for item in action.get('attention', [])]
@@ -564,22 +607,22 @@ class TestAttention(Base):
         sb.start_cycle()
         final, _ = self.run_to_stop(sb)
 
-        self.assertEqual(final['action'], 'settle')
+        self.assertEqual(final['action'], 'stop_pipeline')
         parked = [i for i in final.get('attention', []) if i.get('kind') == 'node_shelved']
         self.assertEqual([i['node_id'] for i in parked
                           if sb.dag_status(i['node_id']) == 'shelved'], [])
 
     def test_a_stop_names_the_rule_that_stopped_it(self):
-        """The reason a run parks itself has to name the lever that did it -- a human reading
-        "stopped" with no why has to go and reconstruct it from the state. That lever is the node's
-        own mode now, and nothing else."""
+        """The reason a run stops has to name the lever that did it -- a human reading "stopped"
+        with no why has to go and reconstruct it from the state. That lever is the node's own mode
+        now, and nothing else."""
         sb = self.make()
         sb.add_node(NODE, 'UI design', mode='checkpoint')
         sb.start_cycle()
         final, _ = self.run_to_stop(sb)
 
-        self.assertEqual(final['action'], 'settle')
-        self.assertIn('mode=checkpoint', final['note'])
+        self.assertEqual(final['action'], 'stop_pipeline')
+        self.assertIn('mode=checkpoint', final['reason'])
 
     def test_a_non_delivery_reaches_the_stop_package(self):
         """The worker's `failed` ticket is the verdict; what a human is handed is the node it left
@@ -606,8 +649,8 @@ class TestAttention(Base):
         first = sb.settle(NODE)
         self.assertIn('node_shelved', self.kinds(first))
 
-        # the human revives nothing; the line is put back in service by hand and walks the other node
-        sb.set_cycle_status('cyc', 'active')
+        # the human revives nothing; the node is claimed by hand (`hold` is a claim, not a pick,
+        # so the shelved gate does not stop it) and walks as the line's second step
         sb.hold(NODE2)
         sb.write_signal('cyc', NODE2, 'completed', 'done')
         second = sb.settle(NODE2)
@@ -634,7 +677,6 @@ class TestAttention(Base):
 
         applied = sb.settle(NODE)
         self.assertEqual(applied['action'], 'settle')
-        self.assertTrue(applied['parked'])
         self.assertEqual(sb.dag_status(NODE), 'shelved')
         self.assertEqual([i['kind'] for i in applied['attention']], ['node_shelved'])
 
@@ -666,11 +708,11 @@ class TestShelvedPolicy(Base):
         action = sb.settle(NODE)
 
         self.assertEqual(action['action'], 'settle')
-        self.assertTrue(action['parked'])
         self.assertEqual(sb.dag_status(NODE), 'shelved')
-        self.assertEqual(sb.cycle()['status'], 'inactive')
         self.assertIsNone(sb.current_node())
         self.assertEqual([i['kind'] for i in action['attention']], ['node_shelved'])
+        self.assertEqual(sb.plan('cyc')['action'], 'stop_pipeline',
+                         'the shelved gate stops the next pick')
 
     def test_continue_does_not_unblock_the_dependents_of_a_shelved_node(self):
         """A `shelved` node satisfies no dependency: it waits out of play and the work waiting on it
@@ -686,7 +728,6 @@ class TestShelvedPolicy(Base):
         self.assertEqual(sb.dag_status(NODE), 'shelved', 'the node was parked')
         self.assertEqual(sb.path()[0]['result'], 'failed', 'the step keeps the ticket word')
         self.assertEqual(action['action'], 'settle')
-        self.assertTrue(action['parked'], 'nothing could be filled, so the round is over')
         self.assertEqual(sb.dag_status(NODE2), 'todo', 'the dependent node ran anyway')
         self.assertIn(NODE, [i.get('node_id') for i in action.get('attention', [])])
 
@@ -704,10 +745,10 @@ class TestShelvedPolicy(Base):
 
         self.assertEqual(sb.dag_status(NODE), 'shelved')
         self.assertEqual(action['action'], 'settle')
-        self.assertFalse(action['parked'], 'the line still had a node to run')
-        self.assertEqual(sb.cycle()['status'], 'active', 'the line is still in service')
+        self.assertIn('settled', action['note'],
+                      f'the next node was already in sight: {action["note"]}')
 
-        receipt = sb.advance()
+        receipt = sb.advance('cyc')
 
         self.assertEqual(receipt['pinned'], [NODE2])
         self.assertEqual(sb.current_node(), NODE2)
@@ -725,9 +766,7 @@ class TestShelvedPolicy(Base):
         action = sb.settle(NODE)
 
         self.assertEqual(action['action'], 'settle')
-        self.assertTrue(action['parked'])
         self.assertIn('mode=checkpoint', action['note'])
-        self.assertEqual(sb.cycle()['status'], 'inactive')
         self.assertIsNone(sb.current_node())
 
     def test_set_policy_validates_the_key_and_its_values(self):
@@ -768,22 +807,23 @@ class TestShelvedPolicy(Base):
 
     def a_numeric_policy_lands(self, line):
         """A plugin's numeric knob (the kind `number`): a positive number lands as the number itself,
-        and `off` drops the entry."""
+        and `unset` drops the entry -- the same clearing word every cycle-layer knob answers to."""
         sb = self.pair()
         proc = sb.set_policy('cyc', line, '15', cli=True)
 
         self.assertEqual(proc.returncode, 0, proc.stderr)
         self.assertEqual(sb.cycle()['policies'][line], 15)
-        self.assertIn(f'{line}=15', proc.stdout)
+        self.assertIn(f'CONFIG: {line} = 15', proc.stdout)
+        self.assertIn(f'effective {line} = 15', proc.stdout)
 
-        cleared = sb.set_policy('cyc', line, 'off', cli=True)
+        cleared = sb.config('unset', line, cycle='cyc', cli=True)
 
         self.assertEqual(cleared.returncode, 0, cleared.stderr)
-        self.assertNotIn(line, sb.cycle()['policies'])
-        self.assertNotIn(line, cleared.stdout)
+        self.assertNotIn(line, sb.cycle().get('policies') or {})
+        self.assertIn(f'effective {line} = -', cleared.stdout, 'the factory silence is named')
 
     @requires_plugin(TICKET.plugin)
-    def test_a_numeric_policy_lands_as_a_number_and_off_clears_it(self):
+    def test_a_numeric_policy_lands_as_a_number_and_unset_clears_it(self):
         self.a_numeric_policy_lands(TICKET.line)
 
     @requires_plugin(POOL.plugin)
@@ -791,35 +831,58 @@ class TestShelvedPolicy(Base):
         self.a_numeric_policy_lands(POOL.line)
 
     def test_set_policy_prints_the_effective_set(self):
-        """Write one, and what comes back is the whole **effective** policy set (a human need not
-        assemble the defaults himself)."""
+        """Write one, and what comes back names the value and where it now sits (a human need not
+        assemble the chain himself)."""
         sb = self.pair()
         proc = sb.set_policy('cyc', 'when_shelved', 'continue', cli=True)
 
         self.assertEqual(proc.returncode, 0, proc.stderr)
-        self.assertIn('when_shelved=continue', proc.stdout)
+        self.assertIn('CONFIG: when_shelved = continue', proc.stdout)
+        self.assertIn('effective when_shelved = continue', proc.stdout)
         self.assertEqual(sb.cycle()['policies'], {'when_shelved': 'continue'})
 
-    def test_current_lists_the_lines_that_matter_and_their_policy(self):
-        """`cycle current` has to list the lines that matter right now: every active one, **and every
-        one holding a node** -- a line out of service and parked mid-way is exactly the state a human
-        must see."""
+    def test_current_shows_the_running_line_and_skips_the_idle_one(self):
+        """`cycle current` lists the lines that carry work: the word is derived (`running` while
+        nodes are in hand), and a line with nothing in hand and no gate is left out -- it is not
+        carrying anything."""
         sb = self.pair()
         sb.set_policy('cyc', 'when_shelved', 'continue')
         pinned = sb.current_node()
 
-        active_view = sb._tool('cycle', 'current', cli=True).stdout
-        self.assertIn('cyc', active_view)
-        self.assertIn(pinned, active_view)
-        self.assertIn('when_shelved=continue', active_view)
-        self.assertIn('[active]', active_view)
-        self.assertNotIn('Launch:', active_view)
+        running_view = sb._tool('cycle', 'current', cli=True).stdout
+        self.assertIn('cyc', running_view)
+        self.assertIn(pinned, running_view)
+        self.assertIn('when_shelved=continue', running_view)
+        self.assertIn('[running]', running_view)
+        self.assertIn('●', running_view)
+        self.assertNotIn('Launch:', running_view)
 
-        sb.set_cycle_status('cyc', 'inactive', cli=True)
-        parked_view = sb._tool('cycle', 'current', cli=True).stdout
-        self.assertIn('cyc', parked_view, 'a line parked mid-node is invisible again')
-        self.assertIn(pinned, parked_view)
-        self.assertIn('[inactive]', parked_view)
+        # the one node in hand settles and the graph holds nothing else: idle, so this reading
+        # answers with the empty sentence instead of naming a line that carries nothing
+        sb.write_signal('cyc', NODE, 'completed', 'done')
+        sb.settle(NODE)
+
+        idle_view = sb._tool('cycle', 'current', cli=True).stdout
+        self.assertIn('No running cycles.', idle_view)
+
+    def test_current_shows_a_line_waiting_at_its_gate(self):
+        """A line stopped at a human gate is exactly the state a human must see: `waiting`, with
+        the gate's own sentence one `sw plan --cycle` away."""
+        sb = self.make()
+        sb.add_node(NODE, 'UI design', mode='checkpoint')
+        sb.add_node(NODE2, 'carry on', mode='auto', deps=[NODE])
+        sb.start_cycle()
+        final, _ = self.run_to_stop(sb)
+
+        self.assertEqual(final['action'], 'stop_pipeline')
+        waiting_view = sb._tool('cycle', 'current', cli=True).stdout
+        self.assertIn('cyc', waiting_view, 'a line stopped at a gate may not go unseen')
+        self.assertIn('[waiting]', waiting_view)
+        self.assertIn('○', waiting_view)
+        self.assertIn('a stop gate is standing', waiting_view)
+
+        list_view = sb._tool('cycle', 'list', cli=True).stdout
+        self.assertIn('waiting', list_view, '`cycle list` answers with the same derived word')
 
 
 class TestShelvedNodes(Base):
@@ -853,7 +916,6 @@ class TestShelvedNodes(Base):
         action = sb.settle(NODE2)
 
         self.assertEqual(action['action'], 'settle')
-        self.assertTrue(action['parked'])
         self.assertEqual(sb.dag_status(NODE2), 'completed')
         self.assertEqual({i['node_id'] for i in action['attention']}, {NODE},
                          'a parked node fell out of the human-facing list')
@@ -1015,7 +1077,7 @@ class TestTheCloseReadsTheGraphOnce(Base):
         action = sb.settle(NODE)
 
         self.assertEqual('settle', action['action'], action)
-        self.assertTrue(action['parked'])
+        self.assertEqual('the graph has no ready node left', action['note'])
         self.assertEqual({'_settle_plan'}, set(callers), f'the graph readers: {callers}')
 
     def test_a_settle_that_stops_reads_the_graph_once_however_many_branches_it_walks(self):
@@ -1049,10 +1111,8 @@ class TestTheCloseReadsTheGraphOnce(Base):
         action = sb.settle(NODE)
 
         self.assertEqual('settle', action['action'], action)
-        self.assertFalse(action['parked'], 'a line with work in flight is not parked by one settle')
         self.assertIn(NODE2[:8], action['note'], 'the note must name who else is in hand')
         self.assertEqual([NODE2], sb.holding_ids(), 'the slot in flight is still held')
-        self.assertEqual(sb.cycle()['status'], 'active')
         self.assertEqual({'_settle_plan'}, set(callers), f'the graph readers: {callers}')
 
     def test_a_multi_slot_settle_that_cannot_fill_reads_the_graph_once(self):
@@ -1103,19 +1163,19 @@ class TestTheCloseReadsTheGraphOnce(Base):
         self.assertEqual({'plan'}, set(callers), f'the graph readers: {callers}')
 
     def test_the_pick_path_reads_the_graph_once_too(self):
-        """The path with no node in hand (the opening pick) is also one entry with one read: when the
-        filter set blocks the ready nodes it takes the blocked reason and attention, and `_pick_next`
-        is still the only graph reader."""
+        """The path with no node in hand (the gate reading, then the opening pick) is one entry
+        with the planner as its only reader: when the filter set blocks the ready nodes it takes
+        the blocked reason and attention, and nothing outside the planner reads the graph."""
         sb = self.make()
         sb.add_node(NODE, 'Write copy', tags=['writing'])
         sb.create_cycle('cyc', tags=['coding'])
 
         callers = self.graph_readers()
-        action = sb.plan()
+        action = sb.plan('cyc')
 
         self.assertEqual('stop_pipeline', action['action'], action)
         self.assertIn('writing', action['reason'])
-        self.assertEqual({'_pick_next'}, set(callers), f'the graph readers: {callers}')
+        self.assertEqual({'plan', '_pick_next'}, set(callers), f'the graph readers: {callers}')
 
 
 # ═══════════════════════════════════════════════════════════════════════════════
@@ -1177,8 +1237,8 @@ class TestTheCloseHasOneEntry(Base):
         return callers
 
     def one_slot_closes(self):
-        """The settles a one-slot line can take: stop, a node behind it, the gate, a record-only
-        settle, and a non-delivery."""
+        """The settles a one-slot line can take: stop, a node behind it, the gate, and a
+        non-delivery."""
         def stop_empty(sb):
             sb.add_node(NODE, 'UI design')
             sb.start_cycle()
@@ -1199,11 +1259,6 @@ class TestTheCloseHasOneEntry(Base):
             sb.write_signal('cyc', NODE, 'completed', 'done')
             return {'node': NODE}
 
-        def line_out_of_service(sb):
-            open_next(sb)
-            sb.set_cycle_status('cyc', 'inactive')
-            return {'node': NODE}
-
         def not_delivered(sb):
             sb.add_node(NODE, 'UI design')
             sb.add_node(NODE2, 'the next one')
@@ -1221,7 +1276,6 @@ class TestTheCloseHasOneEntry(Base):
         return (('one slot, nothing left', stop_empty),
                 ('one slot, the next one is ready', open_next),
                 ('one slot, the checkpoint gate', checkpoint_gate),
-                ('one slot, the line out of service', line_out_of_service),
                 ('one slot, not delivered', not_delivered),
                 ('one slot, a node behind it that it cannot reach', unreachable_behind_it))
 

@@ -115,28 +115,6 @@ class TestDispatchVerb(Base):
         self.assertIn(NODE[:8], proc.stderr)
         self.assertIn('sw advance --cycle cyc --json', proc.stderr)
 
-    def test_a_cycle_out_of_service_refuses(self):
-        sb, action = self.pinned()
-        sb.set_cycle_status('cyc', 'inactive')
-
-        proc = sb.dispatch(check=False)
-
-        self.assertNotEqual(0, proc.returncode)
-        self.assertIn('not active', proc.stderr)
-        self.assertTrue(os.path.exists(action['prompt']), 'the refusal must not consume the prompt')
-
-    def test_a_status_word_outside_the_vocabulary_refuses(self):
-        """A status word outside the vocabulary is read as written: it is not `active`, so the door
-        holds here too (forged on disk -- the CLI writes canonical)."""
-        sb, action = self.pinned()
-        sb.rewrite_cycle(status='paused')
-
-        proc = sb.dispatch(check=False)
-
-        self.assertNotEqual(0, proc.returncode)
-        self.assertIn('not active', proc.stderr)
-        self.assertEqual('paused', sb.cycle()['status'], 'the file keeps its own word')
-
     def test_an_unknown_cycle_refuses_and_names_the_project(self):
         sb = self.ready_sandbox()
 
@@ -173,9 +151,9 @@ class TestDispatchVerb(Base):
         self.assertIn("no cycle named 'cyc'", other.stderr)
 
     # ── the line policy names a spawner ──────────────────────────────────────
-    # `cycle policy <cycle> spawner dsh|zcode` is a decision recorded on the line: the spawn call
-    # reads it, over this machine's environment variable and the host's own guess, yielding to a
-    # one-off `--spawner`. The machine-independent assertions lean on "who alone can produce this
+    # `config set spawner dsh|zcode --cycle <cycle>` records the decision on the line: the spawn
+    # call reads it, over this machine's environment variable and the host's own guess, yielding to
+    # a one-off `--spawner`. The machine-independent assertions lean on "who alone can produce this
     # name": with the environment saying zcode, a `dsh` in argv can only come from the line policy,
     # and a path can only come from the flag.
 
@@ -183,7 +161,9 @@ class TestDispatchVerb(Base):
         for cli in (False, True):
             with self.subTest(cli=cli):
                 sb, _action = self.pinned(cli=cli)
-                sb.set_policy('cyc', 'spawner', 'dsh', cli=cli)
+                # `config` always runs as the real process (the in-process harness restates only
+                # the verbs the pipeline drives); the two rails under test are the spawn calls.
+                sb.set_policy('cyc', 'spawner', 'dsh')
 
                 with mock.patch.dict(os.environ, {'DSH_CONDUCT_SPAWNER': 'zcode'}):
                     receipt, proc = sb.advance_cli()
@@ -207,14 +187,14 @@ class TestDispatchVerb(Base):
     def test_off_returns_the_answer_to_the_machine_setting(self):
         sb, _action = self.pinned()
         sb.set_policy('cyc', 'spawner', 'dsh')
-        sb.set_policy('cyc', 'spawner', 'off')
+        sb.config('unset', 'spawner', cycle='cyc')
 
         with mock.patch.dict(os.environ, {'DSH_CONDUCT_SPAWNER': 'zcode'}):
             receipt, proc = sb.advance_cli()
 
         self.assertEqual(0, proc.returncode, proc.stderr)
         self.assertIn('zcode-spawn.ps1', receipt['spawned'][0],
-                      '`off` must clear the policy, not park it at its last word')
+                      'unset drops the entry, so the machine setting answers again')
 
     def test_a_per_call_flag_beats_the_line_policy(self):
         sb, _action = self.pinned()

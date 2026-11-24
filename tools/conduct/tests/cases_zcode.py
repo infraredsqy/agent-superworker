@@ -263,15 +263,16 @@ class TestSpawnerChoice(unittest.TestCase):
     # ── the line-policy tier ─────────────────────────────────────────────────
     # `resolve_spawner`'s whole priority: the CLI naming it > this line's `spawner` policy >
     # environment variable > host > `dsh`. A line policy is a decision on disk
-    # (`cycle policy <cycle> spawner …`), so it beats this machine's environment variable and host
-    # probe -- a probe that fails intermittently must not send a line pinned to zcode back to DSH.
+    # (`config set spawner … --cycle <cycle>`), so it beats this machine's environment variable and
+    # host probe -- a probe that fails intermittently must not send a line pinned to zcode back to
+    # DSH.
 
     def policy_root(self, policies):
         """A minimal project: `.superworker/state.json` with one cycle, carrying `policies` (or none)."""
         root = Path(tempfile.mkdtemp(prefix='conduct-spawner-policy-'))
         self.addCleanup(shutil.rmtree, root, ignore_errors=True)
         (root / '.superworker').mkdir()
-        cycle = {'id': 'cyc', 'status': 'active', 'holding': []}
+        cycle = {'id': 'cyc', 'holding': []}
         if policies is not None:
             cycle['policies'] = policies
         (root / '.superworker' / 'state.json').write_text(
@@ -315,7 +316,7 @@ class TestSpawnerChoice(unittest.TestCase):
         self.assertEqual(pipeline.resolve_spawner(root, 'no-such-cycle'), pipeline.SPAWNER_SCRIPT)
 
     def test_off_is_a_word_the_writer_side_clears(self):
-        """`cycle policy <cycle> spawner off` removes the key; the read side then reports nothing."""
+        """`config unset spawner --cycle <cycle>` removes the key; the read side then reports nothing."""
         root = self.policy_root({'spawner': 'zcode'})
         self.assertEqual(pipeline.cycle_policy(pipeline.find_cycle(
             pipeline.load_state(root), 'cyc')).get('spawner'), 'zcode')

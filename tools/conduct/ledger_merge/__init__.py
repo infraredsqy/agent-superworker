@@ -67,8 +67,6 @@ AUTO-MERGE  (no question asked)
   * state cycle `path` (append-only)                  -> the longer list when one is a prefix of the
                                                          other; else the two tails merged, ordered by
                                                          `ended_at` (`started_at` as fallback)
-  * state cycle `status`                              -> the two words are `active` / `inactive`;
-                                                         two sides naming different ones is a fight
   * instructions resolution (state + its stamp)       -> the side whose `resolved_at` is newer
   * signals                                           -> a terminal status beats a non-terminal one;
                                                          otherwise the newer file mtime (tie: ours)
@@ -83,8 +81,7 @@ FLAG  (nothing is written, exit 1, a human decides)
     points at is not (deleted by this merge, while the other side added or kept the edge). The
     pipeline reads a dangling edge as SATISFIED, so the dependent node would become dispatchable with
     nothing said until somebody runs `dag-manage validate`
-  * state cycle: `title` / `tags` / `policies` both changed to different values (`status` is
-    reachable only as a real disagreement: two sides naming two different words)
+  * state cycle: `title` / `tags` / `policies` both changed to different values
   * instructions: the same `id` added by BOTH sides with different content (an add/add collision)
   * instructions: an entry one side removed with `rm`, an EDIT of that entry on the other -- the
     graph's delete-vs-edit shape, for the same reason (a human said "take it off", a machine said

@@ -17,7 +17,7 @@ wording a record that cannot be read gets, is `tools/shared/jsonio.py`'s: it rai
 A cycle record in `state.json` is the whole of a cycle -- its identity, where it is now, and the
 path it has walked:
 
-    {"id": ..., "title": ..., "status": "active",
+    {"id": ..., "title": ...,
      "holding": [{"id": "<uuid>", "since": "..."}],
      "path": [{"node": "<uuid>", "started_at": "...", "ended_at": "...", "result": "completed"}],
      "tags": [...], "policies": {"when_shelved": "stop", "parallel": 2}}
@@ -77,12 +77,12 @@ def __getattr__(name: str):
     raise AttributeError(f'module {__name__!r} has no attribute {name!r}')
 
 
-# ── the writer package's own two files, borrowed ─────────────────────────────
-# A cycle's policy table and algorithms live in `state/cycles.py` (that side owns writing,
-# `cycle policy`), and holding's canonical reading lives in `state/store.py` (that side owns the
-# claim's reads and writes). This side only reads them, so it takes them from the one source rather
-# than keeping its own copy: two copies drifting apart is how "a line is configured for `zcode` but
-# read as unconfigured" and "two lines grab the same slot" come about.
+# ── the writer package's own files, borrowed ─────────────────────────────────
+# A cycle's policy table and algorithms live in `state/cycles.py` (that side owns writing the
+# record's `policies` cell), and holding's canonical reading lives in `state/store.py` (that side
+# owns the claim's reads and writes). This side only reads them, so it takes them from the one
+# source rather than keeping its own copy: two copies drifting apart is how "a line is configured
+# for `zcode` but read as unconfigured" and "two lines grab the same slot" come about.
 #
 # Both packages are loaded by path, and importing each other would wind a cycle, so what is taken is
 # the **file**: through this tree's one loader (`tools/shared/loader.py`), giving the two files a
@@ -140,9 +140,8 @@ _holding_ids = _STATE_STORE._holding_ids
 # `dag-manage.py`).
 #: Node status: `todo` is in play and not delivered (a node some cycle is running is still todo),
 #: `shelved` is out of play waiting for a human, `completed` is delivered.
-#: A cycle has only two statuses: `active` -- this line should push forward -- and `inactive` -- do
-#: not push. Why a line stopped is not worth keeping in the status (the reason at the moment it
-#: stopped is).
+#: A line carries no status of its own: it runs while it holds nodes, and that is read off the
+#: holding, not off a stored word.
 #: Node execution mode: `manual` is a discussion slot (no execute→review→fix loop), `checkpoint`
 #: runs the loop but the close stops and waits for a human to say continue, `auto` has the close
 #: open the next node itself. Those three words are all of them.
@@ -323,19 +322,30 @@ def load_dag(project: Path) -> dict:
     return data
 
 
-def active_cycles(state: dict) -> list:
-    return [c for c in state.get('cycles', []) if c.get('status') == 'active']
+def running_cycles(state: dict) -> list:
+    """The lines that hold at least one node right now -- the stateless reading of "is running".
+
+    A line is not a status on a record: it runs while it has work in its hand. Why a line stopped
+    is not worth keeping in the record (the reason at the moment it stopped is).
+    """
+    return [c for c in state.get('cycles', []) if _holding_ids(c)]
 
 
 def find_cycle(state: dict, cycle_id: str | None) -> dict | None:
+    """The line this call is about: the one named, or the single line holding nodes.
+
+    The unnamed reading is stateless on purpose: exactly one line currently holding nodes is taken;
+    none reads as "no default", and several is `None` here -- the plan folds that absence into its
+    ask_user answer, naming the candidates.
+    """
     cycles = state.get('cycles', [])
     if cycle_id:
         for c in cycles:
             if c['id'] == cycle_id:
                 return c
         return None
-    act = active_cycles(state)
-    return act[0] if len(act) == 1 else None
+    running = running_cycles(state)
+    return running[0] if len(running) == 1 else None
 
 
 def cycle_path(cycle: dict) -> list:

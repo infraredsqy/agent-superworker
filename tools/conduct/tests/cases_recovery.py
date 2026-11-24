@@ -104,10 +104,9 @@ class TestRetry(Base):
         not refused again.
 
         The `failed` verdict stays on the path as history, and the redo's `completed` is appended
-        as a second step -- a walk revisiting a node is legal. The redo's delivery happens while
-        the line is stopped: it only records (closes the slot, marks the DAG) and writes no line
-        status.
-        """
+        as a second step -- a walk revisiting a node is legal. The redo runs while the line stands
+        behind its shelved gate: a claim (`hold`) is not a pick, so the gate does not stop the
+        repair, and the close records it like any other."""
         sb = self.make(cli=True)
         sb.add_node(NODE, 'UI design', mode='auto')
         sb.start_cycle()
@@ -125,9 +124,6 @@ class TestRetry(Base):
 
         self.assertEqual([s['result'] for s in sb.path()], ['failed', 'completed'])
         self.assertEqual(sb.dag_status(NODE), 'completed')
-        self.assertEqual(sb.cycle()['status'], 'inactive',
-                         'a redo delivery on a stopped line only records; the line keeps the '
-                         'status it was given')
 
 
 class TestHandoff(Base):
@@ -183,8 +179,9 @@ class TestHandoff(Base):
         self.assertEqual(sb.current_node(), NODE)
         settled = sb.settle(NODE)
         self.assertEqual(settled['action'], 'settle')
-        self.assertTrue(settled['parked'])
         self.assertEqual(sb.dag_status(NODE), 'shelved')
+        self.assertIn(f'sw dag revive {NODE}', settled['note'],
+                      'the shelved gate names the revive that clears it')
 
     def test_outputs_that_are_not_a_json_object_are_refused(self):
         """`-o` must be a JSON object: a bare list parses as JSON and is still the wrong shape, so

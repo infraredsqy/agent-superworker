@@ -19,19 +19,17 @@ it decides who can see the entry:
 # global: every session that reads the list from now on sees it, and it stays in force
 sw instruction add --text "<the user's own words>" --scope global
 
-# cycle: the sessions in this cycle see it, and it is gone when the cycle ends
+# cycle: the sessions on this line see it while the line still carries work, and it fades
+# out once the line stands empty
 sw instruction add --text "<the user's own words>" --scope cycle --cycle <id>
-
-# node: it governs only the node it was recorded on, and it is gone when that node closes
-sw instruction add --text "<the user's own words>" --scope node --node <id>
 ```
 
-- With two lines side by side, `--cycle <id>` / `--node <id>` has to be named; when it cannot
-  bind, the tool refuses the call
+- With two lines running side by side, `--cycle <id>` has to be named; when it cannot bind, the
+  tool refuses the call
 - A working run reads the list once when it starts: what you record midway is unseen by the run
   already in flight, and takes effect from the next one
 - Words about "how far it runs, when it stops" (stop after three) do not belong to this list: they
-  are the line's own policy key, written with `cycle policy <line> stop_after_nodes 3`. It can
+  are the line's own knob, written with `config set stop_after_nodes 3 --cycle <line>`. It can
   only add a stop point to that line — the node's own `mode` still speaks first (`checkpoint` stops
   just the same) — and `off` takes the count away. Entries in this list take no part in stopping,
   and recording one here will not stop anything

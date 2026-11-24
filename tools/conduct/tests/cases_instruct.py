@@ -1,9 +1,11 @@
-"""The standing-instruction account: one account file, three scopes, two targets, two states.
+"""The standing-instruction account: one account file, two scopes and one retired word, two targets,
+two states.
 
 Nothing is injected into a dispatch prompt any more, so `instruction list` IS the instruction channel
 -- a session runs it among its first commands and reads where it stands. Everything here is about
 that account: what it keeps verbatim, which entries a reader can see from where, and what the owner
-can take back.
+can take back. The `node` scope is retired: an older account's rows carrying that word stay on disk,
+are read by no view, and are counted in the account views.
 """
 
 from __future__ import annotations
@@ -15,15 +17,15 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from cases_base import Base, NODE, NODE2  # noqa: E402
-from harness import run_state_manage  # noqa: E402
+from harness import run_dag, run_state_manage  # noqa: E402
 
 __all__ = ['TestInstructionScope', 'TestInstructionTargets', 'TestInstructionAuthority',
            'TestInstructionRemoval', 'TestInstructionRevival']
 
 
 class TestInstructionScope(Base):
-    """Three scopes, and the one judgement they carry: where an entry was recorded decides who can
-    read it."""
+    """Two scopes -- global and cycle -- and the one judgement they carry: where an entry was
+    recorded decides who can read it. A third word exists only as retired data."""
 
     def with_cycle(self, count=1):
         sb = self.make()
@@ -33,6 +35,20 @@ class TestInstructionScope(Base):
             sb.add_node(NODE2, 'another line', mode='auto')
         return sb
 
+    def forge_node_row(self, sb, ins_id='i-0099', node=NODE, text='an old node-scoped constraint',
+                       target='stage'):
+        """One `scope: node` row, written straight to the account: `add` no longer writes this
+        scope, so the only way one exists is that an older tool left it there. Fixture data, never
+        a pipeline step."""
+        account = sb.read_instructions()
+        account.setdefault('instructions', []).append({
+            'id': ins_id, 'text': text, 'scope': 'node', 'target': target, 'state': 'live',
+            'cycle': None, 'node': node, 'said_by': 'user', 'at': '2026-09-01T00:00:00Z',
+            'resolved_at': None, 'note': None})
+        (sb.root / '.superworker' / 'instructions.json').write_text(
+            json.dumps(account, ensure_ascii=False, indent=2), encoding='utf-8')
+        return ins_id
+
     def test_a_global_entry_is_readable_anywhere(self):
         sb = self.with_cycle()
         sb.instruct('a global constraint')
@@ -40,7 +56,10 @@ class TestInstructionScope(Base):
         visible = sb.instruct_visible_cli()
         self.assertEqual([i['text'] for i in visible], ['a global constraint'])
 
-    def test_a_cycle_entry_is_readable_while_its_cycle_is_active(self):
+    def test_a_cycle_entry_is_readable_while_its_line_carries_work(self):
+        """`cycle` is measured against the line still carrying work -- running, or waiting on a
+        human at a gate. The line going idle is what takes the entry out of sight; no status word
+        is involved, because no record carries one."""
         sb = self.with_cycle()
         sb.instruct('a constraint for this line', scope='cycle')
 
@@ -49,174 +68,159 @@ class TestInstructionScope(Base):
         self.assertEqual(entry['cycle'], 'cyc')
         self.assertEqual([i['text'] for i in sb.instruct_visible_cli()], ['a constraint for this line'])
 
-        sb._tool('cycle', 'status', 'cyc', 'inactive')
-        self.assertEqual(sb.instruct_visible_cli(), [])
-
-    def test_a_node_entry_is_readable_while_its_node_is_unfinished(self):
-        sb = self.with_cycle()
-        sb.instruct('a constraint for this node', scope='node')
-
-        entry = sb.instruct_list()[0]
-        self.assertEqual(entry['scope'], 'node')
-        self.assertEqual(entry['node'], NODE)
-        self.assertEqual([i['text'] for i in sb.instruct_visible_cli()], ['a constraint for this node'])
-
         sb.write_signal('cyc', NODE, 'completed', 'done')
         sb.settle(NODE)
         self.assertEqual(sb.instruct_visible_cli(), [],
-                         'a node entry outlived the node it was recorded in')
+                         'the line went idle, and the entry went out of sight with it')
 
-    def test_a_finished_nodes_entry_leaves_the_view_once_the_line_lets_go(self):
-        """Once this node is done and the line lets go of it, the position cannot be pinned (no
-        active line holds it): the verdict falls back to reading the state of the node the entry is
-        bound to -- `completed`, so it is not read out.
+    def test_a_cycle_entry_survives_at_a_gate(self):
+        """Waiting on a human is still carrying work: behind a checkpoint gate the line's cycle
+        entry is read as ever, and the approval that clears the gate does not change that -- what
+        ends the entry is the line going idle."""
+        sb = self.make()
+        sb.add_node(NODE, 'UI design', mode='checkpoint')
+        sb.add_node(NODE2, 'what comes next', mode='auto', deps=[NODE])
+        sb.start_cycle()
+        sb.instruct('a constraint for this line', scope='cycle')
 
-        Naming this node reads the same answer: no active line holds it, so the position cannot be
-        pinned either.
-        """
-        sb = self.with_cycle()
-        sb.instruct('a constraint for this node', scope='node')
         sb.write_signal('cyc', NODE, 'completed', 'done')
         sb.settle(NODE)
+        self.assertEqual([i['text'] for i in sb.instruct_visible_cli()],
+                         ['a constraint for this line'],
+                         'the gate is waiting on a human, and the entry is still in force')
 
-        self.assertEqual(sb.instruct_visible_cli(), [])
-        self.assertEqual(sb.instruct_visible_cli(node=NODE), [])
+        run_dag(sb.root, 'approve', NODE)
+        sb.advance('cyc')
+        self.assertEqual(sb.current_node(), NODE2)
+        self.assertEqual([i['text'] for i in sb.instruct_visible_cli()],
+                         ['a constraint for this line'],
+                         'running again changes nothing about the reading')
 
-    def test_a_named_node_is_not_swapped_for_the_one_in_hand(self):
-        """The position `--node X` names IS X: it is not swapped even when the line is holding
-        another node.
+    def test_an_entry_records_the_node_the_line_held_as_provenance(self):
+        """`add` still writes WHICH node the line held when the sentence was said -- provenance,
+        for tracing the sentence back to its conversation. No scope is measured against it: the
+        node cell is a fact about the moment, not a visibility level."""
+        sb = self.with_cycle()
+        sb.instruct('a constraint for this line', scope='cycle')
 
-        The slot in hand says where the **line** is; `--node` says which slot the **reader** is in
-        -- swapping it would put the reader elsewhere on the line, reading the constraints there.
-        """
+        entry = sb.instruct_list()[0]
+        self.assertEqual(entry['node'], NODE)
+        self.assertEqual(entry['scope'], 'cycle', 'the node cell carries no scope of its own')
+
+    def test_add_refuses_the_retired_scope(self):
+        """`--scope node` is not a vocabulary word any more: argparse stops the call right there,
+        and nothing is written."""
         sb = self.make()
-        sb.add_node(NODE, 'UI design', mode='auto')
-        sb.add_node(NODE2, 'another line', mode='auto')
-        sb.start_cycle()                       # the line holds NODE
-        sb.instruct('only NODE has this constraint', scope='node', node=NODE)
-        sb.instruct('only NODE2 has this constraint', scope='node', node=NODE2)
+        proc = sb._tool('instruction', 'add', '--text', 'x', '--scope', 'node', check=False,
+                        cli=True)
 
-        # nothing named: read the slot in hand.
-        self.assertEqual([i['text'] for i in sb.instruct_visible_cli()], ['only NODE has this constraint'])
-        # NODE2 is named: it takes effect as written, not swapped for the NODE in hand.
-        self.assertEqual([i['text'] for i in sb.instruct_visible_cli(node=NODE2)],
-                         ['only NODE2 has this constraint'])
+        self.assertNotEqual(proc.returncode, 0)
+        self.assertIn('invalid choice', proc.stderr)
+        self.assertEqual(sb.instruct_list(), [])
 
-    def test_a_node_entry_is_not_read_at_another_nodes_close(self):
-        """The close-out and the reading side stand in the same position -- that is the one
-        judgement the position scheme carries.
+    def test_a_retired_row_is_read_by_no_view(self):
+        """A row an older account wrote with the retired word: skipped by the default view, absent
+        from the machine's account view, kept byte for byte on disk."""
+        sb = self.with_cycle()
+        sb.instruct('a constraint this tool wrote', scope='cycle')
+        ins_id = self.forge_node_row(sb)
+        before = sb.read_instructions()
 
-        A boundary instruction bound to NODE2 must not be read out when NODE closes: a session
-        standing on NODE cannot see it. Were the close-out to judge for itself by "is the bound node
-        done", the same position would read two answers.
-        """
+        self.assertEqual([i['text'] for i in sb.instruct_visible_cli()],
+                         ['a constraint this tool wrote'],
+                         'the retired row is not read out beside the live ones')
+        self.assertNotIn(ins_id, [r['id'] for r in sb.instruct_list_cli()],
+                         'the machine view of the account lists no retired row')
+        self.assertEqual(before, sb.read_instructions(), 'a read left the account untouched')
+
+    def test_the_account_views_count_the_retired_rows(self):
+        """The one place their existence is said out loud: the human account view appends a tail
+        line -- how many sit there, and the one move that takes one off."""
+        sb = self.with_cycle()
+        self.forge_node_row(sb, ins_id='i-0098', text='old one')
+        self.forge_node_row(sb, ins_id='i-0099', text='old two')
+
+        tail = ('(2 more entries on this account carry a retired scope word: kept, read by '
+                'no view. sw instruction rm i-0098 takes one off.)')
+        human_all = sb._tool('instruction', 'list', '--all', cli=True).stdout
+        self.assertIn(tail, human_all)
+        self.assertNotIn('old one', human_all.split('(2 more')[0],
+                         'the rows themselves are not listed; only the count is')
+
+        self.assertIn(tail,
+                      sb._tool('instruction', 'list', '--scope', 'global', cli=True).stdout,
+                      'every account view carries the same tail line')
+
+    def test_rm_takes_a_retired_row_off(self):
+        """The row is data like any other: the owner's removal works on it, and the tail line goes
+        with the row."""
+        sb = self.with_cycle()
+        ins_id = self.forge_node_row(sb)
+
+        proc = sb.instruct_rm(ins_id, cli=True)
+
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        self.assertNotIn('node', [e['scope'] for e in sb.instruct_list()])
+        self.assertNotIn('retired scope word',
+                         sb._tool('instruction', 'list', '--all', cli=True).stdout,
+                         'nothing retired sits on the account any more')
+
+    def test_a_scoped_list_read_refuses_the_retired_word(self):
+        """The flag's vocabulary is the two live scopes: argparse stops the call right there, so
+        the retired word cannot even name a view."""
         sb = self.make()
-        sb.add_node(NODE, 'UI design', mode='auto')
-        sb.add_node(NODE2, 'another line', mode='auto')
-        sb.start_cycle()
-        sb.instruct('only the other node has this constraint', scope='node', target='boundary',
-                    node=NODE2)
 
-        self.assertEqual(sb.instruct_visible_cli(node=NODE), [])
-        self.assertEqual([i['text'] for i in sb.instruct_list()], ['only the other node has this constraint'])
+        proc = sb._tool('instruction', 'list', '--scope', 'node', check=False, cli=True)
 
-        sb.write_signal('cyc', NODE, 'completed', 'done')
-        action = sb.settle(NODE)
-
-        self.assertEqual(action['action'], 'settle', action)
-        self.assertFalse(action['parked'],
-                         "another node's boundary instruction capped this close")
-        # The line carries on: the next advance claims the node the ranking picks, and this settle
-        # pinned nobody.
-        self.assertIsNone(sb.current_node())
-        self.assertEqual([cell['node_id'] for cell in sb.advance()['plan']['nodes']], [NODE2])
-
-    def test_the_place_is_the_node_in_hand_even_within_one_line(self):
-        """When one line holds two nodes at once (`parallel`), an entry follows the node in hand,
-        not the line."""
-        sb = self.make()
-        sb.add_node(NODE, 'UI design', mode='auto')
-        sb.add_node(NODE2, 'another line', mode='auto')
-        sb.start_cycle()
-        sb.set_policy('cyc', 'parallel', 2)
-        sb.hold(NODE2)
-        sb.instruct('only the other node has this constraint', scope='node', node=NODE2)
-
-        self.assertEqual(sb.instruct_visible_cli(node=NODE), [])
-        self.assertEqual([i['text'] for i in sb.instruct_visible_cli(node=NODE2)],
-                         ['only the other node has this constraint'])
+        self.assertNotEqual(proc.returncode, 0)
+        self.assertIn('invalid choice', proc.stderr)
+        self.assertIn("'global', 'cycle'", proc.stderr)
 
     def test_two_lines_side_by_side_read_the_wide_way_when_nothing_names_your_place(self):
         """When the position cannot be pinned, lean to the noisy side.
 
-        With two active cycles side by side and nothing saying which node is in hand, the pointer
+        With two lines running side by side and nothing saying which node is in hand, the pointer
         cannot tell which line is asking, so `cycle`-scoped entries are read out as they stand --
         missing a real constraint costs far more than reading one unrelated entry too many. Say
-        which node is in hand, and the read follows that line.
-        """
+        which node is in hand, and the read follows that line."""
         sb = self.make()
         sb.add_node(NODE, 'UI design', mode='auto')
         sb.add_node(NODE2, 'another line', mode='auto')
         sb.start_cycle('one')
-        sb.start_cycle('two', force=True)
+        sb.start_cycle('two')
         sb.instruct('constraint of one', scope='cycle', cycle='one')
 
         self.assertEqual([i['text'] for i in sb.instruct_visible_cli()], ['constraint of one'])
         self.assertEqual([i['text'] for i in sb.instruct_visible_cli(node=NODE)], ['constraint of one'])
         self.assertEqual(sb.instruct_visible_cli(node=NODE2), [])
 
-    def test_a_node_entry_does_not_leak_to_the_node_that_comes_after(self):
-        """The next node of the same line is a different place: the entry recorded in the previous
-        node is not read there."""
-        sb = self.make()
-        sb.add_node(NODE, 'UI design', mode='auto')
-        sb.add_node(NODE2, 'what comes next', mode='auto', deps=[NODE])
-        sb.start_cycle()
-        sb.instruct('only the first node has this constraint', scope='node')
-
-        self.assertEqual([i['text'] for i in sb.instruct_visible_cli()], ['only the first node has this constraint'])
-
-        sb.write_signal('cyc', NODE, 'completed', 'done')
-        sb.settle(NODE)
-
-        # The settle claims nothing, so the place moves on with the next advance -- and the entry
-        # recorded in the first node is not read once the line stands on the second.
-        self.assertIsNone(sb.current_node())
-        sb.advance()
-        self.assertEqual(sb.current_node(), NODE2)
-        self.assertEqual(sb.instruct_visible_cli(), [],
-                         'the entry followed the line into a node it was never recorded in')
-
     def test_the_default_view_is_computed_from_where_the_pipeline_stands(self):
-        """All three scopes at once, and the answer is the union of what is live from here."""
+        """Both scopes at once, and the answer is the union of what is live from here."""
         sb = self.with_cycle()
         sb.instruct('the global constraint')
         sb.instruct('the constraint for this line', scope='cycle')
-        sb.instruct('the constraint for this node', scope='node')
 
         self.assertEqual({i['text'] for i in sb.instruct_visible_cli()},
-                         {'the global constraint', 'the constraint for this line',
-                          'the constraint for this node'})
+                         {'the global constraint', 'the constraint for this line'})
 
-    def test_an_entry_with_nothing_to_bind_to_is_refused(self):
-        """An unbound cycle/node entry would be read as visible everywhere, forever -- the one
-        failure the scopes exist to prevent."""
+    def test_an_unbound_cycle_entry_is_refused(self):
+        """An unbound cycle entry would be read as visible everywhere, forever -- the one failure
+        the scope exists to prevent."""
         sb = self.make()
-        for scope in ('cycle', 'node'):
-            proc = sb._tool('instruction', 'add', '--text', 'x', '--scope', scope, check=False,
-                            cli=True)
-            self.assertNotEqual(proc.returncode, 0, scope)
-            self.assertIn('bind', proc.stderr, scope)
+        proc = sb._tool('instruction', 'add', '--text', 'x', '--scope', 'cycle', check=False,
+                        cli=True)
+        self.assertNotEqual(proc.returncode, 0)
+        self.assertIn('bind', proc.stderr)
         self.assertEqual(sb.instruct_list(), [])
 
-    def test_a_line_can_be_named_by_hand_when_two_are_active(self):
+    def test_a_line_can_be_named_by_hand_when_two_are_running(self):
         """Two lines side by side: the state cannot say which one is asking, so the caller names
         the line. The entry is then read from there and from nowhere else."""
         sb = self.make()
         sb.add_node(NODE, 'UI design', mode='auto')
         sb.add_node(NODE2, 'another line', mode='auto')
         sb.start_cycle('one')
-        sb.start_cycle('two', force=True)
+        sb.start_cycle('two')
         sb.instruct('only two has this constraint', scope='cycle', cycle='two')
 
         entry = sb.instruct_list()[0]
@@ -235,7 +239,7 @@ class TestInstructionScope(Base):
         sb.add_node(NODE, 'UI design', mode='auto')
         sb.add_node(NODE2, 'another line', mode='auto')
         sb.start_cycle('one')
-        sb.start_cycle('two', force=True)
+        sb.start_cycle('two')
         sb.instruct('constraint of one', scope='cycle', cycle='one')
         sb.instruct('a constraint everyone reads')
 

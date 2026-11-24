@@ -42,6 +42,12 @@
 
 插进图里的节点同样只落 `spec.md`：插入那一步把文本写进文件，节点记录一个字节都不多。
 
+线记录同样只有几样：`holding`（这条线此刻握着谁）、`path`（走过的每一步）、`tags` 与 `policies`。
+**线记录没有状态格**——在不在跑由 `holding` 读出来，停下来为什么写在停下那一刻的 `note` / `reason`
+里。停闸是一道两边同判的读数（`checkpoint` 未批 / 搁置未救 / 跑够 `stop_after_nodes`），放行的那条
+命令写在闸自己的句子里；批一次交付记在**节点**自己的格子上（`approved_at`，按交付算），线的记录
+不沾它。
+
 ## 3. 词面
 
 一个操作一个词，词的样子两边一致：
@@ -50,6 +56,8 @@
   成环在写之前拒掉）；`dag search` 默认只比标题，`--verbose` 才读 `spec.md` 正文
 - `dag validate` 判三条会坏图的：成环、悬空依赖、同一条边写两遍。孤立节点是一条读数，报出来，不判失败
 - `instruction add` 只记「说给人听的话」；**跑多远、何时停不在这份清单里**
+- 这条线自己的旋钮（`when_shelved` / `parallel` / `stop_after_nodes` / `model` / `spawner`）走
+  `config set <键> <值> --cycle <线>`：词面与落点（线记录的 `policies`）两边一致
 - 退出码分得出「这行字收不了」与「跑了但没过」：收不了的走 2（用法不对、记录读不出、`dag update`
   没点名任何改动），跑过但答案是失败走 1。同一个词在两份实现里报同一种结果，脚本才能照码分流
 
@@ -87,7 +95,7 @@ spec 的判据可以改：世界长出新的模块、页面、对照样之后，
 
 改动落在上面哪一层，就用哪一处的读法确认，别凭记忆：
 
-- 词面：`sw dag --help`、`sw cycle policy --help`、`sw instruction add --help`——调用行的样子与
+- 词面：`sw dag --help`、`sw config set --help`、`sw instruction add --help`——调用行的样子与
   退出码都从工具自己嘴里读
 - 记录：挑一个项目读 `.superworker/ideas.json` 与 `nodes/<id>/`，看格子与文件名是否就是上表说的
 - 判据：四套测试（`dag` / `shared` / `conduct` / 插件）跑通；`conduct` 的用例就是那些判断的可执行版本

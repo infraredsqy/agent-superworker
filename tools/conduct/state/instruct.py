@@ -7,7 +7,7 @@ entries a reader sees from where the pipeline stands, and the `instruction` subc
 import json
 import sys
 
-from .store import (_holding_ids, _ledger_lock, _now, _read_dag, _read_instructions, _read_state,
+from .store import (_holding_ids, _ledger_lock, _now, _read_instructions, _read_state,
                     _write_instructions, ledger_dir_for)
 from .pipeline_loader import _load_pipeline
 
@@ -16,8 +16,9 @@ from .pipeline_loader import _load_pipeline
 # One account, one writer (this CLI). Any session may ADD one; the visibility of what it added is
 # decided by the entry's own `scope`, and the session that closes a node may RESOLVE one. The two
 # moves that take an entry OFF the account -- archiving it, and taking it away text and all -- are
-# the owner's alone. Three scopes; the defaults lean the "noisy" way on purpose (see the module notes
-# below).
+# the owner's alone. Two scopes; the defaults lean the "noisy" way on purpose (see the module notes
+# below). An older account may still carry the retired `node` word: those rows are kept and counted,
+# read by no view.
 
 VALID_TARGETS = ('stage', 'boundary')
 
@@ -26,7 +27,7 @@ VALID_TARGETS = ('stage', 'boundary')
 LIVE_STATE = 'live'
 #: The account has two states, and one of them is written by the owner alone: `live` (in force) and
 #: `withdrawn` (archived -- still on the account, no longer read). Nothing else ends an entry: where
-#: it can be seen from is derived on every read from its scope and the bound node/cycle (the impl's
+#: it can be seen from is derived on every read from its scope and the bound line (the impl's
 #: `instruction_in_scope`), so a scoped entry goes out of sight on its own. A record carrying any
 #: other word in `state` is not one of these; it is read as archived, and nothing writes it back
 #: (`_retired`). Taking an entry off the account is NOT a third state: the entry is not in the list
@@ -66,7 +67,7 @@ def valid_scopes() -> tuple:
 
 
 def _scope_from_flag(raw: str | None) -> str | None:
-    """A `--scope` value as a scope, or None when it is not one of the three."""
+    """A `--scope` value as a scope, or None when it is not one of the two."""
     if raw is None:
         return None
     return raw if raw in _scope_rules().SCOPES else None
@@ -138,21 +139,21 @@ def _next_instruction_id(data: dict) -> str:
 
 # ── where the pipeline stands, and what is visible from there ──
 
-def _cycle_of_node(active: list, node: str) -> str | None:
-    """Node to cycle, backwards: which active cycle is holding this node right now?
+def _cycle_of_node(running: list, node: str) -> str | None:
+    """Node to line, backwards: which running line is holding this node right now?
 
     A node id is unique in the whole DAG, and a cycle's record says which set of nodes it holds at
-    this moment -- so "which line the reader stands on" can be read off disk even with two active
-    cycles side by side, with no guessing at a "current cycle". Only exactly one hit counts: when
+    this moment -- so "which line the reader stands on" can be read off disk even with two lines
+    running side by side, with no guessing at a "current cycle". Only exactly one hit counts: when
     two lines hold the same node (the same work started by two lines at once), the answer is more
     than one, and None comes back.
     """
-    hits = [c['id'] for c in active if node in _holding_ids(c)]
+    hits = [c['id'] for c in running if node in _holding_ids(c)]
     return hits[0] if len(hits) == 1 else None
 
 
 def _position(project: str | None = None, node: str | None = None) -> tuple:
-    """`(current cycle id, current node id)` -- what `cycle current` reads, or `(None, None)`.
+    """`(current cycle id, current node id)` -- the line that carries work and the node in its hand.
 
     Read through the store's own door (`_read_state`) rather than the module-level `LEDGER_DIR`, so
     `--project` decides which workspace answers.
@@ -160,22 +161,23 @@ def _position(project: str | None = None, node: str | None = None) -> tuple:
     `node` is the reader saying where it stands (`instruction list --node <id>`), and it stands as
     named: the node in the line's hand is not substituted for it. That is what the flag is for -- the
     hand says where the LINE is, and the reader is saying which node it is the reader of. With one
-    active cycle the cycle half comes from state.json; with two or more side by side the named node
-    is what pins the line down as well (the active cycle holding it, when exactly one does).
+    running line the cycle half comes from state.json; with two or more side by side the named node
+    is what pins the line down as well (the running line holding it, when exactly one does).
 
-    When nothing says where the reader stands -- no active cycle, two of them and no node named, or a
-    named node no active line holds -- both halves come back None, and the reader judges each entry
-    by the status of what it is bound to instead (the wide reading, see `instruction_in_scope`).
+    When nothing says where the reader stands -- no running line, two of them and no node named, or
+    a named node no running line holds -- both halves come back None, and the reader judges each
+    entry by whether the line it is bound to still carries work (the wide reading, see
+    `instruction_in_scope`).
     """
     state = _read_state(project)
-    active = [c for c in state.get('cycles', []) if c.get('status') == 'active']
-    if len(active) == 1:
-        cycle = active[0]
+    running = [c for c in state.get('cycles', []) if _holding_ids(c)]
+    if len(running) == 1:
+        cycle = running[0]
     elif node:
-        cycle_id = _cycle_of_node(active, node)
+        cycle_id = _cycle_of_node(running, node)
         if cycle_id is None:
             return (None, None)
-        cycle = next(c for c in active if c['id'] == cycle_id)
+        cycle = next(c for c in running if c['id'] == cycle_id)
     else:
         return (None, None)
     if node:
@@ -202,8 +204,8 @@ def _instruct_empty_lines(total: int, scope: str | None, global_total: int) -> l
     The distinctions matter to a reader: "no instructions" is a green light, while "the account
     exists but nothing matched" is a different thing and must not be described as the first. Getting
     this wrong in the reassuring direction is exactly how a live instruction reads as absent. The
-    vocabulary is the account's: an entry is `global` / `cycle` / `node`, and the older word for the
-    first of those has no place in an answer.
+    vocabulary is the account's: an entry is `global` or `cycle` (an older account may still carry
+    the retired `node` word; those rows are counted in the account views, read by no view).
     """
     if not total:
         return ['This project has no instruction record at all.',
@@ -227,18 +229,28 @@ def _nothing_visible_lines(total: int) -> list:
     from reading as a green light.
     """
     return ['No instruction is visible from this step.',
-            f'(The instruction record has {total} entries: they are bound to another cycle or '
-            f'another node, or they are no longer in force. When the position cannot be pinned down '
+            f'(The instruction record has {total} entries: they are bound to another line, or they '
+            f'are no longer in force. When the position cannot be pinned down '
             f'these entries are still read out -- reading as empty means they really cannot reach '
             f'this step.)']
 
 
+def _retired_scope_line(items: list) -> str | None:
+    """The one sentence an account view appends when retired rows sit on it: they are kept, read by
+    no view, and `sw instruction rm` is how one is taken off."""
+    retired = [i for i in items if _scope_rules().instruction_is_retired(i)]
+    if not retired:
+        return None
+    word = 'entry' if len(retired) == 1 else 'entries'
+    return (f'({len(retired)} more {word} on this account carry a retired scope word: kept, read '
+            f'by no view. sw instruction rm {retired[0]["id"]} takes one off.)')
+
+
 #: How a scope is spelled for the reader. The vocabulary is English in the account and in the flag
-#: (`--scope global|cycle|node`); the sentences a session reads spell the scope out in words, and
+#: (`--scope global|cycle`); the sentences a session reads spell the scope out in words, and
 #: none of them carries the word `cycle`, which is also how the cycle ids in this account start.
 SCOPE_WORDS = {'global': 'global (counts anywhere)',
-               'cycle': 'for this run (it stops counting once this run ends)',
-               'node': 'this node only (it stops counting once this node is done)'}
+               'cycle': 'for this run (it stops counting once this run ends)'}
 
 
 def _render_constraints(items: list) -> None:
@@ -261,75 +273,59 @@ def _render_constraints(items: list) -> None:
         print()
 
 
-def _new_entry_binding(scope: str, cycle: str | None, node: str | None,
-                       state: dict) -> tuple:
-    """`(cycle, node)` for one new entry -- what its scope will be measured against.
+def _new_entry_binding(scope: str, cycle: str | None, state: dict) -> tuple:
+    """`(cycle, node)` for one new entry -- what its scope is measured against, plus the node the
+    line held when it was said (provenance; no scope is measured against a node any more).
 
-    Two sources, in this order: what the caller named (`--cycle` / `--node`), then the pipeline's own
-    position (which exists only while exactly one cycle is active). `scope` decides what "neither"
-    means. A `cycle` / `node` entry with no binding has nothing to measure against, so it is read as
-    visible everywhere and never goes out of sight -- those two scopes are refused here rather than
-    written that way. `global` needs no binding; it still records where it was said, for the
-    account's own sake.
+    The line comes from what the caller named (`--cycle`), then the pipeline's own position (which
+    exists only while exactly one line is running). `scope` decides what "neither" means. A `cycle`
+    entry with no binding has nothing to measure against, so it is read as visible everywhere and
+    never goes out of sight -- that scope is refused here rather than written that way. `global`
+    needs no binding; it still records where it was said, for the account's own sake.
 
-    The two names are checked against the state before they are written: a mistyped `--cycle` would
-    otherwise make an entry nobody can ever read, which is the same silence in the other direction.
+    The name is checked against the state before it is written: a mistyped `--cycle` would otherwise
+    make an entry nobody can ever read, which is the same silence in the other direction.
     """
-    active = [c for c in state['cycles'] if c.get('status') == 'active']
+    running = [c for c in state['cycles'] if _holding_ids(c)]
     known = [c['id'] for c in state['cycles'] if c.get('id')]
     if cycle is not None and cycle not in known:
         print(f'Error: --cycle {cycle!r} is not in state.json; the account has {known or "no cycle"}',
               file=sys.stderr)
         sys.exit(1)
-    cycle_id = cycle if cycle is not None else (active[0]['id'] if len(active) == 1 else None)
+    cycle_id = cycle if cycle is not None else (running[0]['id'] if len(running) == 1 else None)
 
-    if node is not None:
-        nodes = _read_dag()
-        if nodes and node not in nodes:
-            print(f'Error: --node {node!r} is not in the DAG', file=sys.stderr)
-            sys.exit(1)
-        node_id = node
-    else:
-        node_id = None
-
+    node_id = None
     if cycle_id:
         cycle = next((c for c in state['cycles'] if c.get('id') == cycle_id), None) or {}
-        if node_id is None:
-            holding = _holding_ids(cycle)
-            node_id = holding[0] if holding else None
+        holding = _holding_ids(cycle)
+        node_id = holding[0] if holding else None
 
     if scope == 'cycle' and not cycle_id:
         print(f'Error: a cycle-scoped entry needs a line to bind to. '
-              f'{len(active)} active cycle(s) {[c["id"] for c in active]}, so name it: `--cycle '
+              f'{len(running)} running cycle(s) {[c["id"] for c in running]}, so name it: `--cycle '
               f'<id>`. Without a binding the entry would be read as visible to everyone, forever, '
               f'so nothing was written.', file=sys.stderr)
-        sys.exit(1)
-    if scope == 'node' and not node_id:
-        print('Error: a node-scoped entry needs a node to bind to, and the state does not name one '
-              '(no active cycle, or the cycle it names is holding no node). Name it: `--node <id>`. '
-              'Without a binding the entry would be read as visible to everyone, so nothing was '
-              'written.', file=sys.stderr)
         sys.exit(1)
     return cycle_id, node_id
 
 
 def cmd_instruction_add(text: str, scope: str, target: str, said_by: str,
-                     note: str | None, cycle: str | None = None,
-                     node: str | None = None) -> None:
+                     note: str | None, cycle: str | None = None) -> None:
     """Record one instruction, VERBATIM.
 
-    The caller supplies the sentence and the scope, and nothing else: the cycle and node it was said
-    in are read from state, so a busy session does not have to know where it is.
-    Defaults are the safe direction -- `global` + `stage` -- because missing a real constraint is
-    silent while an over-broad one is merely noisy.
+    The caller supplies the sentence and the scope, and nothing else: the line it was said on is
+    read from state, so a busy session does not have to know where it is. Defaults are the safe
+    direction -- `global` + `stage` -- because missing a real constraint is silent while an
+    over-broad one is merely noisy.
 
     **How far a line runs is not recorded here.** "Stop after three nodes" is the line's own
-    `stop_after_nodes` policy (`sw cycle policy <line> stop_after_nodes 3`): the stop rule reads the
-    line record, and an entry in this account takes no part in stopping.
+    `stop_after_nodes` knob (`sw config set stop_after_nodes 3 --cycle <line>`): the stop rule reads
+    the line record, and an entry in this account takes no part in stopping.
 
-    `--scope` is what the entry is scoped to. `--cycle` / `--node` are the caller
-    naming that binding itself, which the state cannot do on its own while two cycles are active side
-    by side.
+    `--scope` is what the entry is scoped to (`global`, or `cycle` for the line it was said on).
+    `--cycle` is the caller naming that binding itself, which the state cannot do on its own while
+    two lines run side by side. The node the line held when it was said is written down as
+    provenance; no scope is measured against a node any more.
     """
     if not text or not text.strip():
         print('Error: --text must not be empty', file=sys.stderr)
@@ -348,7 +344,7 @@ def cmd_instruction_add(text: str, scope: str, target: str, said_by: str,
     # highest number ever handed out + 1", which is unambiguous only inside the lock.
     with _ledger_lock():
         state = _read_state()
-        cycle_id, node_id = _new_entry_binding(scope, cycle, node, state)
+        cycle_id, node_id = _new_entry_binding(scope, cycle, state)
 
         data = _read_instructions()
         items = data['instructions']
@@ -389,15 +385,22 @@ def cmd_instruction_list(as_json: bool, live_only: bool, project: str | None = N
     a constraint that does not exist for the session reading it.
 
     `--node <id>` is how a session says where it stands when the pointer cannot: that node stands as
-    named, and with two active cycles side by side it is also what pins the line down -- a `cycle`
-    entry goes to the line whose round holds that node and to nobody else.
+    named, and with two lines running side by side it is also what pins the line down -- a `cycle`
+    entry goes to the line whose hand holds that node and to nobody else. (It names a READER
+    position; no scope is measured against a node any more, so there is no `--node` on `add`.)
 
     `--json` is the machine view of the same answer (a parseable array, `[]` when there is nothing).
     `--all`, `--live` and `--scope` are the account views: a caller asking for the raw rows gets the
-    raw rows, with ids, marks and every entry of the account.
+    raw rows, with ids, marks and every entry of the account -- plus the retired rows counted in one
+    tail line, kept on disk and read by no view.
     """
-    all_items = _read_instructions(project)['instructions']
     rules = _scope_rules()
+    if scope is not None and scope not in rules.SCOPES:
+        print(f'Error: --scope must be one of {list(rules.SCOPES)} ({scope!r} is a retired scope '
+              f'word: those rows are kept on disk and counted in the account views, read by no '
+              f'view)', file=sys.stderr)
+        sys.exit(2)
+    all_items = _read_instructions(project)['instructions']
     global_total = len([i for i in all_items if rules.entry_scope(i) == 'global'])
 
     if not all_entries and scope is None and not live_only:
@@ -405,14 +408,13 @@ def cmd_instruction_list(as_json: bool, live_only: bool, project: str | None = N
         # the pipeline's one judgement (`instruction_in_scope`) -- closing out a node stands in the
         # same position and uses the same judgement.
         cur_cycle, cur_node = _position(project, node=node)
-        # The two things the scope judgement needs (the graph's node table, the lines in service
-        # right now) are read on the judgement's side: this side does not piece together a second
-        # copy.
-        nodes, active = rules._scope_facts(ledger_dir_for(project).parent)
+        # The one thing the scope judgement needs (the lines that still carry work) is read on the
+        # judgement's side: this side does not piece together a second copy.
+        served = rules._scope_facts(ledger_dir_for(project).parent)
         visible = [_fold(i) for i in all_items
                    if _is_live(i)
-                   and rules.instruction_in_scope(i, nodes, active,
-                                                  cycle=cur_cycle, node=cur_node)]
+                   and not rules.instruction_is_retired(i)
+                   and rules.instruction_in_scope(i, served, cycle=cur_cycle)]
         if as_json:
             print(json.dumps(visible, ensure_ascii=False, indent=2))
             return
@@ -427,9 +429,10 @@ def cmd_instruction_list(as_json: bool, live_only: bool, project: str | None = N
         _render_constraints(visible)
         return
 
-    items = all_items
+    # The retired rows no view lists: kept on disk, counted in the one tail line below.
+    items = [i for i in all_items if not rules.instruction_is_retired(i)]
     if not all_entries:
-        # `--all` is the archive view; every other path leaves retired entries out of the way.
+        # `--all` is the archive view; every other path leaves archived entries out of the way.
         items = [i for i in items if not _retired(i)]
     if scope is not None:
         items = [i for i in items if rules.entry_scope(i) == scope]
@@ -442,26 +445,29 @@ def cmd_instruction_list(as_json: bool, live_only: bool, project: str | None = N
     if not items:
         for line in _instruct_empty_lines(len(all_items), scope, global_total):
             print(line)
-        return
-    marks = {LIVE_STATE: '●', 'withdrawn': '✗'}
-    for i in items:
-        # Any word other than `live` -- including one an older tool wrote -- reads as archived.
-        mark = marks.get(i.get('state', LIVE_STATE), '✗')
-        scoped = rules.entry_scope(i)
-        deliver = {'stage': 'visible while working', 'boundary': 'read only when closing out'}.get(
-            i.get('target'), '?')
-        print(f'{mark} {i["id"]}  [{scoped}/{deliver}]  {i.get("text","")}')
-        if i.get('note'):
-            print(f'      note: {i["note"]}')
+    else:
+        marks = {LIVE_STATE: '●', 'withdrawn': '✗'}
+        for i in items:
+            # Any word other than `live` -- including one an older tool wrote -- reads as archived.
+            mark = marks.get(i.get('state', LIVE_STATE), '✗')
+            scoped = rules.entry_scope(i)
+            deliver = {'stage': 'visible while working', 'boundary': 'read only when closing out'}.get(
+                i.get('target'), '?')
+            print(f'{mark} {i["id"]}  [{scoped}/{deliver}]  {i.get("text","")}')
+            if i.get('note'):
+                print(f'      note: {i["note"]}')
+    tail = _retired_scope_line(all_items)
+    if tail:
+        print(tail)
 
 
 def cmd_instruction_resolve(ins_id: str, state: str, note: str | None,
                          project: str | None = None) -> None:
     """Archive one instruction: the owner putting an entry out of force without losing its sentence.
 
-    Visibility is not this command's business, and neither is the ending of a `cycle` / `node`
-    entry's life: `scope` decides where an entry can be seen from, and that is derived on every read
-    from the bound node/cycle and the DAG as it stands. A scoped entry therefore needs no resolve at
+    Visibility is not this command's business, and neither is the ending of a `cycle` entry's life:
+    `scope` decides where an entry can be seen from, and that is derived on every read from the
+    bound line and the records as they stand. A scoped entry therefore needs no resolve at
     all -- it goes out of sight on its own. The account has two states, and the only move here is
     archiving a live entry; a record an older tool left with another word in `state` is read as
     archived already (`_retired`) and nothing writes those words back.
@@ -473,7 +479,7 @@ def cmd_instruction_resolve(ins_id: str, state: str, note: str | None,
     if state not in allowed:
         print(f'Error: resolve --state must be one of {list(allowed)} (not {state!r}): withdrawing '
               f'is the only move left, and only the owner makes it. A scoped entry goes out of '
-              f'sight on its own when its node is completed or its cycle ends.', file=sys.stderr)
+              f'sight on its own when the line it was said on stops carrying work.', file=sys.stderr)
         sys.exit(1)
     with _ledger_lock(project):
         data = _read_instructions(project)

@@ -41,8 +41,9 @@ from pathlib import Path
 #: reason of its own can move it.
 DEFAULT_TIMEOUT = 300
 
-#: Which host each spawner opens its session on: the words `cycle policy spawner` already uses, and
-#: what a node's session note records as `host` (`tools/shared/session-note.py`).
+#: Which host each spawner opens its session on: the words the `spawner` knob already uses
+#: (`sw config set spawner <dsh|zcode> --cycle <id>`), and what a node's session note records as
+#: `host` (`tools/shared/session-note.py`).
 HOSTS = {'dsh-spawn.ps1': 'dsh', 'zcode-spawn.ps1': 'zcode'}
 
 #: The session id inside a spawner's last line, one pattern per contract shape: `spawned: session

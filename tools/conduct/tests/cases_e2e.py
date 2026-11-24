@@ -35,11 +35,12 @@ class TestEndToEnd(Base):
                                                                'touched': []})
 
     def test_the_walk_from_start_cycle_to_the_end_of_the_line(self):
-        """Two nodes, and the run parks itself: report, settle, advance -- three commands a node.
+        """Two nodes walked to the end of the line: report, settle, advance -- three commands a node.
 
         The loop mirrors what the pipeline asks a caller to do: read the action, and when it is a
         dispatch, let that node's worker report; when it is a wait, settle the node it names and
-        advance, which lands the next session. The first dispatch is the one `cycle start` pinned.
+        advance, which lands the next session. The first dispatch is the one `cycle start` pinned,
+        and the run ends where the plan says there is nothing ready -- a stop that writes nothing.
         """
         sb, ids = self.project(2)
 
@@ -55,8 +56,8 @@ class TestEndToEnd(Base):
             action, proc = sb.plan_cli()
             self.assertEqual(proc.returncode, 0, proc.stderr)
             if action['action'] in TERMINAL_ACTIONS:
-                # The line's last settle parked it: a bare `plan` leaves it alone and names the
-                # command that puts it back in.
+                # The line holds nothing and the graph has nothing ready: the plan's own stop,
+                # and nothing was written anywhere to say so.
                 finished = action['action']
                 break
             if action['action'] == 'dispatch':
@@ -70,7 +71,9 @@ class TestEndToEnd(Base):
             settled, proc = sb.settle_cli(node)
             self.assertEqual(proc.returncode, 0, proc.stderr)
             self.assertEqual(settled['action'], 'settle')
-            receipt, proc = sb.advance_cli()
+            # the settle emptied a one-slot hand, so the composed word names its line -- the same
+            # shape every carry-on sentence in the tool spells
+            receipt, proc = sb.advance_cli('--cycle', 'cyc')
             self.assertEqual(proc.returncode, 0, proc.stderr)
             if receipt['plan']['action'] == 'dispatch':
                 self.assertEqual(receipt['plan']['node_id'], ids[len(seen)])
@@ -78,7 +81,7 @@ class TestEndToEnd(Base):
         self.assertIsNotNone(finished, 'the run never settled')
         self.assertEqual(seen, ids)
         self.assertEqual(sb.path_nodes(), ids)
-        self.assertEqual(sb.cycle()['status'], 'inactive')
+        self.assertNotIn('status', sb.cycle(), 'nothing writes a status onto the line')
         self.assertEqual([sb.dag_status(uid) for uid in ids], ['completed'] * 2)
 
     def test_no_session_is_ever_started(self):
@@ -94,7 +97,7 @@ class TestEndToEnd(Base):
                 self.deliver(sb, action['node_id'])
                 continue
             sb.settle_cli(action['node_id'])
-            receipt, _ = sb.advance_cli()
+            receipt, _ = sb.advance_cli('--cycle', 'cyc')
             seen.extend(receipt.get('spawned') or [])
 
         self.assertTrue(seen, 'no spawn was ever reported')

@@ -24,13 +24,13 @@ pair, and the labels the command line prints come from `source_label`.
 **Which layers a knob takes is the knob's own cell** (`layers`), not a property of the chain. A
 built-in *setting* is how this project and this machine behave -- `max_agents` is not a property of
 one line or of one node's run, and neither reader asks those layers -- so it takes the two wide ones
-only (`SETTING_LAYERS`). A knob a plugin declares is read through the whole chain by the plugin
-host, so it takes all four unless its own declaration narrows the set (`layers`, copied in by
-`plugin_registry.knob_specs`). A value hand-written into a layer the knob does not take is
-*reported* when that layer file is read and never quietly ignored: a setting nobody reads is exactly
-the complaint this table exists to end. The line's own four policies (`parallel` / `when_shelved` /
-`stop_after_nodes` / `spawner`) are not knobs at all -- they live on the line record, and
-`state/cycles.py` owns them.
+only (`SETTING_LAYERS`). The line's own policies (`when_shelved` / `parallel` / `stop_after_nodes` /
+`model` / `spawner`) are the mirror image: every reader of one of them truncates the chain to the
+line record, so they take the line layer only, and `sw config set --cycle` is the one door that
+writes them. A knob a plugin declares is read through the whole chain by the plugin host, so it takes
+all four unless its own declaration narrows the set (`layers`, copied in by `plugin_registry.knob_specs`).
+A value hand-written into a layer the knob does not take is *reported* when that layer file is read
+and never quietly ignored: a setting nobody reads is exactly the complaint this table exists to end.
 
 `worktree_mode`'s factory value is a condition rather than a constant (`fork` in a git project, `off`
 otherwise), so its cell states no default and `default_of` computes it. A knob with no default at all
@@ -45,9 +45,9 @@ The two write-side rules that are not obvious:
     it is a *state record*, and a state record is read tolerantly (the pipeline's own rule), so a
     value nobody can parse is simply not stated.
   * **`off` is a value for a switch and a clearing word for the other kinds.** That rule belongs to
-    the writing command line (`cycle policy`), not here: `parse` states what a value of each kind is,
-    and clearing means "drop the layer's entry" (`write_layer(..., value=None)`), which is the same
-    thing `unset` does.
+    the writing command line (`sw config set --cycle`), not here: `parse` states what a value of each
+    kind is, and clearing means "drop the layer's entry" (`write_layer(..., value=None)`), which is
+    the same thing `unset` does.
 
 This file is loaded by path from the pipeline package too (which borrows `specs`, `resolve_knob`,
 `knob_sources`, `ticket_readings` and `shadowed` through `pipeline/store.py`), so it keeps its imports
@@ -119,6 +119,48 @@ BUILTIN = {
         'layers': SETTING_LAYERS,
         'summary': 'whether a node gets a worktree of its own: fork by default in a git project, '
                    'off otherwise',
+    },
+    # The line's own policies: a line policy is exactly a knob that takes the line layer only, so
+    # `sw config set <key> <value> --cycle <id>` is their one door, and the line record's `policies`
+    # cell is where the value lives (`state/cycles.py` is that layer's one writer). A knob that takes
+    # no wide layer may state `default: None` honestly: no wide reading exists, so "no factory value"
+    # never reaches one, and the chain reads the absence as unset.
+    'when_shelved': {
+        'kind': 'word',
+        'values': ('stop', 'continue'),
+        'default': 'stop',
+        'layers': ('cycle',),
+        'summary': 'what this line does when a node comes back not delivered: stop and wait for a '
+                   'human, or mark it shelved and carry on',
+    },
+    'parallel': {
+        'kind': 'integer',
+        'default': 1,
+        'layers': ('cycle',),
+        'summary': 'how many nodes this line holds and how many sessions it opens at once (a cap: '
+                   'whether they can run side by side is the graph\'s call)',
+    },
+    'stop_after_nodes': {
+        'kind': 'integer',
+        'default': None,
+        'layers': ('cycle',),
+        'summary': 'stop this line once this many of its nodes have closed (the line\'s own stop '
+                   'point, added on top of the node\'s own `mode`); unset means no count',
+    },
+    'model': {
+        'kind': 'word',
+        'default': None,
+        'layers': ('cycle',),
+        'summary': 'which model the sessions this line opens use (`provider/model`, carried whole '
+                   'to the opener; a call\'s own --model wins over it); unset means the call decides',
+    },
+    'spawner': {
+        'kind': 'word',
+        'values': ('dsh', 'zcode'),
+        'default': None,
+        'layers': ('cycle',),
+        'summary': 'which spawner opens this line\'s sessions (words only, never a path: the cycle '
+                   'record merges across machines)',
     },
 }
 
@@ -385,7 +427,16 @@ def resolve(project: str | None = None, cycle=None, node: str | None = None) -> 
     a knob nobody states rests on its factory value (`source` = `builtin`, which is also the answer
     for a knob that has no factory value at all -- `None` is then the effective value). `cycle` is the
     record itself, never an id (see `cycle_record` for that step), and `node` is a node id.
+
+    A knob is answered here only when the reading's own layers can carry it: a line-only policy is
+    left out of a wide reading (the wide `list` is the project's vocabulary -- the line's own knobs
+    live behind `--cycle`) rather than printed at a factory value no reader of that reading uses.
     """
+    read_layers = {'global', 'project'}
+    if cycle:
+        read_layers.add('cycle')
+    if node:
+        read_layers.add('node')
     stated = []
     for layer in reversed(LAYERS):                 # global, project, cycle, node
         if layer == 'cycle' and not cycle:
@@ -394,7 +445,9 @@ def resolve(project: str | None = None, cycle=None, node: str | None = None) -> 
             continue
         stated.append((layer, read_layer(layer, project, cycle=cycle, node=node)))
     all_specs = specs()
-    out = {key: (_default_of(key, spec, project), 'builtin') for key, spec in all_specs.items()}
+    out = {key: (_default_of(key, spec, project), 'builtin')
+           for key, spec in all_specs.items()
+           if read_layers.intersection(layers_of(spec))}
     for layer, values in stated:
         for key, value in values.items():
             out[key] = (value, layer)

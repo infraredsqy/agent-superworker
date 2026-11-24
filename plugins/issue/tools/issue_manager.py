@@ -84,7 +84,10 @@ def _build_parser() -> argparse.ArgumentParser:
     p.set_defaults(func=_COMMANDS.cmd_add)
 
     # list
-    p = subs.add_parser('list', help='List issues')
+    p = subs.add_parser('list', help='List issues (the pool still owes, by default)')
+    p.add_argument('--all', action='store_true',
+                   help='The whole account: settled rows included (the default view is the debt '
+                        'the pool still owes)')
     p.add_argument('--status', default=None, choices=sorted(VALID_STATUSES))
     p.add_argument('--severity', default=None, choices=sorted(VALID_SEVERITIES))
     p.add_argument('--decision', default=None, choices=sorted(VALID_DECISIONS))
@@ -166,7 +169,8 @@ def _build_parser() -> argparse.ArgumentParser:
     p.set_defaults(func=_COMMANDS.cmd_top)
 
     # by_module
-    p = subs.add_parser('by_module', help='Group issues by module')
+    p = subs.add_parser('by_module', help='The pool still owes, by module: counts and weights, '
+                                          'heaviest module first')
     p.set_defaults(func=_COMMANDS.cmd_by_module)
 
     # stale

@@ -81,9 +81,9 @@ class Driver:
       * the host runs `advance` -- claim the free slots, land each cell's material, open one session
         per cell (a drill here: nothing opens and no `started` stamp lands);
       * the worker reports on the cell the plan dispatched, through the real command;
-      * the worker's own `settle` closes the node it ran -- that is what records the step, marks the
-        graph and lets the stop rule say whether the line parks. **A settle that parks the line is
-        where a run ends**: the line is out of service and nothing else moves by itself.
+      * the worker's own `settle` closes the node it ran -- that is what records the step and marks
+        the graph. **A plan that stops is where a run ends**: the line stands behind a stop gate,
+        and the run's answer is that reading, word for word.
 
     Every move that reports `applied` is checked against a before/after snapshot of the project taken
     from disk: the tool may not report success while nothing changed.
@@ -128,7 +128,7 @@ class Driver:
         self.worker.work(dict(action, action='dispatch', node_id=node))
 
     def _settle(self, node):
-        """The worker's own settle for `node`: record it, and say whether the line parked."""
+        """The worker's own settle for `node`: record it, and nothing else."""
         before = self.sb.state_sig(self.cycle)
         settled = self.sb.settle(node, cycle_id=self.cycle)
         self.actions.append(settled)
@@ -179,9 +179,7 @@ class Driver:
 
             if kind == 'wait' and action.get('close_with'):
                 # Only the node's own settle is left. The worker that just reported runs it.
-                settled = self._settle(action['node_id'])
-                if settled.get('parked'):
-                    return settled
+                self._settle(action['node_id'])
                 continue
 
             if kind == 'wait':
@@ -199,9 +197,8 @@ class Driver:
                 continue
 
             if kind == 'stop_pipeline':
-                # The plan's own stop, written down: a line it stopped with nothing in hand is
-                # turned `inactive` by the word that carries this plan out.
-                self._advance(action)
+                # A stop writes nothing: the word carries no commands, and the gate it names is a
+                # reading the next round answers the same way until a human clears it.
                 if until is not None:
                     raise AssertionError(
                         f'the pipeline stopped before the point asked for: {action}')

@@ -98,7 +98,7 @@ class TestWorktreeRedirect(unittest.TestCase):
         # with everything else, and `.superworker/.gitignore` keeps meta/ and worktrees/ out.
         sw = init_markers(self.repo)
         (sw / 'state.json').write_text(json.dumps(
-            {'cycles': [{'id': 'cyc', 'title': 't', 'status': 'active', 'holding': [],
+            {'cycles': [{'id': 'cyc', 'title': 't', 'holding': [],
                          'path': []}]}, indent=2), encoding='utf-8')
         (sw / 'ideas.json').write_text(json.dumps(
             {'nodes': {NODE: {'title': 'node', 'status': 'todo', 'mode': 'auto',
@@ -227,14 +227,18 @@ class TestSpawnClaim(unittest.TestCase):
 
 class TestOneNodeOneCycle(unittest.TestCase):
     """`hold`'s cross-cycle guard: a node belongs to one line at a time, and a second line
-    claiming it must be refused by name."""
+    claiming it must be refused by name.
+
+    Two lines may sit side by side with nothing marking either as "the running one" -- what
+    keeps one node off two lines is the claim itself, not a status word.
+    """
 
     def setUp(self):
         self.sb = Sandbox(cli=True)
         self.addCleanup(self.sb.close)
         self.sb.add_node(NODE, 'UI design', mode='auto')
         self.sb.create_cycle('cyc')
-        self.sb.create_cycle('cyc2', force=True)
+        self.sb.create_cycle('cyc2')
 
     def test_a_node_shelved_by_another_cycle_refuses_the_pin(self):
         self.sb.hold(NODE)

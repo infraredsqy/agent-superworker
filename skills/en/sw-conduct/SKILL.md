@@ -138,7 +138,7 @@ seconds**; without the evidence it counts as never run.
 When neither the spec nor the project docs names a verification command, stop and ask the user to
 fill it in through sw-route — that is sw-route's debt. When the project says `minimal` and this line
 carries a reading that asks for the full suite's wall clock, report the contradiction to the user,
-together with the command that turns it off (`cycle policy <cycle> <that key> off` — the key is a
+together with the command that turns it off (`config set <that key> off --cycle <cycle>` — the key is a
 **knob name**, read off `sw doctor`'s plugin listing: under the plugin that owns the reading it
 prints the knobs that plugin declares, one per line, each with its own summary sentence — the
 reading's slot name is not a key and is rejected).
@@ -156,7 +156,7 @@ never changes them.
 - When this line is done and another line still has ready nodes, the close command gives you one
   `reason`: it names who is ready and which tag is blocking them, and appends the command that
   opens another cycle. Read it out to the user too.
-- The filter semantics, and the rules when two active cycles sit side by side:
+- The filter semantics, and the rules when two lines run side by side:
   `docs/conduct-node-tags.md`.
 
 ## What lives on which layer
@@ -168,9 +168,9 @@ never changes them.
   record and the naming (see "Parallel: worktree")
 - **The line (cycle)**: `tags` (who it picks), `when_shelved`, `parallel` (how many nodes it
   holds and how many sessions it opens), `stop_after_nodes` (how many nodes it runs before it
-  stops), and the two debt thresholds; write them with
-  `cycle policy`, read them from the `Policy:` line of `cycle current`. Lines are coupled in no
-  other way: two lines run side by side, each holding its own few nodes
+  stops), `model` (which model its sessions use), and the two debt thresholds; write them with
+  `config set <key> <value> --cycle <cycle>`, read them from the `Policy:` line of `cycle current`.
+  Lines are coupled in no other way: two lines run side by side, each holding its own few nodes
 - **The node**: mode, weight, tags, the `intention.md` / `spec.md` pair, report set, FORK record —
   they travel with the graph and the node directory, one place per node
 
@@ -195,9 +195,9 @@ its own children open at the same time, and together they may not cross it.
 | Input | Where it goes |
 |---|---|
 | `/sw-conduct status` | `cycle list` + `cycle current`, read only, no advance |
-| `/sw-conduct`, exactly one active cycle | carry on: `advance --json` (a bare `advance` follows this one active line) |
-| `/sw-conduct`, several active cycles | a bare `advance` gets refused, and the error lists the candidate lines and points at `--cycle` — read the candidates out to the user, and whichever one they name is the one: `advance --cycle <cycle id> --json` (it claims the nodes this line has free slots for, lands each prompt, and has the opener open one session per cell — see "The dispatch path") |
-| `/sw-conduct`, the lines are all there, just none `active` | `cycle status <id> active` puts it back in service, then carry on. A line not in service cannot be driven by naming it either (`advance` answers `ask_user` and gives you that command as it stands), but a node this line holds can still be settled — recorded, not dispatched; to redo a `shelved` node, first `sw dag revive <node_id>`. With several candidates, read them out and let the user name one — do not pick for him; that decision belongs in sw-route, settled together with the nodes, and coming straight from there the line should already be `active` — take the row above |
+| `/sw-conduct`, exactly one running cycle | carry on: `advance --json` (a bare `advance` follows the one line that holds nodes) |
+| `/sw-conduct`, several running cycles | a bare `advance` answers `ask_user`, and the error lists the candidate lines and points at `--cycle` — read the candidates out to the user, and whichever one they name is the one: `advance --cycle <cycle id> --json` (it claims the nodes this line has free slots for, lands each prompt, and has the opener open one session per cell — see "The dispatch path") |
+| `/sw-conduct`, cycles on disk but none running | name a line and read what the plan says: `advance --cycle <cycle id> --json`. An idle line stands behind a stop gate (a checkpoint delivery awaiting approval, a shelved node awaiting a revive, or the `stop_after_nodes` count), or the graph simply has nothing ready — the answer names which, with the one command that clears it (`sw dag approve <node>` / `sw dag revive <node>` / `config unset stop_after_nodes --cycle <cycle>`). With several candidates, read them out and let the user name one — do not pick for him; that decision belongs in sw-route, settled together with the nodes — take the row above once a line runs |
 | `/sw-conduct`, no cycle yet | take "Start-up" below |
 | The user just says what they want done, no cycle yet | take "Start-up", with `--title` set to that sentence |
 
@@ -209,10 +209,10 @@ sw cycle start <slug> --title "<the user's own words>" --tags coding,writing
 sw advance --json
 ```
 
-With an active cycle already there, `cycle start` gets refused, and only `--force` lets it through
-— think first about why there would be two at once. `--tags` is **required**: the tool refuses a
-call without it, and you write it even when the graph has just one line. `--title` takes only the
-user's own words; it goes into the cycle's name and into no prompt.
+Several lines may run side by side, and `cycle start` never refuses because one exists — whether a
+second line should open is sw-route's call, settled with the user before you type it. `--tags` is
+**required**: the tool refuses a call without it, and you write it even when the graph has just one
+line. `--title` takes only the user's own words; it goes into the cycle's name and into no prompt.
 
 `advance` claims the nodes this line has free slots for (the head of the graph ranking, as many as
 `parallel` allows), lands the material (each prompt and this round's run doc), and hands the cells
@@ -226,13 +226,14 @@ pushing until the graph has no ready node left, or this line has run as many nod
 close and hands over to a human; a `manual` node lives in the conversation throughout, and once the
 user explicitly lets it through ("mark it complete, continue") the line carries on like `auto`; an
 `auto` node opens the next one itself when it is done. The line's own `stop_after_nodes` adds one
-stop point on top of that (`cycle policy <cycle> stop_after_nodes <n>`; unwritten, there is no such
-point) and can never loosen it. **A stop is the plan's answer**: when the
-plan says it stopped (`checkpoint`, a non-delivered node with `when_shelved=stop`, the line's
-`stop_after_nodes` reached, or nothing ready
-left) and nothing is in hand, the settle turns the line `inactive` itself; a human puts it back in
-service with `cycle status <cycle> active`, and only then does it pick the next node (why only a
-human writes that, see `docs/conduct-state.md` "the two ways in").
+stop point on top of that (`config set stop_after_nodes <n> --cycle <cycle>`; unwritten, there is
+no such point) and can never loosen it. **A stop leaves a gate standing**: when the plan says it
+stopped (`checkpoint`, a non-delivered node with `when_shelved=stop`, the line's `stop_after_nodes`
+reached, or nothing ready left) and nothing is in hand, the next `advance` answers `stop_pipeline`
+with the gate's own sentence and the one command that clears it. The gate is a reading, written
+nowhere — clearing what stands behind it (approving the delivery, reviving the node, unsetting the
+count) is the human's "continue", and then the line picks again (see `docs/conduct-state.md` "the
+two ways in").
 
 ## Prepare
 
@@ -281,10 +282,10 @@ sw instruction list --project <absolute path to the project root>
   fresh each time, rather than a session settling it on the entry's behalf. Only the user can
   archive an instruction, and only the user can put it back; a session does not touch that
   record.
-- **This line's own policies** (`when_shelved`, `parallel`, `stop_after_nodes`, the two debt lines,
-  `spawner`) are on
+- **This line's own knobs** (`when_shelved`, `parallel`, `stop_after_nodes`, the two debt lines,
+  `model`, `spawner`) are on
   the `Policy:` line of `cycle current`; write them with
-  `cycle policy <cycle> <key> <value>`, and cancel a numeric one with `off`.
+  `config set <key> <value> --cycle <cycle>`, and cancel a numeric or word one with `off`.
 
 **2 | Read**, in one go before touching anything:
 
@@ -575,8 +576,9 @@ The `--form` one only prints the shape and moves no state; the
 spawns no session; the `settle <node>` one **closes this node**: the verdict it reads off the
 ticket already on disk goes into the line's path, the claim is laid down, the graph node lands
 `completed` / `shelved`, and the close-time plugin seam runs — an offer there may insert a
-maintenance node into the graph. It pins nothing, opens no session, lands no prompt; when the plan
-says this round is over it turns the line `inactive`. To see first where the line would go,
+maintenance node into the graph. It pins nothing, opens no session, lands no prompt, and writes
+nothing about the line itself: a stop leaves a gate standing, and the answer's `note` names the
+move that clears it. To see first where the line would go,
 `plan --after <node> --json` is the closing rehearsal: read-only, not one byte written; `settle
 <node> --dry-run` reads the same and also writes nothing. None of the three spawns a session; for
 the note, see "The note and its readings".
@@ -636,9 +638,10 @@ answers carries the commands to run and the words to say:
   to the opener, which opens the sessions (with no opener, hand the user those prompt paths and
   their lines; this is where a debt node comes from, see "Debt nodes" below)
 - `stop_pipeline`: say `reason` to the user as it stands (read `attention` out too when it has
-  content), then stop — a stop is the plan's answer, and the settle has already turned the line
-  `inactive`; it does not stop this line while other nodes are still in flight, and `reason` will
-  say so. To carry on: `cycle status <cycle> active`, then `advance --cycle <cycle>`
+  content), then stop — a stop leaves a gate standing, and `reason` names the one command that
+  clears it. It does not stop this line while other nodes are still in flight, and `reason` will
+  say so. To carry on, run what `reason` names (approve the delivery, revive the node, or unset
+  the count), then `advance --cycle <cycle>`
 - `wait`: read its `note` / `close_with`, do what that command says (the one closing this cell is
   `settle <node>`), and **never poll**
 
@@ -657,17 +660,17 @@ where the products landed; the three commands do not run and nothing is dispatch
 and push run as usual.
 
 **A `checkpoint` node that gets here stops and waits for a human**: the plan's answer for this
-cell is `stop_pipeline`, and after the settle and the push the line is turned `inactive`, its
-`note` saying "this round is done; the next node opens only once you say continue", appending the
-two commands that carry on. Tell the user what this round handed over and where the record landed,
-then wait for their answer — when they say continue, run in order:
+cell is `stop_pipeline`, its `note` saying "this round is done; the next node opens only once you
+approve it", with the command that carries on (`sw dag approve <node>`, then
+`sw advance --cycle <cycle> --json`). Tell the user what this round handed over and where the
+record landed, then wait for their answer — when they say continue, run in order:
 
 ```pwsh
-sw cycle status <cycle> active
+sw dag approve <node>
 sw advance --cycle <cycle> --json
 ```
 
-Stopping turns the line `inactive`, so putting it back in service cannot be skipped; `advance`
+The approval lands on the graph, and the gate reads it off there; `advance`
 claims the next node, lands its prompt and has the opener open the session, and this session stops
 here. Commit and push still come before that next session opens, not a byte skipped. The time
 between the node finishing and your answer coming back may be long, and by then that node and its
@@ -836,7 +839,7 @@ The dispatch step opens a new session in two moves: **`advance` lands the materi
 prompt and this round's run doc), and **the opener opens the session**. This checkout's opener is a
 **spawner script**, and it **always carries `-PromptFile`**; which spawner answers is the tool's to
 give, not yours to pick — the most specific answer wins: `--spawner dsh|zcode|path` (named on the
-spot) > this line's `spawner` policy (`cycle policy <cycle> spawner dsh|zcode`, travelling with
+spot) > this line's `spawner` knob (`config set spawner dsh|zcode --cycle <cycle>`, travelling with
 the line's record) > `DSH_CONDUCT_SPAWNER` > the host's own answer (falling back to `dsh` when the
 probe cannot say). For who calls it, and where to look when it breaks, see
 `docs/conduct-dsh-dispatch.md`.

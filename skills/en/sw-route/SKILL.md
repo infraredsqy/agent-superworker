@@ -208,11 +208,11 @@ now, some have to enter the graph and queue, and the queued ones have an order a
   conclusion is that they should become one node**, and take care not to dodge into lowering
   `parallel`
 - **Which line**: which line the new work belongs to is settled here, together with value and
-  dependency. A line in service whose tags cover the new node takes it; when no line can take it,
-  lay the two roads out for him to pick — which parked line to put back
-  (`sw cycle status <line> active`), or open a new one
+  dependency. A running line whose tags cover the new node takes it; when no line can take it,
+  lay the two roads out for him to pick — which idle line to clear the gate for
+  (the gate's own sentence names the command: approve, revive, or unset), or open a new one
   (`sw cycle start <slug> --title "<the user's own words>" --tags <tags>`). **Only the user
-  decides whether a line comes back to service**; your pen is only his hand. The decision is
+  decides whether a line carries on**; your pen is only his hand. The decision is
   settled here, and the close only executes it (see step 5)
 
 Each piece of work picks one road:
@@ -394,8 +394,9 @@ easily: when it really happened, write it down.
 To run it right now, the line was settled together with the nodes in step 3; here you only land
 it, then collect the commits:
 
-1. **Land the line** (the user has nodded; you are only the hand that executes): putting a parked
-   line back runs `sw cycle status <line> active`; opening a new one runs
+1. **Land the line** (the user has nodded; you are only the hand that executes): clearing the gate
+   for an idle line runs the command its gate names (`sw dag approve <node>` / `sw dag revive
+   <node>` / `config unset stop_after_nodes --cycle <line>`); opening a new one runs
    `sw cycle start <slug> --title "<the user's own words>" --tags <tags>` — `--tags` is required,
    and matches these nodes' tags
 2. **Collect the commits**, in two shots:
@@ -405,14 +406,14 @@ it, then collect the commits:
      see this node
    - **One commit for what "do it now" produced** (`docs:` / `style:` / `chore:`, picked by what
      changed)
-3. **Verify**: `sw plan` (with `--cycle <line>` when several lines are in service) — the
+3. **Verify**: `sw plan` (with `--cycle <line>` when several lines run) — the
    answer has to point at a dispatchable node; when it does not, an empty ready set means going
-   back to grow the graph, and a tag block or a gate is read out as its `reason` says — **never
+   back to grow the graph, and a tag block or a stop gate is read out as its `reason` says — **never
    hand over a line that cannot run**
 4. **Hand over the keys**: the report ends with one line the user can run by pressing enter —
    `/sw-conduct <node id>`; when the line picks its own way through, a bare `/sw-conduct`. Once he
-   presses enter, that session should not have to ask "who am I, which line am I on"; while the
-   line is still parked, give no line at all and say the state as it is
+   presses enter, that session should not have to ask "who am I, which line am I on"; while no
+   line runs, name the line you landed and the gate still standing, and say the state as it is
 
 When he does not want to run it now: skip landing the line, collect the commits and report the
 topology as usual.
@@ -436,7 +437,7 @@ Distil the key information into the answer; do not dump the raw JSON.
   small change, a feasibility probe) go to a subagent, and you still do not touch a file's body
   yourself
 - **sw-conduct**: running the graph, doing the nodes. One node from prepare to close; it builds no
-  nodes and opens no line — opening a line, or putting a parked one back in service, is written
+  nodes and opens no line — opening a line, or clearing an idle one's gate, is written
   down by you with the user's nod; it only backstops a bare `/sw-conduct` that skipped sw-route
   (its own opening-at-start road stays)
 - **the debt-recording branch**: scanning new debt in, ruling with the user on external — this

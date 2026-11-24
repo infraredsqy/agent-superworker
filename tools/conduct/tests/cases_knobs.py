@@ -55,11 +55,15 @@ __all__ = ['TestKnobKinds', 'TestKnobTable', 'TestKnobChain', 'TestKnobTicketRea
            'TestKnobPluginsDir']
 
 STATE_DIR = CONDUCT_DIR / 'state'
-#: The settings the core itself reads. Stated here as the expectation, never asked of the tool. The
-#: line's own four policies (`parallel` / `when_shelved` / `stop_after_nodes` / `spawner`) are not
-#: settings: they live on
-#: the cycle record, and `cases_node` / `cases_parallel_slots` are where they are pinned.
+#: The settings the core itself reads, stated here as the expectation and never asked of the tool.
+#: They come in two groups, and the line between them is the LAYERS cell: the three **wide** settings
+#: (`max_agents` / `test_tier` / `worktree_mode`) take the project and global layers, while the five
+#: **line knobs** (`when_shelved` / `parallel` / `stop_after_nodes` / `model` / `spawner`) take the
+#: cycle layer only -- a line policy is exactly a knob no wide layer can carry, which is why
+#: `sw config set --cycle` is the one door that writes them. `cases_config` pins the word face;
+#: `cases_node` / `cases_parallel_slots` pin the readers.
 SETTING_NAMES = {'max_agents', 'test_tier', 'worktree_mode'}
+LINE_KNOB_NAMES = {'when_shelved', 'parallel', 'stop_after_nodes', 'model', 'spawner'}
 #: A node id the graph knows nothing about: the node layer is one run's own file, not a DAG lookup.
 NODE = 'deadbeef-0000-1111-2222-333344445555'
 
@@ -207,20 +211,27 @@ class TestKnobKinds(unittest.TestCase):
 class TestKnobTable(_Sandbox):
     """`specs`: the built-in settings, with the declarations merged in and the built-in cell kept."""
 
-    def test_the_builtin_settings_are_the_core_own_three(self):
-        """With no plugin folder installed the table is exactly the three settings the core reads
-        itself: the declarations add knobs, they do not have to be there for the core to work.
-
-        The line's own four policies are not in it: they are the cycle record's, not settings.
-        """
+    def test_the_builtin_settings_come_in_two_groups_by_layer(self):
+        """With no plugin folder installed the table is exactly the knobs the core reads itself:
+        the declarations add knobs, they do not have to be there for the core to work. The three
+        wide settings take the project and global layers; the five line knobs take the cycle layer
+        only -- that cell is the whole line between "a setting" and "a line policy"."""
         table = knobs().specs()
-        self.assertEqual(SETTING_NAMES, set(table))
-        for name in ('parallel', 'when_shelved', 'stop_after_nodes', 'spawner'):
-            self.assertNotIn(name, table, f'{name} is a line policy, not a setting')
+        self.assertEqual(SETTING_NAMES | LINE_KNOB_NAMES, set(table) - {'audit_limit'},
+                         'with no plugin installed, the table is the core\'s own cells')
+        for name in SETTING_NAMES:
+            self.assertEqual(('project', 'global'), knobs().layers_of(table[name]), name)
+        for name in LINE_KNOB_NAMES:
+            self.assertEqual(('cycle',), knobs().layers_of(table[name]), name)
+        self.assertEqual(1, knobs().default_of('parallel'), 'the line knobs carry factory values too')
+        self.assertIsNone(knobs().default_of('stop_after_nodes'),
+                          'a count no layer states is no count -- that is the honest default')
 
     def test_a_setting_takes_the_two_wide_layers_and_a_declared_knob_takes_all_four(self):
         """Which layers a knob takes is its own cell: the settings are how this project and this
-        machine behave, while a declared knob is read through the whole chain by the plugin host."""
+        machine behave, while a declared knob is read through the whole chain by the plugin host.
+        The line's own knobs are the third shape -- the cycle layer only (`test_the_builtin_settings_
+        come_in_two_groups_by_layer` pins the cell)."""
         self.assertEqual(('project', 'global'), knobs().layers_of(knobs().specs()['max_agents']))
         write_plugin(self.plugins, 'auditor', auditor_declaration())
         self.assertEqual(knobs().LAYERS, knobs().layers_of(knobs().specs()['audit_limit']))
@@ -324,11 +335,23 @@ class TestKnobChain(_Sandbox):
                                     cycle={'id': 'c1', 'policies': {'max_agents': 2}})
         self.assertEqual((4, 'project'), effective['max_agents'])
 
-    def test_every_knob_is_in_the_reading_even_with_no_value(self):
+    def test_every_carried_knob_is_in_the_reading_even_with_no_value(self):
+        """A reading answers for every knob its layers can carry, and for no other: a line-only
+        knob is left out of a wide reading (the wide `list` is the project's vocabulary) rather than
+        printed at a factory value no reader of that reading uses."""
         effective = knobs().resolve(str(self.root))
         self.assertEqual(SETTING_NAMES, set(effective) & SETTING_NAMES)
+        self.assertNotIn('parallel', effective,
+                         'a line knob has no wide reading, so a wide reading does not answer for it')
         self.assertEqual((None, 'builtin'), effective['audit_limit'],
                          'a knob with no factory value rests on None, not on a guess')
+
+        carried = knobs().resolve(str(self.root), cycle=self._record())
+        self.assertTrue(LINE_KNOB_NAMES <= set(carried),
+                        'naming the line widens the reading to the line\'s own knobs')
+        self.assertEqual((1, 'builtin'), carried['parallel'])
+        self.assertEqual((None, 'builtin'), carried['stop_after_nodes'],
+                         'a count with no factory value reads as "no count"')
 
     def test_the_label_names_the_layer(self):
         source_label = knobs().source_label
@@ -354,11 +377,33 @@ class TestKnobChain(_Sandbox):
 
     def test_a_cycle_value_nobody_can_parse_is_not_stated(self):
         """The cycle layer is a state record, and this tool reads those tolerantly: a hand-edited
-        policy value drops out of the resolution instead of stopping it."""
+        value that fails its kind -- a plugin's threshold or one of the line's own knobs -- drops
+        out of the resolution instead of stopping it."""
         self.write_project({'max_agents': 4})
         effective = knobs().resolve(str(self.root), cycle={'id': 'c1',
                                                            'policies': {'max_agents': 'three'}})
         self.assertEqual((4, 'project'), effective['max_agents'])
+
+        effective = knobs().resolve(str(self.root),
+                                    cycle={'id': 'c1', 'policies': {'parallel': 'three',
+                                                                    'stop_after_nodes': 0}})
+        self.assertEqual((1, 'builtin'), effective['parallel'],
+                         'a count the kind refuses is not stated; the factory value shows through')
+        self.assertEqual((None, 'builtin'), effective['stop_after_nodes'],
+                         'no parseable count is no count')
+
+    def test_a_line_knob_is_answered_by_the_record_the_reading_names(self):
+        """The line's own knobs read off the cycle record when -- and only when -- that line is in
+        the reading: `parallel` stated on `c1` is in force for `c1`, invisible to a wide reading."""
+        knobs_mod = knobs()
+        record = {'id': 'c1', 'policies': {'parallel': 2, 'stop_after_nodes': 3,
+                                           'when_shelved': 'continue'}}
+
+        self.assertNotIn('parallel', knobs_mod.resolve(str(self.root)))
+        carried = knobs_mod.resolve(str(self.root), cycle=record)
+        self.assertEqual((2, 'cycle'), carried['parallel'])
+        self.assertEqual((3, 'cycle'), carried['stop_after_nodes'])
+        self.assertEqual(('continue', 'cycle'), carried['when_shelved'])
 
 
 class TestKnobTicketReadings(_Sandbox):

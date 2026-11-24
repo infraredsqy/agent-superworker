@@ -98,8 +98,10 @@ def step(node_id, started, ended, result='completed'):
     return {'node': node_id, 'started_at': started, 'ended_at': ended, 'result': result}
 
 
-def cycle(path=(), status='active', updated='2026-10-01T01:00:00Z', **extra):
-    entry = {'id': 'cyc', 'title': 'cyc', 'status': status, 'holding': [], 'path': list(path),
+def cycle(path=(), updated='2026-10-01T01:00:00Z', **extra):
+    """One line record. A line carries no `status` word (it runs while it holds nodes), and a
+    `status` cell left by an older tool merges like any other plain field -- see the case below."""
+    entry = {'id': 'cyc', 'title': 'cyc', 'holding': [], 'path': list(path),
              'created_at': '2026-09-01T00:00:00Z', 'updated_at': updated}
     entry.update(extra)
     return {'cycles': [entry]}
@@ -436,13 +438,25 @@ class TestStateMerge(LedgerCase):
         self.assertEqual([NODE1, NODE2], [s['node'] for s in path])
         self.assertEqual('2026-10-01T02:00:00Z', path[1]['ended_at'])
 
-    def test_a_status_only_one_side_changed_is_taken(self):
+    def test_a_legacy_status_cell_merges_by_the_plain_rule(self):
+        """A `status` cell left by an older tool is ordinary data: the rule table has no slot for
+        it, so one side's edit is that side's, and both sides' edits are a human's call -- the
+        generic message, not a word about a status vocabulary."""
         base = cycle([], status='active')
         proc, ours_path = self.merge(base, cycle([], status='inactive'),
                                      cycle([], status='active', title='theirs'))
         self.assertEqual(proc.returncode, 0, proc.stderr)
-        self.assertEqual('inactive', self.merged(ours_path)['cycles'][0]['status'])
-        self.assertEqual('theirs', self.merged(ours_path)['cycles'][0]['title'])
+        merged = self.merged(ours_path)['cycles'][0]
+        self.assertEqual('inactive', merged['status'], 'one side changed it -> that side')
+        self.assertEqual('theirs', merged['title'], 'the other fields merged around it')
+
+    def test_a_status_cell_both_sides_changed_is_the_generic_conflict(self):
+        base = cycle([], status='active')
+        ours = cycle([], status='inactive')
+        proc, ours_path = self.merge(base, ours, cycle([], status='paused'))
+        self.assertRefused(proc, ours_path, 'field status', ours_data=ours)
+        self.assertIn('no basis for trimming', proc.stderr,
+                      'the generic rule speaks, not a status vocabulary')
 
     def test_a_cycle_only_one_side_has_is_taken(self):
         base = {'cycles': []}

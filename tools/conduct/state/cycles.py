@@ -1,18 +1,24 @@
 """The `cycle` group: one line of work, and every verb that acts on it.
 
-Owns the verbs of `sw cycle` -- create / start / rename / status / policy / list / current /
-show / close / retry -- plus the vocabulary a cycle carries: VALID_TAGS, `_parse_cycle_tags` and the
-policy table (`POLICY_*`, and `cycle_policy` as the one reading of it).
+Owns the verbs of `sw cycle` -- create / start / rename / list / current / show / close / retry --
+plus the vocabulary a cycle carries: VALID_TAGS, `_parse_cycle_tags` and the policy table
+(`POLICY_*`, and `cycle_policy` as the one reading of it).
 
 Claiming is **not** a verb of this group: `hold` is a word of its own (`plancmd.py`), because
 claiming is how work is taken, not a property of a line. What lives here is the write it lands
 (`claim_nodes`), under this package's one lock.
 
-A line's policies are its own thing: four of them (`when_shelved` / `parallel` / `stop_after_nodes` /
-`spawner`) belong
-to the line and live nowhere else, and the rest are the knobs the installed plugins declare, which
-this line may state on its own record. Nothing in this file spells a plugin's name -- the thresholds
-a line configures arrive from the declarations of whatever is installed.
+A line's policies are cycle-layer knobs (`state/knobs.py`'s table, the cells that take the line
+layer): their kind, vocabulary and factory value are read off the knob table and this file keeps no
+second copy, so the word face (`sw config set <key> <value> --cycle <id>`), the chain's own reading
+and this record-side writer cannot drift apart. The rest of the cycle-layer knobs are the ones the
+installed plugins declare. Nothing in this file spells a plugin's name -- the thresholds a line
+configures arrive from the declarations of whatever is installed.
+
+A line carries no status word: it runs while it holds nodes, and waits while a stop gate stands.
+The `list` / `current` readings derive their state off the pipeline side (`planner`'s
+`cycle_derived_state`, reached through `_load_pipeline`) -- the reading lives where the gate does,
+so this file keeps no second copy of it either.
 """
 
 import json
@@ -20,10 +26,10 @@ import sys
 from pathlib import Path
 
 from . import knobs
-from .store import (CYCLE_VALID_STATUSES, VALID_NODE_RESULTS,
+from .store import (VALID_NODE_RESULTS,
                     _find_cycle, _holding_ids, _holding_of, _ledger_lock, _loader, _now,
                     _read_dag, _read_signal, _read_state, _resolve_project_root, _set_holding,
-                    _signal_path, _write_signal, _write_state, dag_manage, ledger_dir_for)
+                    _signal_path, _write_signal, _write_state, ledger_dir_for)
 from .pipeline_loader import _load_pipeline
 
 
@@ -57,71 +63,32 @@ def _require_tags(tags: list, verb: str) -> None:
 
 
 # ── cycle policies: the knobs a line states itself ───────────────────
-# `cycle.policies` is this line's own layer of the knob chain. Four of its keys are the line's and
-# nobody else's -- they are NOT settings and they are not on `state/knobs.py`'s table, because the
-# readers of every one of them truncate the chain to this record: the pick reads `parallel`, the stop
-# answer reads `when_shelved` and `stop_after_nodes`, `resolve_spawner` reads `spawner`. A value under
-# one of these names in a project or a global file would be a setting nothing reads, which is exactly
-# the "I set it, why is it not in force" this tree refuses to ship -- so `sw config` does not know
-# these names and `sw cycle policy` is the door that writes them.
+# `cycle.policies` is this line's own layer of the knob chain. A line policy is a knob that takes the
+# line layer only (`state/knobs.py`'s table): the readers of every one of them truncate the chain to
+# this record -- the pick reads `parallel`, the stop answer reads `when_shelved` and
+# `stop_after_nodes`, `resolve_spawner` reads `spawner` -- so a value under one of these names in a
+# project or a global file would be a setting nothing reads, which is exactly the "I set it, why is
+# it not in force" this tree refuses to ship. `sw config set --cycle` is the door that writes them.
 #
-# `when_shelved`: a node closed out without delivering (so it was shelved, waiting for a human to
-# rescue it) -- does this line stop and wait, or go on to pick the next node. Default `stop`: the
-# default must fall on the conservative side.
-# `parallel`: how many nodes this line holds, and how many sessions it opens, at once. Default 1 (one
-# slot at a time). It is a **cap**: whether nodes can run side by side is the dependency graph's call.
-# `stop_after_nodes`: once this many of the line's nodes have closed, the line stops too. No default:
-# absent means no such stop point. It can only ADD a stop point on top of the node's own `mode`, never
-# take one away, so a `checkpoint` node still stops whatever this says.
-# `spawner`: which spawner opens this line's sessions (`dsh` / `zcode`). Words only, never a path:
-# the cycle record merges across machines with `.superworker/`, so a machine-local path landing in the state
-# file is a dead value on another machine; where a path is wanted, use the one-off `--spawner <path>`.
-LINE_POLICIES = {
-    'when_shelved': {
-        'kind': 'word',
-        'values': ('stop', 'continue'),
-        'default': 'stop',
-        'summary': 'what this line does when a node comes back not delivered: stop and wait for a '
-                   'human, or mark it shelved and carry on',
-    },
-    'parallel': {
-        'kind': 'integer',
-        'default': 1,
-        'summary': 'how many nodes this line holds and how many sessions it opens at once (a cap: '
-                   'whether they can run side by side is the graph\'s call)',
-    },
-    'stop_after_nodes': {
-        'kind': 'integer',
-        'default': None,
-        'summary': 'how many nodes this line runs before it stops -- once this many of its nodes '
-                   'have closed, the plan stops. It adds a stop point on top of the node\'s own '
-                   '`mode` and never takes one away, so a `checkpoint` node still stops. `off` '
-                   'means no count, and that is the default',
-    },
-    'spawner': {
-        'kind': 'word',
-        'values': ('dsh', 'zcode'),
-        'default': None,
-        'summary': 'which spawner opens this line\'s sessions (words only, never a path: the cycle '
-                   'record merges across machines)',
-    },
-}
+# The line's own five (`when_shelved` / `parallel` / `stop_after_nodes` / `model` / `spawner`) live on
+# the knob table with their kind, vocabulary and factory value; what this file derives is the
+# record-side reading and writing of that layer, and nothing spells a policy's cell twice.
 
-#: The table `cycle policy` judges with: the line's own four, then every knob a declaration brings
-#: that takes the cycle layer. A plugin's thresholds and its switch do walk the whole chain, so this
-#: line may state them (one chain, one place to state a value); the core's own settings do not take
-#: this layer, so `max_agents` is not a policy and `sw cycle policy` refuses it. Derived from
-#: `knobs.specs()` -- no plugin's name is spelled in this file.
-_SPECS = {**LINE_POLICIES,
-          **{key: cell for key, cell in knobs.specs().items()
-             if 'cycle' in knobs.layers_of(cell)}}
+#: The table the record side judges with: every knob that takes the cycle layer -- the line's own
+#: five, then every knob a declaration brings that takes this layer. A plugin's thresholds and its
+#: switch do walk the whole chain, so this line may state them too (one chain, one place to state a
+#: value); the core's wide settings do not take this layer, so `max_agents` is not a policy.
+#: Derived from `knobs.specs()` -- no plugin's name is spelled in this file.
+_SPECS = {key: cell for key, cell in knobs.specs().items()
+          if 'cycle' in knobs.layers_of(cell)}
 #: The same table, for a caller that builds `--help`: one source for what a policy's value looks like.
 POLICY_SPECS = _SPECS
-#: The two knobs every line carries a value for, in the order a reading prints them. Their defaults
-#: are the line table's (writing a value for either again here would be a second source for it).
-POLICY_DEFAULTS = {key: LINE_POLICIES[key]['default'] for key in ('when_shelved', 'parallel')}
-POLICY_VALUES = {key: tuple(LINE_POLICIES[key].get('values') or ())
-                 for key in POLICY_DEFAULTS if LINE_POLICIES[key]['kind'] == 'word'}
+#: The knobs every line carries a value for, in the order a reading prints them. Their defaults are
+#: the knob table's (writing a value for either again here would be a second source for it).
+POLICY_DEFAULTS = {key: spec['default'] for key, spec in _SPECS.items()
+                   if spec.get('default') is not None}
+POLICY_VALUES = {key: tuple(_SPECS[key].get('values') or ())
+                 for key in POLICY_DEFAULTS if _SPECS[key]['kind'] == 'word'}
 #: Integer policies: an integer value, with `off` to cancel. `parallel` lives here (floor 1: a line
 #: holds at least one slot), and so does `stop_after_nodes` (a count with no default).
 POLICY_COUNTS = tuple(sorted(key for key, spec in _SPECS.items() if spec['kind'] == 'integer'))
@@ -131,24 +98,25 @@ POLICY_COUNTS = tuple(sorted(key for key, spec in _SPECS.items() if spec['kind']
 POLICY_NUMBERS = tuple(sorted(key for key, spec in _SPECS.items() if spec['kind'] == 'number'))
 #: Word policies: the value must be in the candidate table, `off` clears it, and there is no
 #: default -- a line that never configured it falls to the next level of the chain, and nothing
-#: changes. `spawner` lives here, and so does a plugin's word knob that names no default.
+#: changes. `model` and `spawner` live here, and so does a plugin's word knob that names no default.
 POLICY_WORDS = tuple(sorted(key for key, spec in _SPECS.items()
                             if spec['kind'] == 'word' and spec.get('default') is None
                             and key not in POLICY_DEFAULTS))
 POLICY_WORD_CHOICES = {key: tuple(_SPECS[key].get('values') or ()) for key in POLICY_WORDS
                        if _SPECS[key].get('values')}
-#: The union of legal policy keys: the four tables are the whole source, computed once here --
-#: `cycle policy`'s refusal and argparse's `choices` (through `state-manage.py`) both read this.
+#: The union of legal policy keys: the four tables are the whole source, computed once here -- the
+#: cycle layer's write-side refusal and `--help`'s vocabulary both read this.
 POLICY_KEYS = tuple(sorted(_SPECS))
 
 
 def cycle_policy(cycle: dict) -> dict:
-    """This line's effective policies right now: the two always-present knobs filled in with their
-    defaults, plus every value the line states on its own record, parsed by its kind.
+    """This line's effective policies right now: every knob with a factory value filled in with
+    that default (the knob table's -- this file keeps no second copy of a default), plus every
+    value the line states on its own record, parsed by its kind.
 
     A value the kind refuses (a hand-edited record) is read as not stated rather than raising: the
-    reading side of a state record is tolerant, the writing side is what refuses. `parallel` falls
-    back to its default; a knob with no factory value stays absent until some layer states it.
+    reading side of a state record is tolerant, the writing side is what refuses. A knob with no
+    factory value stays absent until some layer states it.
     """
     stated = cycle.get('policies') or {}
     out = dict(POLICY_DEFAULTS)
@@ -221,8 +189,8 @@ def write_cycle_policy(cycle_id: str, key: str, value) -> dict:
     """Write one slot of this line's own layer (`value is None` drops it), and hand back the whole
     effective policy set.
 
-    **The one writer of this part of the cycle record**: `cycle policy` and `sw config set --cycle`
-    both come through here, so the record has one writer and one place where its `updated_at` moves.
+    **The one writer of this part of the cycle record**: `sw config set <key> <value> --cycle <id>`
+    is its one door, so the record has one writer and one place where its `updated_at` moves.
     """
     with _ledger_lock():
         state = _read_state()
@@ -264,14 +232,13 @@ def _parse_cycle_tags(raw: str | list | None) -> list:
     return out
 
 
-def cmd_cycle_create(cycle_id: str, title: str | None,
-                     force: bool = False, tags=None) -> None:
-    """Create a cycle -- and refuse while another one is still active.
+def cmd_cycle_create(cycle_id: str, title: str | None, tags=None) -> None:
+    """Create a line of work.
 
-    Two active cycles is not a harmless extra: the bare `advance` everything else relies on can no
-    longer tell which cycle it is about, so it degrades into `ask_user` ("continue which one?"),
-    and an unattended run has nobody to answer. One cycle at a time is the invariant; `--force` is
-    the human saying they know that and want the second one anyway.
+    Several lines may exist and run at once; nothing here refuses a second one. What keeps them
+    from colliding is the account (`claim_nodes`'s exclusive claim) -- one node belongs to one line
+    at a time -- and a bare `advance` reads "continue which one?" off the lines that actually hold
+    nodes, not off a status field.
 
     `tags` is this cycle's filter set: which nodes it picks from. It is written down here (and
     nowhere else) because every later pick reads it back -- the set is a property of the LINE, not of
@@ -292,22 +259,11 @@ def cmd_cycle_create(cycle_id: str, title: str | None,
                 print(f'Error: cycle "{cycle_id}" already exists', file=sys.stderr)
                 sys.exit(1)
 
-        active = [c['id'] for c in state['cycles'] if c.get('status') == 'active']
-        if active and not force:
-            print(f'Error: cycle(s) {active} still active -- one cycle at a time. Take them out of '
-                  f'service (`sw cycle status <id> inactive`), or pass --force to run two anyway.',
-                  file=sys.stderr)
-            sys.exit(1)
-        if active and force:
-            print(f'Note: --force given; {active} stay active, so a bare `advance` will have to be told '
-                  f'which cycle (--cycle) from now on.', file=sys.stderr)
-
         now = _now()
         if not title:
             title = f'Cycle {now[:10]}'
         entry = {
             'id': cycle_id, 'title': title,
-            'status': 'active',
             # Nothing is in hand until `hold` claims a node; `path` is the steps walked.
             'holding': [], 'path': [],
             'created_at': now, 'updated_at': now,
@@ -320,26 +276,8 @@ def cmd_cycle_create(cycle_id: str, title: str | None,
     print(f'CREATED: cycle "{cycle_id}"' + (f' (tags={list(tags)})' if tags else ''))
 
 
-def cmd_cycle_policy(cycle_id: str, key: str, value: str) -> None:
-    """Write down one policy for this line, and report the whole effective set back.
-
-    `policies` is a property of **this line** (the same kind of thing as `tags`), so it rides on
-    the cycle record rather than on one call: every step this line takes, and every close, reads
-    the same one.
-
-    Each kind states what its values are: a number takes a positive number, an integer a positive
-    integer, a word a word from its candidate table, a switch `on` or `off`. `off` drops the entry
-    for a number / integer / word ("not configured": the next layer of the chain shows through); on
-    a switch it is a value -- a switch is turned off by writing `off`, and dropping its entry is
-    `sw config unset --cycle`.
-    """
-    stored = _parse_policy_value(key, value)
-    effective = write_cycle_policy(cycle_id, key, stored)
-    print(f'POLICY: "{cycle_id}" → ' + ', '.join(f'{k}={v}' for k, v in effective.items()))
-
-
 def cmd_cycle_start(cycle_id: str, title: str | None,
-                    force: bool = False, tags=None, parallel=None) -> None:
+                    tags=None, parallel=None) -> None:
     """Create a cycle AND pin it on the node the rule picks. One command.
 
     The launcher should not have to know how the DAG is ranked, so the pick happens here, using the
@@ -351,13 +289,12 @@ def cmd_cycle_start(cycle_id: str, title: str | None,
     would be too late for the first node.
 
     `--parallel` is how many slots this line holds at once: it lands in exactly the
-    `policies.parallel` slot (`cycle policy` writes the same key), so how many slots this opening
-    pick takes, and how many each later close refills, are one and the same number. Not given means
-    the default (one slot at a time).
+    `policies.parallel` slot (`sw config set --cycle` writes the same key), so how many slots this
+    opening pick takes, and how many each later close refills, are one and the same number. Not
+    given means the default (one slot at a time).
 
-    Refuses while another cycle is still active, unless `--force`. The alternative -- two active
-    cycles -- makes the next bare `advance` an `ask_user`, which an unattended run cannot answer, and
-    the cycle it opens would very likely pick the node the old one was working on.
+    Several lines may run at once; the account (`claim_nodes`) is what keeps one node belonging to
+    one line at a time.
 
     The whole body runs under the ledger lock: the pick must not read the DAG while another
     `cycle start` is mid-claim, or both lines pin the same node (the pick's "ready" excludes the
@@ -367,8 +304,8 @@ def cmd_cycle_start(cycle_id: str, title: str | None,
 
     tags = _parse_cycle_tags(tags)
     _require_tags(tags, 'sw cycle start')
-    # The command-line slot goes through the same parsing door `cycle policy` uses: a positive
-    # integer lands on disk, `off` falls back to the default.
+    # The command-line slot goes through the same parsing door `sw config set --cycle` uses: a
+    # positive integer lands on disk, `off` falls back to the default.
     stated = _parse_policy_value('parallel', parallel) if parallel is not None else None
     with _ledger_lock():
         project = _resolve_project_root(Path.cwd())
@@ -393,7 +330,7 @@ def cmd_cycle_start(cycle_id: str, title: str | None,
                   'build the graph first, then start the line.', file=sys.stderr)
             sys.exit(2)
         node = ranked[0]
-        cmd_cycle_create(cycle_id, title, force=force, tags=tags)
+        cmd_cycle_create(cycle_id, title, tags=tags)
         state = _read_state()
         cycle = _find_cycle(state, cycle_id)
         if stated is not None:
@@ -410,11 +347,15 @@ def cmd_cycle_start(cycle_id: str, title: str | None,
 # ── the group's queries ──────────────────────────────────────────────────────
 
 def cmd_cycle_list() -> None:
+    """Every line on disk, each with its derived state word -- running / waiting / idle, read off
+    the holding and the graph's gates (`planner.cycle_derived_state`), never stored."""
     state = _read_state()
     if not state['cycles']:
         print('No cycles found.')
         return
-    print(f'{"ID":<22} {"Title":<34} {"Status":<12} {"Steps":<6} {"Node":<10} {"Tags":<14}')
+    pipeline = _load_pipeline()
+    nodes = _read_dag() or {}
+    print(f'{"ID":<22} {"Title":<34} {"State":<12} {"Steps":<6} {"Node":<10} {"Tags":<14}')
     print('-' * 108)
     for c in state['cycles']:
         holding = _holding_ids(c)
@@ -422,39 +363,44 @@ def cmd_cycle_list() -> None:
         if len(holding) > 1:
             node += f'+{len(holding) - 1}'
         tags = ','.join(c.get('tags') or []) or '-'
+        word = pipeline.cycle_derived_state(c, nodes)
         print(f'{c["id"]:<22} {c.get("title","?"):<34} '
-              f'{c.get("status","?"):<12} {len(c.get("path") or []):<6} {node:<10} {tags:<14}')
+              f'{word:<12} {len(c.get("path") or []):<6} {node:<10} {tags:<14}')
 
 
 def cmd_cycle_current() -> None:
-    """The lines that matter right now: every `active` one, **and every one with a node in hand**.
+    """The lines that matter right now: every one running, and every one waiting on a human gate.
 
-    The second is why this exists: a line out of service still holds the node it never closed out
-    -- and that is exactly the state a human must see (the work stopped half way, and this line
-    will not move on by itself; a reading that lists only the active ones does not have it).
+    The word is derived, never stored (`planner.cycle_derived_state`): running = holding nodes,
+    waiting = a stop gate stands (`planner.line_stop_gate`). An idle line -- nothing in hand, no
+    gate -- is left out: it is not carrying work, and this reading is about the lines that are.
 
     A line can hold several nodes at once (the `parallel` policy): this reading lists every one of
     them, each with its own claim moment on its own line.
     """
     state = _read_state()
-    lines = [c for c in state['cycles']
-             if c.get('status') == 'active' or _holding_ids(c)]
+    pipeline = _load_pipeline()
+    nodes = _read_dag() or {}
+    words = {c['id']: pipeline.cycle_derived_state(c, nodes) for c in state['cycles']}
+    lines = [c for c in state['cycles'] if words[c['id']] != 'idle']
     if not lines:
-        print('No active cycles.')
+        print('No running cycles.')
         return
     for c in lines:
-        # ● in service, ○ not -- one glance says whether this line moves on by itself.
-        mark = '●' if c.get('status') == 'active' else '○'
+        word = words[c['id']]
+        # ● running, ○ waiting on a human -- one glance says whether this line moves on by itself.
+        mark = '●' if word == 'running' else '○'
         policy = ', '.join(f'{k}={v}' for k, v in cycle_policy(c).items())
         tags = ','.join(c.get('tags') or []) or '(none)'
-        print(f'{mark} {c["id"]} — {c.get("title","")}  [{c.get("status", "?")}]  tags: {tags}')
+        print(f'{mark} {c["id"]} — {c.get("title","")}  [{word}]  tags: {tags}')
         print(f'  Policy: {policy}  Steps walked: {len(c.get("path") or [])}')
         holding = _holding_of(c)
         if holding:
             for item in holding:
                 print(f'  Node: {item["id"]}  (since {item.get("since") or "?"})')
         else:
-            print('  Node: (none in hand)')
+            print(f'  Node: (none in hand -- a stop gate is standing; '
+                  f'`sw plan --cycle {c["id"]}` names it)')
 
 
 def cmd_cycle_show(cycle_id: str, node_id: str) -> None:
@@ -510,9 +456,8 @@ def claim_nodes(cycle_id: str, node_ids: list) -> None:
             holder = next((c for c in state['cycles']
                            if c['id'] != cycle_id and node_id in _holding_ids(c)), None)
             if holder is not None:
-                print(f'Error: node "{node_id}" is already pinned by cycle "{holder["id"]}" '
-                      f'(status {holder.get("status")}).'
-                      f' -- one node belongs to one cycle at a time, whatever that line\'s status. '
+                print(f'Error: node "{node_id}" is already pinned by cycle "{holder["id"]}" -- '
+                      f'one node belongs to one cycle at a time, whichever line it is. '
                       f'Close it there first, or pick another node. Nothing was claimed.',
                       file=sys.stderr)
                 sys.exit(1)
@@ -607,74 +552,6 @@ def cmd_cycle_close(cycle_id: str, node_id: str, result: str) -> None:
         _write_state(state)
     print(f'NODE_CLOSED: {cycle_id} → {node_id} {result} '
           f'(path is now {len(cycle["path"])} step(s))')
-
-
-def _approve_gate_delivery(cycle: dict, project: str | None = None) -> None:
-    """Record the human's "continue" at a checkpoint gate, on the node that gate stopped on.
-
-    **Putting the line back in service IS that word.** The tool's own sentence when it stops on a
-    `checkpoint` node is "the next node opens only once you say continue", and there is nothing else
-    the human has to say: this command is the whole of their answer. Written down on the node, it
-    lets a reader outside this tool tell "a human passed this delivery" from "the line happened to
-    move one more step" -- and the path alone cannot say which of the two it was.
-
-    Everything read here is read off the disk: the last step the line put down (the last record on
-    `path` that ended) and that node's own mode. Anything else -- a line whose last step down was an
-    `auto` or `manual` node, a node since taken off the graph, a node that never delivered -- gets
-    not one byte written: the graph's own door judges whether there is a delivery to approve at all
-    (`approve_node` answers "nothing was written"). The approval belongs to one delivery, so an old
-    one lapses by itself when the node is delivered again: **re-approving is the case that must not
-    be written at all**, the node's `updated_at` included.
-
-    Best effort from the write on: this rides along a command that has already done what the human
-    asked for, so a graph write that will not go warns one line and leaves that command standing.
-    """
-    ended = [step for step in (cycle.get('path') or [])
-             if step.get('ended_at') and step.get('node')]
-    if not ended:
-        return
-    node_id = ended[-1]['node']
-    # A node that never wrote a mode is not `checkpoint` (the graph's own default is `auto`).
-    node = (_read_dag(project) or {}).get(node_id) or {}
-    if node.get('mode') != 'checkpoint':
-        return
-    try:
-        dag = dag_manage()
-        if dag.delivery_approved(node):
-            return
-        dag.approve_node(ledger_dir_for(project).parent, node_id)
-    except OSError as e:
-        print(f'Warning: the approval of {node_id[:8]} was not written: {e}', file=sys.stderr)
-
-
-def cmd_cycle_status(cycle_id: str, status: str) -> None:
-    """Put a line into service, or take it out.
-
-    Only `active` / `inactive` land in the record: why a line stopped is written in the reason at
-    the moment it stopped, and the status only answers "should it move on". This command is also
-    the hand a human uses to pull a line back up -- the tool itself never writes `active`.
-
-    **Pulling a line up is the human's own word at a checkpoint gate**, and that word is written down
-    where it belongs: `_approve_gate_delivery` runs on the way in. A line that was already in service
-    has no moment here to record, and nothing is written for it. It runs BEFORE the line's own write,
-    so a graph this command cannot read stops with nothing changed -- the human fixes that and runs
-    the command again, and the approval still lands. (The other way round, the line would be in
-    service and the re-run would have no moment left to record it in.)
-    """
-    if status not in CYCLE_VALID_STATUSES:
-        print(f'Error: cycle status must be one of {sorted(CYCLE_VALID_STATUSES)}', file=sys.stderr)
-        sys.exit(1)
-
-    with _ledger_lock():
-        state = _read_state()
-        cycle = _find_cycle(state, cycle_id)
-        was_in_service = cycle.get('status') == 'active'
-        if status == 'active' and not was_in_service:
-            _approve_gate_delivery(cycle)
-        cycle['status'] = status
-        cycle['updated_at'] = _now()
-        _write_state(state)
-    print(f'CYCLE_STATUS: "{cycle_id}" → {status}')
 
 
 def cmd_cycle_rename(cycle_id: str, title: str) -> None:

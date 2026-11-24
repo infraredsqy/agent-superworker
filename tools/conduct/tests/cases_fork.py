@@ -51,7 +51,7 @@ class TestForkWorktree(unittest.TestCase):
         sw = init_markers(self.repo)
         (sw / 'signals' / 'cyc').mkdir(parents=True)
         (sw / 'state.json').write_text(json.dumps(
-            {'cycles': [{'id': 'cyc', 'title': 't', 'status': 'active', 'tags': ['coding'],
+            {'cycles': [{'id': 'cyc', 'title': 't', 'tags': ['coding'],
                          'holding': [{'id': NODE, 'since': '2026-10-01T00:00:00Z'}],
                          'path': []}]}, indent=2), encoding='utf-8')
         (sw / 'ideas.json').write_text(json.dumps(

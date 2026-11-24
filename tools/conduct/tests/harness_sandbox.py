@@ -183,7 +183,7 @@ class Sandbox:
             return subprocess.CompletedProcess(args, 1, self._fast.stdout, str(e))
         return subprocess.CompletedProcess(args, 0, self._fast.stdout, self._fast.stderr)
 
-    def create_cycle(self, cycle_id='cyc', title='test cycle', force=False, tags='coding'):
+    def create_cycle(self, cycle_id='cyc', title='test cycle', tags='coding'):
         """`cycle create`: a new line, with the filter set every new line must carry.
 
         `tags` defaults to `coding` here because `cycle create` / `cycle start` now REFUSE a call
@@ -194,12 +194,10 @@ class Sandbox:
         args = ['cycle', 'create', cycle_id, '--title', title]
         if tags:
             args += ['--tags', ','.join(tags) if not isinstance(tags, str) else tags]
-        if force:
-            args += ['--force']
         self._tool(*args)
         return cycle_id
 
-    def start_cycle(self, cycle_id='cyc', title='test cycle', force=False, tags='coding',
+    def start_cycle(self, cycle_id='cyc', title='test cycle', tags='coding',
                     parallel=None, check=True):
         """`cycle start`: create the cycle AND point it at the node the rule picks.
 
@@ -209,7 +207,7 @@ class Sandbox:
         `CompletedProcess` with the refusal instead of raising.
 
         `parallel` is how many slots this line starts with: it lands in the cycle's policies and
-        decides how many nodes the start pins, exactly like `cycle policy <cycle> parallel <n>`
+        decides how many nodes the start pins, exactly like `config set parallel <n> --cycle <cycle>`
         does for every close after it.
         """
         if tags and not isinstance(tags, str):
@@ -217,15 +215,27 @@ class Sandbox:
         return self._tool('cycle', 'start', cycle_id, '--title', title,
                           *(['--tags', tags] if tags else []),
                           *(['--parallel', str(parallel)] if parallel is not None else []),
-                          *(['--force'] if force else []), check=check)
-
-    def set_cycle_status(self, cycle_id, status, cli=None, check=True):
-        """`cycle status <cycle> <status>`: put a line in or out of service."""
-        return self._tool('cycle', 'status', cycle_id, status, cli=cli, check=check)
+                          check=check)
 
     def set_policy(self, cycle_id, key, value, cli=None, check=True):
-        """`cycle policy <cycle> <key> <value>`: one of the line's own policies."""
-        return self._tool('cycle', 'policy', cycle_id, key, value, cli=cli, check=check)
+        """`config set <key> <value> --cycle <cycle>`: one of the line's own knobs."""
+        return self.config('set', key, str(value), cycle=cycle_id, cli=cli, check=check)
+
+    def config(self, verb, *args, cycle=None, node=None, project=None, cli=None, check=True):
+        """`config <list|get|set|unset> …` with the layer flags spelled for the caller.
+
+        Always a real process unless `cli=False` says otherwise: the fast in-process harness
+        restates only the verbs the pipeline drives (`harness_fast._VERBS`), and `config` is not
+        one of them. A `set_policy` call is one process -- cheap enough at the few calls a case
+        makes.
+        """
+        argv = ['config', verb, *args]
+        if cycle:
+            argv += ['--cycle', cycle]
+        if node:
+            argv += ['--node', node]
+        argv += ['--project', str(project or self.root)]
+        return self._tool(*argv, check=check, cli=True if cli is None else cli)
 
     def hold(self, node, *more, cycle_id='cyc', check=True):
         """`hold <node…> [--cycle <id>]`: claim nodes for a line -- the one way work is taken.
@@ -603,8 +613,7 @@ class Sandbox:
         cycle = self.cycle(cycle_id)
         node = self.current_node(cycle_id)
         return (node, len(cycle.get('path') or []),
-                (self.read_signal(cycle_id, node) or {}).get('status') if node else None,
-                cycle.get('status'))
+                (self.read_signal(cycle_id, node) or {}).get('status') if node else None)
 
     def files(self):
         """Every file under the project, keyed by relative path."""

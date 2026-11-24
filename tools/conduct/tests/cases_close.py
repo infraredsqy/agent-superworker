@@ -2,8 +2,9 @@
 
 `sw settle <node>` is the only thing that ends a step. The outcome is read off the signal the worker
 already wrote; the settle decides nothing, pins nothing and opens nothing -- the next round is
-`advance`. The guards next to it are the states a settle may NOT be written over -- no ticket at all,
-somebody else's node, a node that already left the line.
+`advance`. A stop is written nowhere: it is the gate the line stands behind afterwards, a reading
+(`planner.line_stop_gate`) the next plan names again. The guards next to it are the states a settle
+may NOT be written over -- no ticket at all, somebody else's node, a node that already left the line.
 
 The picking side (start / filter set / weight) lives in `cases_select.py`; the line's holding and the
 two driven paths live in `cases_contract.py`.
@@ -54,11 +55,14 @@ class TestWorkerSettlesItsOwnNode(Base):
 
         self.assertEqual(proc.returncode, 0, proc.stderr)
         self.assertEqual(settled['action'], 'settle')
-        self.assertFalse(settled['parked'])
+        self.assertNotIn('parked', settled,
+                         'a settle carries no line-level fact: the gate is a reading')
         self.assertEqual(sb.path_nodes(), [NODE])
         self.assertIsNone(sb.current_node(), 'the settle claimed a successor')
 
-        receipt, proc = sb.advance_cli(spawner=sb.fake_spawner(), dry_run=False)
+        # The line holds nothing now, so a bare advance cannot find it: the settle's own note
+        # names the line, and that is the word the host runs.
+        receipt, proc = sb.advance_cli('--cycle', 'cyc', spawner=sb.fake_spawner(), dry_run=False)
 
         self.assertEqual(proc.returncode, 0, proc.stderr)
         self.assertEqual(receipt['pinned'], [NODE2])
@@ -66,9 +70,9 @@ class TestWorkerSettlesItsOwnNode(Base):
         self.assertIn('spawned:', receipt['spawned'][0])
         self.assertEqual(sb.current_node(), NODE2)
 
-    def test_the_last_node_stops_the_run(self):
-        """No next node means stop: the plan's own rule parks the line, and the `attention` list
-        still reaches whoever is reading."""
+    def test_the_last_node_stops_the_run_without_writing_anything(self):
+        """No next node means stop -- and the stop is spoken, not stored: the settle records the
+        node and nothing else, and the line is simply holding nothing afterwards."""
         sb = self.make()
         first = self.finished_node(sb)
 
@@ -76,9 +80,10 @@ class TestWorkerSettlesItsOwnNode(Base):
 
         self.assertEqual(proc.returncode, 0, proc.stderr)
         self.assertEqual(settled['action'], 'settle')
-        self.assertTrue(settled['parked'])
-        self.assertEqual(sb.cycle()['status'], 'inactive')
         self.assertEqual(sb.path_nodes(), [NODE])
+        self.assertEqual(settled['note'], 'the graph has no ready node left')
+        self.assertIsNone(sb.current_node())
+        self.assertEqual(sb.state()['cycles'][0]['holding'], [])
 
     def test_a_node_that_is_still_running_is_not_settled(self):
         """A `running` signal is never a green light -- the rule every path enforces."""
@@ -110,9 +115,10 @@ class TestWorkerSettlesItsOwnNode(Base):
         self.assertEqual(sb.tree_hashes(), before)
         self.assertEqual(sb.path(), [])
 
-    def test_a_non_delivery_parks_the_node_shelved_and_stops(self):
+    def test_a_non_delivery_shelves_the_node_and_names_the_way_back(self):
         """A worker that reports `failed` is asking to be looked at, and the DAG's node status is
-        where that shows: the node becomes `shelved`, out of play until a human revives it."""
+        where that shows: the node becomes `shelved`, out of play until a human revives it. The
+        settle's own note is where the revive command is named."""
         sb = self.make()
         sb.add_node(NODE, 'UI design', mode='auto')
         sb.add_node(NODE2, 'another line', mode='auto')
@@ -124,10 +130,12 @@ class TestWorkerSettlesItsOwnNode(Base):
 
         self.assertEqual(proc.returncode, 0, proc.stderr)
         self.assertEqual(settled['action'], 'settle')
-        self.assertTrue(settled['parked'])
         self.assertEqual(settled['graph'], 'shelved')
         self.assertEqual(sb.dag_status(NODE), 'shelved')
         self.assertIn(NODE, [a.get('node_id') for a in settled.get('attention', [])])
+        self.assertIn('did not deliver', settled['note'])
+        self.assertIn(f'sw dag revive {NODE}', settled['note'])
+        self.assertIn(f'sw advance --cycle cyc', settled['note'])
 
     def test_a_settled_node_is_not_settled_twice(self):
         """The second call has nothing to settle and must say so rather than closing something
@@ -210,20 +218,20 @@ class TestCloseGuards(Base):
         every step in order, and nothing needs a human.
 
         Two invariants ride along with the drain: the dispatches come out in chain order (a run
-        IS the line), and the last settle parks the line (`inactive`) -- the uniform end-of-line
-        write, whatever is left in the graph."""
+        IS the line), and the run's last visible action is the stop reading -- spoken, not stored,
+        with the empty graph as the whole reason."""
         sb = self.make()
         ids = sb.add_chain(3)
         sb.start_cycle()
         final, driver = self.run_to_stop(sb)
 
-        self.assertEqual(final['action'], 'settle')
-        self.assertTrue(final['parked'])
+        self.assertEqual(final['action'], 'stop_pipeline')
+        self.assertEqual('the DAG has no ready node left', final['reason'])
         self.assertEqual(sb.path_nodes(), ids)
         self.assertEqual(driver.nodes_closed, ids)
         self.assertEqual([sb.dag_status(uid) for uid in ids], ['completed'] * 3)
         self.assertEqual([uid for uid, _ in driver.dispatched], ids)   # dispatch order = chain order
-        self.assertEqual(sb.cycle()['status'], 'inactive')             # the settle takes the line off
+        self.assertEqual(final['attention'], [], 'a clean run has nothing parked to look at')
 
     def test_the_cycle_can_be_driven_by_the_cli_alone(self):
         """The shipped path end to end: every word a real process -- `advance` claims and opens,
@@ -234,6 +242,6 @@ class TestCloseGuards(Base):
         driver = Driver(sb, worker=WorkerSession(sb))
         final = driver.run()
 
-        self.assertEqual(final['action'], 'settle')
-        self.assertTrue(final['parked'])
+        self.assertEqual(final['action'], 'stop_pipeline')
+        self.assertEqual('the DAG has no ready node left', final['reason'])
         self.assertEqual(sb.path_nodes(), ids)

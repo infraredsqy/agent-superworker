@@ -68,8 +68,8 @@ class TestParallelSlots(Base):
         """The start says how many slots the line holds: `cycle start --parallel 2` pins two slots
         on the spot, and one `advance` lands both prompts at once.
 
-        The same number lands on `policies.parallel` (`cycle policy` writes that one), so the
-        start's pick and every later fill read the same number.
+        The same number lands on `policies.parallel` (`config set parallel --cycle` writes that
+        one), so the start's pick and every later fill read the same number.
         """
         sb = self.make()
         sb.add_node(NODE, 'A', mode='auto')
@@ -135,7 +135,8 @@ class TestParallelSlots(Base):
         settled = sb.settle(NODE)
 
         self.assertEqual(settled['action'], 'settle')
-        self.assertFalse(settled['parked'], 'the freed slot could be filled, so the round went on')
+        self.assertNotIn('parked', settled,
+                         'a settle is a record, never a stop of its own')
         self.assertEqual(sb.holding_ids(), [NODE2], 'the settled slot is out of the hand')
 
         receipt = sb.advance()
@@ -153,7 +154,8 @@ class TestParallelSlots(Base):
 
         The free count is `parallel` minus what is still held; as many are claimed as the list
         yields. Claiming only the head of that list would leave the second slot quietly empty: the
-        action's `nodes` would name it while the hand would not hold it.
+        action's `nodes` would name it while the hand would not hold it. The advance names its line:
+        the settle emptied the hand, and an unnamed word reads "which line is running" off the hand.
         """
         sb = self.make()
         for uid, name in ((NODE, 'A'), (NODE2, 'B'), (NODE3, 'C')):
@@ -165,7 +167,7 @@ class TestParallelSlots(Base):
         sb.write_signal('cyc', closing, 'completed', 'done')
 
         sb.settle(closing)
-        receipt = sb.advance()
+        receipt = sb.advance('cyc')
 
         self.assertEqual(sorted(sb.holding_ids()), rest,
                          'every freed slot must be refilled, not only the head of the fill')
@@ -206,14 +208,14 @@ class TestParallelSlots(Base):
                          'only the freed slot is filled, and it is filled')
         self.assertEqual(receipt['pinned'], [rest[2]])
 
-    def test_a_settle_with_nothing_to_fill_keeps_the_line_in_service(self):
+    def test_a_settle_with_a_sibling_still_in_hand_names_it_and_goes_on(self):
         """Two slots in hand, nothing in the graph to fill with: that slot is settled and the line
-        stays in service -- the slot's own settle carries on.
+        carries on its own way -- the sibling in hand is the work still owed, and its own settle
+        opens what it frees.
 
-        Failing to fill has two shapes: the graph really has no work left (the line stops and
-        waits for a human), and other nodes of this line are still in flight (the line has not
-        stopped; the baton is on those nodes' own settles). If the latter parked too, their settles
-        would only record, and nobody would pick up the work they freed.
+        Failing to fill has two shapes: the graph really has no work left, and other nodes of this
+        line are still in flight. The second is a hand, not a flag on the record -- the note says
+        who is still held, and no status anywhere marks the line.
         """
         sb = self.make()
         sb.add_node(NODE, 'A', mode='auto')
@@ -229,17 +231,17 @@ class TestParallelSlots(Base):
         first = sb.settle(NODE)
 
         self.assertEqual(first['action'], 'settle')
-        self.assertFalse(first['parked'])
-        self.assertEqual(sb.cycle()['status'], 'active',
-                         'other nodes are still in flight, so this slot does not stop the line')
+        self.assertNotIn('parked', first, 'a settle carries no stop of its own')
+        self.assertNotIn('status', sb.cycle(),
+                         'other nodes in flight is a hand, not a word on the record')
         self.assertEqual(sb.holding_ids(), [NODE2])
         self.assertIn(NODE2[:8], first['note'], 'the note names who is still held')
 
         sb.write_signal('cyc', NODE2, 'completed', 'done')
         settled = sb.settle(NODE2)
-        receipt = sb.advance()
+        receipt = sb.advance('cyc')               # the hand is empty now, so the word names its line
 
-        self.assertFalse(settled['parked'])
+        self.assertNotIn('parked', settled)
         self.assertEqual(receipt['pinned'], [NODE3], 'that round fills in C')
         self.assertEqual(sb.holding_ids(), [NODE3])
 
@@ -301,8 +303,8 @@ class TestParallelSlots(Base):
         self.assertIn('cycle retry', proc.stderr, 'the refusal must name the way to reopen that slot')
 
     def test_the_limit_is_the_line_own_policy(self):
-        """The cap lives on the line itself: `cycle policy cyc parallel 2` takes effect, and 0 and
-        negatives are refused."""
+        """The cap lives on the line itself: `config set parallel 2 --cycle cyc` takes effect, and
+        0 and negatives are refused."""
         sb = self.two_ready()
         sb.set_policy('cyc', 'parallel', 2)
         self.assertEqual(sb.cycle()['policies']['parallel'], 2)

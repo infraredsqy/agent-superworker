@@ -136,15 +136,11 @@ class FastStateManage:
     #: `cmd_*` each verb reaches.
     _CYCLE_SPEC = {
         'create': (('id',), {'--title': ('title', True, None),
-                             '--force': ('force', False, False),
                              '--tags': ('tags', True, None)}),
         'start': (('id',), {'--title': ('title', True, None),
-                            '--force': ('force', False, False),
                             '--tags': ('tags', True, None),
                             '--parallel': ('parallel', True, None)}),
         'rename': (('id',), {'--title': ('title', True, None)}),
-        'status': (('id', 'status'), {}),
-        'policy': (('id', 'key', 'value'), {}),
         'list': ((), {}),
         'current': ((), {}),
         'show': (('id', 'node'), {}),
@@ -154,12 +150,9 @@ class FastStateManage:
     }
     #: `sw cycle <verb>` -> the `cmd_*` the group's own dispatch calls for it.
     _CYCLE_CALLS = {
-        'create': lambda mod, ns: mod.cmd_cycle_create(ns.id, ns.title, ns.force, ns.tags),
-        'start': lambda mod, ns: mod.cmd_cycle_start(ns.id, ns.title, ns.force, ns.tags,
-                                                     ns.parallel),
+        'create': lambda mod, ns: mod.cmd_cycle_create(ns.id, ns.title, ns.tags),
+        'start': lambda mod, ns: mod.cmd_cycle_start(ns.id, ns.title, ns.tags, ns.parallel),
         'rename': lambda mod, ns: mod.cmd_cycle_rename(ns.id, ns.title),
-        'status': lambda mod, ns: mod.cmd_cycle_status(ns.id, ns.status),
-        'policy': lambda mod, ns: mod.cmd_cycle_policy(ns.id, ns.key, ns.value),
         'list': lambda mod, ns: mod.cmd_cycle_list(),
         'current': lambda mod, ns: mod.cmd_cycle_current(),
         'show': lambda mod, ns: mod.cmd_cycle_show(ns.id, ns.node),
@@ -169,7 +162,6 @@ class FastStateManage:
     _INSTRUCTION_SPEC = {
         'add': ((), {'--text': ('text', True, None),
                      '--scope': ('scope', True, 'global'), '--cycle': ('cycle', True, None),
-                     '--node': ('node', True, None),
                      '--target': ('target', True, 'stage'), '--said-by': ('said_by', True, 'user'),
                      '--note': ('note', True, None),
                      }),

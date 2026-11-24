@@ -49,16 +49,16 @@ class TestPipelineModuleEntries(Base):
         """The same plan, printed the same by both front ends -- even "the preview cannot be run"
         follows the one implementation.
 
-        The plan for an empty-handed line (nothing in hand) is `open_node`, and it carries the command
-        that pins somebody: the preview only reports "still settling", both front ends have to report
-        the same one, and neither carries `commands`.
+        The plan for an empty-handed line (nothing in hand, named with `--cycle`) is `open_node`,
+        and it carries the command that pins somebody: the preview only reports "still settling",
+        both front ends have to report the same one, and neither carries `commands`.
         """
         sb = self.make()
         sb.add_node(NODE, 'UI design', mode='auto')
         sb.create_cycle('cyc')
 
-        mine = self.pipeline_cli(sb, 'plan', '--project', sb.root, '--json')
-        theirs = self.cli(sb, 'plan', '--json')
+        mine = self.pipeline_cli(sb, 'plan', '--project', sb.root, '--cycle', 'cyc', '--json')
+        theirs = self.cli(sb, 'plan', '--cycle', 'cyc', '--json')
 
         self.assertEqual(mine.returncode, 0, mine.stderr)
         self.assertEqual(theirs.returncode, 0, theirs.stderr)
@@ -73,8 +73,9 @@ class TestPipelineModuleEntries(Base):
         the note in the slot in hand.
 
         Both entries give the same answer for the same state: the slot in hand has filed its note, so
-        it settles -- one step recorded in path, the DAG marked completed, and the line closed out by
-        the stop rule (which is what `parked` says).
+        it settles -- one step recorded in path, the DAG marked completed. The round ends on the stop
+        rule's own word in `note`, and no word on the line's record marks any of it: a stop writes
+        nothing, the gate it leaves behind is a reading.
         """
         sb = self.make()
         sb.add_node(NODE, 'UI design', mode='auto')
@@ -86,10 +87,11 @@ class TestPipelineModuleEntries(Base):
         self.assertEqual(proc.returncode, 0, proc.stderr)
         action = json.loads(proc.stdout)
         self.assertEqual(action['action'], 'settle', action)
-        self.assertTrue(action['parked'])
+        self.assertNotIn('parked', action, 'the settle carried the old park flag')
         self.assertEqual([step['result'] for step in sb.path()], ['completed'])
         self.assertEqual(sb.dag_status(NODE), 'completed')
-        self.assertEqual(sb.cycle()['status'], 'inactive')
+        self.assertNotIn('status', sb.cycle(), 'the record carries no status word')
+        self.assertIsNone(sb.current_node())
 
     def test_settle_names_the_node_it_settles(self):
         """With two slots in hand, `settle --node <id>` says which slot this settle is for.

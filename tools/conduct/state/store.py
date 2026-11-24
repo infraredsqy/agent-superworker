@@ -169,10 +169,6 @@ def _ledger_lock(project: str | None = None, timeout: float | None = None):
 
 #: How a path step may end. A node's own work is not tracked here, only the outcome it reported.
 VALID_NODE_RESULTS = {'completed', 'failed', 'stopped'}
-#: A cycle has only two statuses: `active`, the line should move forward, and `inactive`, it should
-#: not. Why it stopped is not kept in the status -- the reason at the moment it stopped is that
-#: sentence, and whether a line should start work again is a human's call.
-CYCLE_VALID_STATUSES = {'active', 'inactive'}
 #: The moment shape state.json / a note / the standing instructions / the FORK record use: seconds.
 #: Its one source is `ISO_FMT_SECONDS` in `tools/shared/clock.py`; `ISO_FMT` is the name this file
 #: and the cases that read it have always used, and it still means this one shape.
@@ -434,7 +430,7 @@ def _cycles_holding_node(cycles: list, node: str) -> list:
     cycle holding it, and that is enough to pin the cycle down -- this closing command does not
     need (and should not need) to know the cycle's name first.
 
-    A cycle's own status takes no part in the rule: a line out of service (inactive) still holds
+    A cycle's derived state takes no part in the rule: a line at its stop gate (waiting) still holds
     the node it never finished, and that is exactly why it has to be closable before a human can
     move on.
 

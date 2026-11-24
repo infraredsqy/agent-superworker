@@ -141,11 +141,9 @@ _ROUTES = {
     ('advance', None): cmd_advance,
     ('dispatch', None): cmd_dispatch,
 
-    ('cycle', 'create'): lambda a: cmd_cycle_create(a.id, a.title, a.force, a.tags),
-    ('cycle', 'start'): lambda a: cmd_cycle_start(a.id, a.title, a.force, a.tags, a.parallel),
+    ('cycle', 'create'): lambda a: cmd_cycle_create(a.id, a.title, a.tags),
+    ('cycle', 'start'): lambda a: cmd_cycle_start(a.id, a.title, a.tags, a.parallel),
     ('cycle', 'rename'): lambda a: cmd_cycle_rename(a.id, a.title),
-    ('cycle', 'status'): lambda a: cmd_cycle_status(a.id, a.status),
-    ('cycle', 'policy'): lambda a: cmd_cycle_policy(a.id, a.key, a.value),
     ('cycle', 'list'): lambda a: cmd_cycle_list(),
     ('cycle', 'current'): lambda a: cmd_cycle_current(),
     ('cycle', 'show'): lambda a: cmd_cycle_show(a.id, a.node),
@@ -153,7 +151,7 @@ _ROUTES = {
     ('cycle', 'retry'): lambda a: cmd_cycle_retry(a.id, a.node, a.summary, a.drop),
 
     ('instruction', 'add'): lambda a: cmd_instruction_add(a.text, a.scope, a.target, a.said_by,
-                                                          a.note, a.cycle, a.node),
+                                                          a.note, a.cycle),
     ('instruction', 'list'): lambda a: cmd_instruction_list(a.json, a.live, a.project, a.scope,
                                                             a.all_entries, a.node),
     ('instruction', 'resolve'): lambda a: cmd_instruction_resolve(a.ins_id, a.state, a.note,
@@ -208,12 +206,12 @@ def main(argv=None) -> None:
 
     p_cyc = sub.add_parser(
         'cycle',
-        help='One line of work: create / start / rename / status / policy / list / current / '
-             'show / close / retry',
+        help='One line of work: create / start / rename / list / current / show / close / retry',
         description='A cycle is one line of work: it picks ONE DAG node at a time, hands it to a '
                     'session, and records the step when that session reports back. This group owns '
-                    'the line itself -- its identity, whether it is in service, its policies, which '
-                    'nodes it is holding, and the path it has walked. Claiming a node is not here: '
+                    'the line itself -- its identity, which nodes it is holding, and the path it '
+                    'has walked; a line runs while it holds nodes and waits while a stop gate '
+                    'stands, so there is no status word on it. Claiming a node is not here: '
                     '`sw hold` is its own word.',
         formatter_class=argparse.RawDescriptionHelpFormatter)
     cyc_sub = p_cyc.add_subparsers(dest='cycle_command')
@@ -221,8 +219,6 @@ def main(argv=None) -> None:
     p_cc = cyc_sub.add_parser('create', help='Create a new cycle')
     p_cc.add_argument('id')
     p_cc.add_argument('--title', help='Cycle title (auto-generated if omitted)')
-    p_cc.add_argument('--force', action='store_true',
-                      help='Create it while another cycle is still active')
     p_cc.add_argument('--tags', default=None,
                       help='Comma-separated filter set for what this cycle picks from: '
                            'writing / coding / art. Required -- a '
@@ -231,8 +227,7 @@ def main(argv=None) -> None:
 
     p_cst_ = cyc_sub.add_parser('start',
                                 help='Create a cycle AND pin it on the node the rule picks '
-                                     '(one command for the launcher). Refuses on an empty graph, and '
-                                     'refuses while another cycle is still active unless --force')
+                                     '(one command for the launcher). Refuses on an empty graph')
     p_cst_.add_argument('id')
     p_cst_.add_argument('--title', default=None, help='The user\'s words, verbatim')
     p_cst_.add_argument('--tags', default=None,
@@ -244,63 +239,18 @@ def main(argv=None) -> None:
     p_cst_.add_argument('--parallel', default=None,
                         help='How many nodes this line holds and runs at once: pin that many of '
                              'the ready set right here, and write it down as the line\'s '
-                             '`parallel` policy (same slot `cycle policy <id> parallel <n>` '
+                             '`parallel` knob (same slot `sw config set parallel <n> --cycle <id>` '
                              'writes). A positive integer, or `off` for the default '
                              + str(POLICY_DEFAULTS['parallel']))
-    p_cst_.add_argument('--force', action='store_true',
-                        help='Start anyway while another cycle is active (a bare `advance` will then '
-                             'have to be told which cycle)')
 
     p_crn = cyc_sub.add_parser('rename', help='Rename an existing cycle')
     p_crn.add_argument('id')
     p_crn.add_argument('--title', required=True, help='New title')
 
-    p_cstt = cyc_sub.add_parser('status',
-                                help='Put the line in or out of service: active | inactive')
-    p_cstt.add_argument('id')
-    p_cstt.add_argument('status', choices=sorted(CYCLE_VALID_STATUSES))
-
-    p_cpo = cyc_sub.add_parser('policy',
-                               help="Write one policy on this line's own record (the effective set "
-                                    "is echoed back; a core setting is `sw config set`'s, not this "
-                                    "line's)")
-    p_cpo.add_argument('id')
-    p_cpo.add_argument('key', choices=list(POLICY_KEYS))
-    # The value help is built from the same table the writing side judges with: what `--help` prints
-    # and what is accepted cannot drift apart. That table is `state/cycles.py`'s (`POLICY_SPECS`): the
-    # line's own four policies, plus every knob a declaration brings that takes the cycle layer. A
-    # policy is this line's own thing, so it is not the settings table `sw config` prints.
-    knob_table = POLICY_SPECS
-    policy_parts = []
-    for key in (*POLICY_VALUES, *POLICY_COUNTS, *POLICY_NUMBERS, *POLICY_WORDS):
-        spec = knob_table[key]
-        if spec['kind'] == 'word' and spec.get('values'):
-            shape = ' | '.join(spec['values'])
-        elif spec['kind'] == 'number':
-            shape = 'a positive number'
-        elif spec['kind'] == 'integer':
-            shape = 'a positive integer'
-        else:
-            shape = 'a word'
-        part = f'{key}: {shape}'
-        if spec.get('summary'):
-            part += f' -- {spec["summary"]}'
-        if spec.get('default') is not None:
-            part += f' (default: {spec["default"]})'
-        policy_parts.append(part)
-    p_cpo.add_argument('value',
-                       help='The value, in the key\'s own kind -- ' + '; '.join(policy_parts)
-                            + '. Every knob a plugin declares rides on this line too. A core '
-                              'setting does not: it takes the project and global layers only, and '
-                              '`sw config set` is its door. `off` drops this line\'s entry for a '
-                              'number / integer / word, so the next layer of the chain shows '
-                              'through; on a switch it is a value -- a switch is turned off by '
-                              'writing `off`, and dropping its entry is `sw config unset --cycle`. '
-                              'Numbers and integers take a positive value only: a line of 0 fails '
-                              'every reading')
-
-    cyc_sub.add_parser('list', help='Show all cycles (state.json)')
-    cyc_sub.add_parser('current', help='Show the active cycle and the node it holds')
+    cyc_sub.add_parser('list', help='Show every line with its derived state (running / waiting / idle)')
+    cyc_sub.add_parser('current',
+                       help='Show the lines running or waiting on a human, each with the nodes in '
+                            'its hand (idle lines are left out)')
 
     p_csh = cyc_sub.add_parser('show', help="One node's standing in a cycle: signal + path step")
     p_csh.add_argument('id')
@@ -333,40 +283,37 @@ def main(argv=None) -> None:
 
     p_ins = sub.add_parser(
         'instruction', help='Standing user instructions (one account, two states)',
-        description='Three scopes. Whether an entry can be read is decided by WHERE it was recorded, '
+        description='Two scopes. Whether an entry can be read is decided by WHERE it was recorded, '
                     'not by anyone remembering to resolve it: global = readable anywhere, by every '
-                    'session and in every cycle; cycle = readable while the cycle it was recorded in '
-                    'is active, and unreadable once that cycle ends; node = readable while the node '
-                    'it was recorded in is unfinished. `add` binds the cycle/node from the state, or '
-                    'takes the binding from `--cycle` / `--node` when the state cannot name one (two '
-                    'active cycles side by side); a cycle/node entry with nothing to bind to is '
-                    'refused, because an unbound entry is read as visible everywhere and never goes '
-                    'out of sight. Nothing is injected into a dispatch prompt: `list` is how a '
-                    'session reads the account, and running it among its first commands is what '
-                    'makes an instruction reach it. The account has two states -- in force and '
-                    'archived -- and only the owner moves an entry off it: `resolve` archives one '
-                    '(the sentence stays on the account and stops being read), `rm` takes one away '
-                    'text and all, and `revive` puts an archived one back. An entry whose scope has '
-                    'run out goes out of sight on its own, with nothing to write.')
+                    'session and on every line; cycle = readable while the line it was recorded on '
+                    'still carries work, and unreadable once that line stands empty. `add` binds '
+                    'the line from the state, or takes the binding from `--cycle` when the state '
+                    'cannot name one (two lines running side by side); a cycle entry with nothing '
+                    'to bind to is refused, because an unbound entry is read as visible everywhere '
+                    'and never goes out of sight. Nothing is injected into a dispatch prompt: '
+                    '`list` is how a session reads the account, and running it among its first '
+                    'commands is what makes an instruction reach it. The account has two states -- '
+                    'in force and archived -- and only the owner moves an entry off it: `resolve` '
+                    'archives one (the sentence stays on the account and stops being read), `rm` '
+                    'takes one away text and all, and `revive` puts an archived one back. An entry '
+                    'whose scope has run out goes out of sight on its own, with nothing to write. '
+                    'An older account may still carry the retired `node` scope word: those rows '
+                    'are kept on disk and counted in the account views, read by no view.')
     ins_sub = p_ins.add_subparsers(dest='instruction_command')
     p_ia = ins_sub.add_parser('add', help='Append one instruction, verbatim')
     p_ia.add_argument('--text', required=True, help='The sentence, EXACTLY as the user said it')
     p_ia.add_argument('--scope', dest='scope', default='global', choices=scope_choices,
                       help='Where this instruction is visible from (`instruction --help`): global = '
-                           'everywhere; cycle = the cycle it is recorded in, out of sight once that '
-                           'cycle ends; node = the node it is recorded in, out of sight once that '
-                           'node is completed. The cycle/node it binds to come from the state, or '
-                           'from --cycle / --node when the state cannot name one; a cycle/node entry '
-                           'that nothing binds is refused. (default: global -- the noisy side of a '
-                           'coin flip is the safe one)')
+                           'everywhere; cycle = the line it is recorded on, out of sight once that '
+                           'line stands empty. The line it binds to comes from the state, or from '
+                           '--cycle when the state cannot name one; a cycle entry that nothing '
+                           'binds is refused. (default: global -- the noisy side of a coin flip is '
+                           'the safe one)')
     p_ia.add_argument('--cycle', default=None,
-                      help='The line this entry belongs to. Needed while two active cycles run side '
-                           'by side, where the state has no single current one; a cycle-scoped entry '
+                      help='The line this entry belongs to. Needed while two lines run side by '
+                           'side, where the state has no single current one; a cycle-scoped entry '
                            'with nothing to bind to is refused (it would be read as visible '
-                           'everywhere, forever). Default: the single active cycle')
-    p_ia.add_argument('--node', default=None,
-                      help='The node this entry belongs to, for --scope node. Default: the node the '
-                           'cycle is holding')
+                           'everywhere, forever). Default: the single running line')
     p_ia.add_argument('--target', choices=list(VALID_TARGETS), default='stage',
                       help='stage = a constraint every worker must see; boundary = rhythm, read '
                            'only when a node closes (default: stage)')
@@ -377,17 +324,17 @@ def main(argv=None) -> None:
                      'channel: nothing is injected into a prompt)',
         description='This is how an instruction reaches a session: run it among your first commands '
                     'and read the answer. The default output is computed from WHERE the pipeline '
-                    'stands -- global entries always, a cycle entry while its cycle is the current '
-                    'one, a node entry while its node is the one in hand, and anything it cannot '
-                    'judge -- as plain sentences, with ids and bookkeeping folded away. '
-                    '`--json` is the same answer for a machine (an empty array when there is '
-                    'nothing). `--all`, `--live` and `--scope` ask for the ACCOUNT instead: the raw '
-                    'rows, retired entries included when `--all` says so.')
+                    'stands -- global entries always, a cycle entry while its line still carries '
+                    'work, and anything it cannot judge -- as plain sentences, with ids and '
+                    'bookkeeping folded away. `--json` is the same answer for a machine (an empty '
+                    'array when there is nothing). `--all`, `--live` and `--scope` ask for the '
+                    'ACCOUNT instead: the raw rows (archived entries included when `--all` says '
+                    'so), with rows carrying a retired scope word counted in one tail line.')
     p_il.add_argument('--json', action='store_true')
     p_il.add_argument('--live', action='store_true',
                       help='Account view: only the entries whose state is live')
     p_il.add_argument('--all', dest='all_entries', action='store_true',
-                      help='Account view: the whole account, retired entries included')
+                      help='Account view: the whole account, archived entries included')
     p_il.add_argument('--scope', dest='scope', default=None, choices=scope_choices,
                       help='Account view narrowed to one scope. `--scope global` reads out the '
                            'global entries')
@@ -396,9 +343,9 @@ def main(argv=None) -> None:
                            'your cwd may not be the project root -- the ledger root is resolved at '
                            'import time, so a wrong cwd silently reads an empty account')
     p_il.add_argument('--node', default=None,
-                      help='The DAG node you are working on: with two active cycles side by side it '
-                           'is how this read knows which line you stand on (`cycle` entries go to '
-                           'their own line only). Default: not asked')
+                      help='The DAG node you are working on: with two lines running side by side '
+                           'it is how this read knows which line you stand on (`cycle` entries go '
+                           'to their own line only). Default: not asked')
     p_ir = ins_sub.add_parser(
         'resolve', help='Archive one instruction (only the owner puts it out of force)')
     p_ir.add_argument('ins_id')
@@ -406,8 +353,8 @@ def main(argv=None) -> None:
                       help='withdrawn = the entry is archived: it stays on the account and stops '
                            'being read, and the archive writes the state and the moment, nothing '
                            'else. It is the only move `resolve` has, and only the owner makes it -- '
-                           'a live entry is not marked with an outcome, and a cycle/node entry goes '
-                           'out of sight on its own when its node is completed or its cycle ends')
+                           'a live entry is not marked with an outcome, and a cycle entry goes '
+                           'out of sight on its own when its line stops carrying work')
     p_ir.add_argument('--note', default=None)
     p_ir.add_argument('--project', default=None, help='Project root (default: current directory)')
     p_irm = ins_sub.add_parser(
@@ -432,10 +379,10 @@ def main(argv=None) -> None:
 
     p_cfg = sub.add_parser(
         'config',
-        help="One setting on one chain: factory default, then global, project, this line and this "
-             "node -- the narrowest layer that states it wins (the line's own `parallel` / "
-             "`when_shelved` / `stop_after_nodes` / `spawner` are not settings: `sw cycle policy` "
-             "writes them)",
+        help="One knob on one chain: factory default, then global, project, this line and this "
+             "node -- the narrowest layer that states it wins. The line's own knobs (`parallel` / "
+             "`when_shelved` / `stop_after_nodes` / `model` / `spawner`) take the line layer only: "
+             "`config set <key> <value> --cycle <id>` is their door",
         description='Every setting is a knob with a kind, and one chain: this node -> this line -> '
                     'this project -> this machine -> factory default. Narrower layers cover wider '
                     'ones, and the same name may be stated on several layers at once: the '
@@ -444,18 +391,21 @@ def main(argv=None) -> None:
                     'installed plugins declare -- `list` prints it, and a name nobody declares is '
                     'refused. Not every knob takes every layer: a core setting takes the project and '
                     'global layers, a plugin\'s knob takes all four (`set` names the layers a knob '
-                    'takes when it refuses one). The line\'s own policies -- `parallel`, '
-                    '`when_shelved`, `stop_after_nodes`, `spawner` -- are not settings and are not '
-                    'here: they live on the line record, written by `sw cycle policy`. '
+                    'takes when it refuses one). The line\'s own knobs -- `parallel`, '
+                    '`when_shelved`, `stop_after_nodes`, `model`, `spawner`, plus every knob a '
+                    'declaration brings that takes the line layer -- ARE cycle-layer knobs: '
+                    '`config set <key> <value> --cycle <id>` writes them onto the line record, and '
+                    'a wide write of one of them is refused, because a value in a project or a '
+                    'global file would be a setting nothing reads (`get` without `--cycle` refuses '
+                    'them the same way). '
                     'The two file layers are `~/.superworker/config.json` (global: travels with the '
                     'person and the machine, never generated for you) and `<project>/.superworker/'
                     'config.json` (travels with the project; `init` puts an empty `{}` there); the '
                     'two narrow ones ride on the cycle record and on one node\'s own '
                     '`config.json`. `set` stores a value and `unset` drops that one layer\'s entry '
                     '-- a switch is turned off by setting `off`, while dropping its entry is '
-                    '`unset` (the same split `sw cycle policy` explains). `set` / `unset` write '
-                    'exactly one layer: the project layer unless --global / --cycle / --node says '
-                    'otherwise.',
+                    '`unset`. `set` / `unset` write exactly one layer: the project layer unless '
+                    '--global / --cycle / --node says otherwise.',
         formatter_class=argparse.RawDescriptionHelpFormatter)
     cfg_sub = p_cfg.add_subparsers(dest='config_command')
     knob_choices = sorted(knobs.specs())
@@ -547,7 +497,7 @@ def main(argv=None) -> None:
         add_help=False,
         formatter_class=argparse.RawDescriptionHelpFormatter)
     p_plan.add_argument('-h', '--help', action=_PlanHelp)
-    p_plan.add_argument('--cycle', default=None, help='Cycle id (default: the single active cycle)')
+    p_plan.add_argument('--cycle', default=None, help='Cycle id (default: the single running line)')
     p_plan.add_argument('--project', default=None, help='Project root (default: current directory)')
     p_plan.add_argument('--json', action='store_true', help='Print raw JSON')
     p_plan.add_argument('--after', default=None, metavar='NODE_ID',
@@ -565,7 +515,7 @@ def main(argv=None) -> None:
         formatter_class=argparse.RawDescriptionHelpFormatter)
     p_hld.add_argument('node', nargs='+', metavar='NODE',
                        help='The node (or nodes) to claim; a prefix of the id is enough')
-    p_hld.add_argument('--cycle', default=None, help='Cycle id (default: the single active cycle)')
+    p_hld.add_argument('--cycle', default=None, help='Cycle id (default: the single running line)')
     p_hld.add_argument('--project', default=None, help='Project root (default: current directory)')
 
     p_set = sub.add_parser(
@@ -595,13 +545,14 @@ def main(argv=None) -> None:
         description='The composed word, and nothing new: claim the nodes the line has free slots '
                     'for (the head of the graph\'s ranking, as many as `parallel` allows), land each '
                     'one\'s prompt and run doc, then hand the cells in hand to the opener, which '
-                    'opens one session per cell. A line that stopped with nothing left is turned '
-                    '`inactive`. Every move in it is a word of its own (`hold`, `dispatch`), so the '
+                    'opens one session per cell. It writes no status, on a node or on the line: a '
+                    'stop is a reading (`plan` names the gate and the one move that clears it), so '
+                    'the same stop simply answers again until a human clears it. Every move in it '
+                    'is a word of its own (`hold`, `dispatch`), so the '
                     'same work can always be done one reading at a time. It settles nothing -- a '
-                    'node whose work ended is recorded by `settle` -- and it never moves a node\'s '
-                    'status.',
+                    'node whose work ended is recorded by `settle`.',
         formatter_class=argparse.RawDescriptionHelpFormatter)
-    p_adv.add_argument('--cycle', default=None, help='Cycle id (default: the single active cycle)')
+    p_adv.add_argument('--cycle', default=None, help='Cycle id (default: the single running line)')
     p_adv.add_argument('--project', default=None, help='Project root (default: current directory)')
     p_adv.add_argument('--json', action='store_true', help='Print raw JSON')
     p_adv.add_argument('--spawner', default=None, metavar='KIND|PATH',

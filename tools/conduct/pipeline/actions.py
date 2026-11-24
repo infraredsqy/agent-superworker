@@ -299,8 +299,8 @@ def _ticket_wait(cycle: dict, node_id: str, holding=None) -> dict:
         'close_with': close_with,
         'note': f'The note for {node_id[:8]} is already on disk, but this node has not been settled '
                 f'yet -- do not poll, and do not move the state yourself. '
-                f'Settling it is one command: {close_with} (the tool reads this node\'s note, '
-                f'closes it, and says whether the line parked).{tail}'
+                f'Settling it is one command: {close_with} (the tool reads this node\'s note and '
+                f'records the step).{tail}'
                 f' The next round is `sw advance --cycle {cycle["id"]} --json`, after this run\'s '
                 f'commit and push.',
     }
@@ -343,9 +343,8 @@ def _retry_wait(cycle: dict, node_id: str, holding=None) -> dict:
                     f'{tail}'}
 
 
-def _close_commands(project: Path, cycle: dict, node_id: str, outcome: str,
-                    park: bool = False) -> list:
-    """The mechanical half of a node's settle: record the step, mark the node, park if told to.
+def _close_commands(project: Path, cycle: dict, node_id: str, outcome: str) -> list:
+    """The mechanical half of a node's settle: record the step, mark the node.
 
     `outcome` is the word the path step keeps (`completed` / `failed` / `stopped` -- the ticket's own
     answer). The DAG is marked in the vocabulary IT owns: a node that delivered is `completed`, one
@@ -356,24 +355,13 @@ def _close_commands(project: Path, cycle: dict, node_id: str, outcome: str,
     (or `advance`'s) decision, read off the plan after the settle has landed. A settle that pinned
     its own successor would be the composed word wearing a plain word's name.
 
-    **Stopping is turning inactive, one hardcoded command**, and it is the plan's answer: it is
-    passed in here as `park=True` when the stop rule said this round was over. Whether this line
-    should still push on is not pinned on the graph: the graph grows new nodes, and whether a
-    stopped line should keep running is the human's call. The tool never writes `active`.
-
-    A node that was not delivered is shelved, but whether the line picks anyone after it walks the
-    same fork (the `when_shelved` policy already decided at that step): `shelved` only says this node
-    is out of play waiting for a human -- whether the line keeps going is a separate matter.
-
-    `park=False` registers only and writes not one word of status -- on a line that is not in
-    service, the status is the human's to give and the tool has no business touching it (the close
-    gate uses it).
+    **Stopping is not here either.** Whether the line carries on is a reading (`line_stop_gate`),
+    never a record: a stop writes nothing, and whatever clears the gate's condition -- an approval,
+    a revive, an unset -- lets the line pick again. Nothing a close could write would say "stopped"
+    more truthfully than the records the gate already reads.
     """
-    cmds = [seam.cmd('cycle', 'close', cycle['id'], node_id, '--result', outcome),
+    return [seam.cmd('cycle', 'close', cycle['id'], node_id, '--result', outcome),
             seam.dag('status', node_id, 'completed' if outcome == 'completed' else 'shelved')]
-    if park:
-        cmds.append(seam.cmd('cycle', 'status', cycle['id'], 'inactive'))
-    return cmds
 
 
 def _stop_action(project: Path, cycle: dict, reason: str, cmds: list,
@@ -434,7 +422,7 @@ def render_advance(receipt: dict, as_json: bool = False) -> str:
 
     The receipt is not an action -- it is the plan's answer plus what the word did on the way
     through, and `plan` is its last field: the reading a caller acts on is that one. So the human
-    rendering is the receipt's own lines (cycle, claimed, opened, parked) and then the plan, printed
+    rendering is the receipt's own lines (cycle, claimed, opened) and then the plan, printed
     by `render_action`, exactly as a bare `sw plan` would print it. JSON hands the receipt over
     whole, `plan` included -- and that one field goes through `render_action`'s preview rule first,
     because an action is never something a caller runs: a `plan` that still holds the mechanical
@@ -453,11 +441,6 @@ def render_advance(receipt: dict, as_json: bool = False) -> str:
     lines.append('opened: ' + (', '.join(opened) if opened else
                                ('(no opener: the cells keep their prompts)'
                                 if receipt.get('plan', {}).get('nodes') else '(none)')))
-    if receipt.get('parked'):
-        # Why the line came out of service: the reading this word carried out, in its own words.
-        reason = (receipt.get('acted') or {}).get('reason') or ''
-        lines.append('parked: the line was turned inactive'
-                     + (f' -- {reason}' if reason else ' (the plan stopped with nothing in hand)'))
     if receipt.get('skipped'):
         lines.append('skipped (already started): ' + ', '.join(receipt['skipped']))
     if receipt.get('unprompted'):
@@ -539,13 +522,12 @@ def _action_lines(action: dict) -> str:
     for key in ('note', 'reason', 'question', 'hint', 'blocked', 'close_with'):
         if action.get(key):
             lines.append(f"{key + ':':<9} {action[key]}")
-    # A settle's own three readings: the verdict the path step keeps, the mark the graph row got,
-    # and whether that write also took the line out of service (the stop rule's answer).
+    # A settle's own two readings: the verdict the path step keeps, and the mark the graph row got.
+    # Whether the line carries on is a reading (`line_stop_gate`), not a field -- the note names
+    # the gate and the move that clears it.
     if action.get('action') == 'settle':
         lines.append(f"result: {action.get('result')}")
         lines.append(f"graph:  {action.get('graph')}")
-        if action.get('parked'):
-            lines.append('parked: this round is over, and the line was turned inactive')
         if action.get('inserted_node'):
             lines.append(f"inserted: {action['inserted_node']}")
     if action.get('node_id'):

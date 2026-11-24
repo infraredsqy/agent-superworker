@@ -356,7 +356,11 @@ class PluginBase(Base):
         return sb
 
     def pick_line(self):
-        """A coding line created but not started: nothing is in hand, so the next step is a pick."""
+        """A coding line created but not started: nothing is in hand, so the next step is a pick.
+
+        Every word below names the line (`--cycle` / the first argument): a line holding no node is
+        exactly the one an unnamed word can no longer see.
+        """
         sb = self.make()
         sb.add_node(NODE, 'Write code A', mode='auto', tags=['coding'])
         sb.add_node(NODE2, 'Write code B', mode='auto', tags=['coding'], deps=[NODE])
@@ -443,8 +447,11 @@ class TestTheRegistry(PluginBase):
         self.assertEqual([], registry.methods())
         self.assertEqual([], registry.readings())
         self.assertEqual([], registry.commands())
-        self.assertEqual({'max_agents', 'test_tier', 'worktree_mode'}, set(pipeline.knob_specs()),
-                         'the core knob table is not the core\'s own')
+        self.assertEqual({'max_agents', 'test_tier', 'worktree_mode',
+                          'when_shelved', 'parallel', 'stop_after_nodes', 'model', 'spawner'},
+                         set(pipeline.knob_specs()),
+                         'the core knob table is not the core\'s own '
+                         '(the line\'s own five are the engine\'s cells too)')
 
         sb = self.finished_head()
         self.assertEqual([], pipeline.ticket_readings(sb.root, sb.cycle()),
@@ -531,7 +538,7 @@ class TestTheRegistry(PluginBase):
             dag=sb.dag())))
         action = sb.settle(NODE)
         self.assertEqual('settle', action['action'], 'a broken folder stopped the settle')
-        self.assertFalse(action['parked'])
+        self.assertNotIn('parked', action, 'a settle is a record, never a stop')
         self.assertFalse(action.get('insertions'), 'a broken folder inserted a node')
 
     def test_a_declared_layers_cell_narrows_the_knob_and_is_validated(self):
@@ -794,7 +801,8 @@ class TestASourceAPluginClaims(PluginBase):
         self.assertEqual(2, len(sb.dag()['nodes']), 'a plugin the doctor rejects was asked anyway')
         self.assertFalse(action.get('insertions'), 'a rejected plugin inserted a node')
         self.assertEqual([], sb.holding_ids(), 'the settle claimed the successor')
-        self.assertEqual(NODE2, sb.advance()['plan']['node_id'], 'the ordinary step did not run on')
+        self.assertEqual(NODE2, sb.advance('cyc')['plan']['node_id'],
+                         'the ordinary step did not run on')
 
     def test_a_source_the_core_serves_cannot_be_claimed(self):
         """The core's own name is its statement of where a number comes from: a claim on it is a
@@ -896,7 +904,7 @@ class TestASourceAPluginClaims(PluginBase):
             action = sb.settle(NODE)
 
         self.assertEqual('settle', action['action'], action)
-        self.assertFalse(action['parked'])
+        self.assertNotIn('parked', action, 'a settle is a record, never a stop')
         self.assertEqual(2, len(sb.dag()['nodes']), 'a failing source still inserted a node')
         self.assertIn("WARNING: plugin feed failed to compute 'feed_score'", err.getvalue())
         self.assertIn('the fixture tool is down', err.getvalue())
@@ -919,11 +927,12 @@ class TestTheDeletedPluginFolder(PluginBase):
         action = sb.settle(NODE)
 
         self.assertEqual('settle', action['action'], action)
-        self.assertFalse(action['parked'])
+        self.assertNotIn('parked', action, 'a settle is a record, never a stop')
         self.assertEqual(2, len(sb.dag()['nodes']), 'a node was inserted with no plugin installed')
         self.assertEqual(sb.path_nodes(), [NODE])
         self.assertEqual([], sb.holding_ids(), 'the settle claimed the successor')
-        self.assertEqual(NODE2, sb.advance()['plan']['node_id'], 'the ordinary step did not run on')
+        self.assertEqual(NODE2, sb.advance('cyc')['plan']['node_id'],
+                         'the ordinary step did not run on')
         self.assertTrue((sb.root / '.superworker' / 'meta' / 'launch' / 'cyc' / NODE2 / 'prompt.txt')
                         .is_file(), 'the advance did not write the next prompt')
 
@@ -993,8 +1002,8 @@ class TestTheDispatchGate(PluginBase):
     """The gate sits at the dispatch: the one moment "may a session open now?" can be answered."""
 
     def test_a_gate_stops_the_dispatch_and_leaves_the_line_in_service(self):
-        """A refused dispatch carries `stop_pipeline` with **no commands**: the line is not parked (a
-        gate about time has to be asked again on the next step), nothing is pinned, no prompt is
+        """A refused dispatch carries `stop_pipeline` with **no commands**: the gate is asked again
+        on the next step (nothing about it is written anywhere), nothing is pinned, no prompt is
         written, and the node the line already held is still held."""
         sb = self.coding_line()
         write_plugin(self.plugins(), 'gate', block_decl(), BLOCK_IMPL)
@@ -1005,7 +1014,7 @@ class TestTheDispatchGate(PluginBase):
         self.assertNotIn('commands', action, 'a refused dispatch handed over a command')
         self.assertIn('plugin gate blocked this dispatch', action['reason'])
         self.assertIn('the fixture gate says not now', action['reason'])
-        self.assertEqual('active', sb.cycle()['status'], 'a gate parked the line')
+        self.assertNotIn('status', sb.cycle(), 'a gate wrote nothing on the line')
         self.assertEqual([NODE], sb.holding_ids(), 'the line lost the node it was holding')
         self.assertFalse((sb.root / '.superworker' / 'meta' / 'launch' / 'cyc' / NODE
                           / 'prompt.txt').exists(), 'a refused dispatch wrote a prompt')
@@ -1033,13 +1042,13 @@ class TestTheDispatchGate(PluginBase):
 
         settled = sb.settle(NODE)
         self.assertEqual('settle', settled['action'], settled)
-        self.assertFalse(settled['parked'])
+        self.assertNotIn('parked', settled, 'a settle is a record, never a stop')
         self.assertEqual([], asked, 'a settle pins nothing, so it asks no dispatch gate')
         self.assertEqual([NODE], sb.path_nodes(), 'the settle did not record its node')
         self.assertEqual([], sb.holding_ids(), 'the settle claimed a node')
 
         with patched(pipeline.plugin_host, 'gates', spy):
-            refused = sb.advance()
+            refused = sb.advance('cyc')               # the hand is empty: the word names its line
 
         self.assertEqual('dispatch', asked[0], f'the advance asked the gate {asked}')
         self.assertTrue(all(timing == 'dispatch' for timing in asked),
@@ -1049,7 +1058,7 @@ class TestTheDispatchGate(PluginBase):
         self.assertEqual(1, refused['plan']['reason'].count('the fixture gate says not now'),
                          f'the refusal is not named exactly once: {refused["plan"]["reason"]!r}')
         self.assertEqual([], sb.holding_ids(), 'a refused advance pinned a node')
-        self.assertEqual('active', sb.cycle()['status'], 'a refused advance parked the line')
+        self.assertNotIn('status', sb.cycle(), 'a refused advance wrote nothing on the line')
         launch = sb.root / '.superworker' / 'meta' / 'launch' / 'cyc'
         self.assertFalse((launch / NODE2 / 'prompt.txt').exists(),
                          'a refused advance wrote the successor\'s prompt')
@@ -1057,7 +1066,7 @@ class TestTheDispatchGate(PluginBase):
         # the gate is the only thing in the way, so switching it off lets that dispatch happen
         _run_proc(sb.root, [STATE_MANAGE, 'config', 'set', 'gate_on', 'off'])
 
-        dispatched = sb.advance()['plan']
+        dispatched = sb.advance('cyc')['plan']
 
         self.assertEqual('dispatch', dispatched['action'], dispatched)
         self.assertEqual(NODE2, dispatched['node_id'])
@@ -1097,7 +1106,7 @@ class TestTheDispatchGate(PluginBase):
         self.assertEqual(2, refused.returncode, (refused.stdout, refused.stderr))
         self.assertIn('a plugin gate blocked this dispatch', refused.stderr)
         self.assertIn('the fixture gate says not now', refused.stderr)
-        self.assertEqual('active', sb.cycle()['status'], 'a refused dispatch parked the line')
+        self.assertNotIn('status', sb.cycle(), 'a refused dispatch wrote nothing on the line')
         self.assertTrue(prompt.is_file(), 'a refused dispatch consumed the prompt')
         self.assertEqual(['prompt.txt'], sorted(path.name for path in prompt.parent.iterdir()),
                          'a refused dispatch started something')
@@ -1135,8 +1144,8 @@ class TestThePickTiming(PluginBase):
 
     def test_a_pick_plugin_inserts_in_front_of_the_first_dispatch(self):
         """A pick-time insertion is the same graph edit with no close behind it: the node enters the
-        graph with no parent (so it is ready at once), nothing is pinned, no prompt is written, the
-        line stays active -- and the node is in the same ranking every other node is.
+        graph with no parent (so it is ready at once), nothing is pinned, no prompt is written, and
+        the node is in the same ranking every other node is.
 
         The insertion is where that `next` stops: it answers `insert_node`, the caller commits and
         pushes, and the step after it is the one that picks and dispatches by the usual ranking.
@@ -1145,17 +1154,17 @@ class TestThePickTiming(PluginBase):
         write_plugin(self.plugins(), 'pickfix', insert_decl('pickfix', timing='pick'),
                       insert_impl())
 
-        planned = sb.plan()
+        planned = sb.plan('cyc')
 
         self.assertEqual('insert_node', planned['action'], planned)
         self.assertNotIn('prompt', planned, 'an insertion is not a dispatch')
         self.assertNotIn('prompt_text', planned)
         self.assertEqual([], sb.holding_ids(), 'the pick pinned a node before the insertion landed')
-        self.assertEqual('active', sb.cycle()['status'])
+        self.assertNotIn('status', sb.cycle(), 'the pick wrote nothing on the line')
         self.assertEqual(2, len(sb.dag()['nodes']), 'plan wrote the node it only promised')
         self.assertIn('in front of', ' '.join(planned['steps']))
 
-        receipt = sb.advance()
+        receipt = sb.advance('cyc')
 
         # The insertion is what this step carried out (`acted`), and it is where the word stops: the
         # node is in the graph, nothing is claimed and no session opens.
@@ -1174,7 +1183,7 @@ class TestThePickTiming(PluginBase):
 
         # the step after the insertion dispatches the node the pick had chosen; the inserted node is
         # in that same ranking, and it is the top row once that node is closed
-        dispatched = sb.advance()['plan']
+        dispatched = sb.advance('cyc')['plan']
         self.assertEqual('dispatch', dispatched['action'], dispatched)
         self.assertEqual(NODE, dispatched['node_id'])
         self.assertEqual([NODE], sb.holding_ids())
@@ -1189,7 +1198,7 @@ class TestThePickTiming(PluginBase):
             sb.root, tags=['coding'])], 'the inserted node never reached the ranking')
         top = [row['id'] for row in pipeline.ranked_ready_nodes(
             sb.root, limit=1, tags=['coding'])]
-        self.assertEqual(sb.advance()['pinned'], top,
+        self.assertEqual(sb.advance('cyc')['pinned'], top,
                          'the advance did not claim the head of the ranking')
 
     def test_an_always_answering_pick_plugin_inserts_one_node_per_step(self):
@@ -1211,7 +1220,7 @@ class TestThePickTiming(PluginBase):
 
         sizes = [len(sb.dag()['nodes'])]
         for step in range(3):
-            action = sb.advance()['plan']
+            action = sb.advance('cyc')['plan']
             sizes.append(len(sb.dag()['nodes']))
             self.assertIn(action['action'], ('insert_node', 'dispatch'), action)
 
@@ -1261,7 +1270,8 @@ class TestABrokenOfferIsContained(PluginBase):
         self.assertEqual('settle', action['action'], action)
         self.assertEqual(2, len(sb.dag()['nodes']), 'the skipped offer edited the graph anyway')
         self.assertEqual([NODE], sb.path_nodes(), 'the node was not settled')
-        self.assertEqual(NODE2, sb.advance()['plan']['node_id'], 'the ordinary step did not run on')
+        self.assertEqual(NODE2, sb.advance('cyc')['plan']['node_id'],
+                         'the ordinary step did not run on')
         self.assertEqual([NODE2], sb.holding_ids())
         self.assertTrue((sb.root / '.superworker' / 'meta' / 'launch' / 'cyc' / NODE2
                          / 'prompt.txt').is_file(), 'the close did not ask for the next session')
@@ -1270,7 +1280,7 @@ class TestABrokenOfferIsContained(PluginBase):
         self.assertIn('plugin boom', lines[0])
         self.assertIn('the template is broken', lines[0])
         # ... and the raise is not a permanent state: the line goes on with an ordinary step
-        self.assertEqual('dispatch', sb.plan()['action'])
+        self.assertEqual('dispatch', sb.plan('cyc')['action'])
 
     def test_a_bad_shaped_offer_is_skipped_by_field(self):
         """`tags` as one string and a `title` that is not a string: the shape is checked before the
@@ -1289,7 +1299,8 @@ class TestABrokenOfferIsContained(PluginBase):
         self.assertEqual(2, len(sb.dag()['nodes']), 'a refused offer still edited the graph')
         self.assertFalse(action.get('insertions'), 'a refused offer still inserted a node')
         self.assertEqual([], sb.holding_ids(), 'the settle claimed the successor')
-        self.assertEqual(NODE2, sb.advance()['plan']['node_id'], 'the ordinary step did not run on')
+        self.assertEqual(NODE2, sb.advance('cyc')['plan']['node_id'],
+                         'the ordinary step did not run on')
         text = err.getvalue()
         self.assertIn('plugin wrong-tags', text)
         self.assertIn('`tags` must be a list of strings', text)
@@ -1326,7 +1337,7 @@ class TestABrokenOfferIsContained(PluginBase):
 
         err = io.StringIO()
         with contextlib.redirect_stderr(err):
-            action = sb.advance()['plan']
+            action = sb.advance('cyc')['plan']
 
         self.assertEqual('dispatch', action['action'], action)
         self.assertEqual(NODE, action['node_id'])
@@ -1418,7 +1429,8 @@ class TestADoorMayNotEndTheProcess(PluginBase):
         self.assertEqual('settle', action['action'], action)
         self.assertEqual(2, len(sb.dag()['nodes']), 'the skipped offer edited the graph anyway')
         self.assertEqual([NODE], sb.path_nodes(), 'the node was not settled')
-        self.assertEqual(NODE2, sb.advance()['plan']['node_id'], 'the ordinary step did not run on')
+        self.assertEqual(NODE2, sb.advance('cyc')['plan']['node_id'],
+                         'the ordinary step did not run on')
         lines = [line for line in err.getvalue().splitlines() if line.startswith('WARNING:')]
         self.assertEqual(1, len(lines), f'the plugin did not get exactly one warning: {lines}')
         self.assertIn('plugin exit-offer', lines[0])
@@ -1437,7 +1449,8 @@ class TestADoorMayNotEndTheProcess(PluginBase):
         self.assertEqual('settle', action['action'], action)
         self.assertEqual(2, len(sb.dag()['nodes']), 'the skipped offer edited the graph anyway')
         self.assertEqual([NODE], sb.path_nodes(), 'the node was not settled')
-        self.assertEqual(NODE2, sb.advance()['plan']['node_id'], 'the ordinary step did not run on')
+        self.assertEqual(NODE2, sb.advance('cyc')['plan']['node_id'],
+                         'the ordinary step did not run on')
         lines = [line for line in err.getvalue().splitlines() if line.startswith('WARNING:')]
         self.assertEqual(1, len(lines), f'the plugin did not get exactly one warning: {lines}')
         self.assertIn('plugin exit-build', lines[0])

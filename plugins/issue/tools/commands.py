@@ -238,12 +238,19 @@ def _brief_issue(issue: dict) -> dict:
 
 
 def cmd_list(args):
-    """List issues, optionally filtered."""
+    """List issues, optionally filtered.
+
+    The default view is the pool's debt: the entries the pool still owes (`OWED` -- `resolving`
+    counts, someone is on it, but it is not closed). `--all` is the whole account, settled rows
+    included; `--status` names one status, which is its own view of it and needs no `--all`.
+    """
     data = _read()
     issues = list(data['issues'].values())
 
     if args.status:
         issues = [i for i in issues if i['status'] == args.status]
+    elif not args.all:
+        issues = [i for i in issues if i.get('status') in OWED]
     if args.severity:
         issues = [i for i in issues if i['severity'] == args.severity]
     if args.module:
@@ -370,7 +377,7 @@ def cmd_remove(args):
 #: Entries not yet settled: `weight` and `status` count these. `resolving` is in here -- someone is
 #: already working on it, but it is not closed, so it still counts.
 OWED = frozenset({'open', 'acknowledged', 'resolving'})
-#: Still pickable: `top`, `by_module` and `stale` list only these. `resolving` is not in here --
+#: Still pickable: `top` and `stale` list only these. `resolving` is not in here --
 #: someone is already on it, and picking it again means two people doing the same thing. It still
 #: counts in `OWED`, until it closes or falls back to `open`.
 PICKABLE = frozenset({'open', 'acknowledged'})
@@ -489,14 +496,27 @@ def cmd_top(args):
 
 
 def cmd_by_module(args):
-    """Group pickable issues by module."""
+    """The pool's debt by module: counts and weights, heaviest module first.
+
+    The reading is the pool's own (`OWED`, the same list `list` opens on -- not the pickable one:
+    "where is the work" and "what may I take next" are two different questions). The weight is
+    `weight`'s own rule: `decision == external` is ruled out, because the call on those is not the
+    agent's to make. The answer is one map -- `{module: {count, weight}}` -- heaviest first, so
+    "which module is the work in" is the first line a reader sees.
+    """
     data = _read()
     modules = {}
     for issue in data['issues'].values():
-        if issue.get('status') in PICKABLE:
-            mod = issue.get('module', 'unknown')
-            modules.setdefault(mod, []).append(issue)
-    print(json.dumps(modules, indent=2, ensure_ascii=False))
+        if issue.get('status') not in OWED:
+            continue
+        mod = issue.get('module', 'unknown')
+        cell = modules.setdefault(mod, {'count': 0, 'weight': 0})
+        cell['count'] += 1
+        if (issue.get('decision') or 'unknown') != 'external':
+            cell['weight'] += SEVERITY_WEIGHTS.get(issue.get('severity'), 0)
+    ordered = dict(sorted(modules.items(),
+                          key=lambda kv: (-kv[1]['weight'], -kv[1]['count'], kv[0])))
+    print(json.dumps(ordered, indent=2, ensure_ascii=False))
 
 
 def cmd_stale(args):

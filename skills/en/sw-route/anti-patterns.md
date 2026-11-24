@@ -119,7 +119,7 @@ myself"
 
 ## `route-reads-a-landed-line-as-a-started-node` — reading a landed line as a node at work
 
-**Symptom**: after `cycle start` / `cycle status <line> active` the agent reports "the line is
+**Symptom**: after `cycle start` / clearing a gate the agent reports "the line is
 open", "the first node is pinned, a bare /sw-conduct will pick it up", and reads the `Node:` lines
 in `cycle current` as a node running; no session was opened, and the user's "start this node" got
 only half an answer

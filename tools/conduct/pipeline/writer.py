@@ -50,7 +50,7 @@ def resolve_spawner(project, cycle_id: str | None, cli_value: str | None = None)
     """Which spawner opens this dispatch's session: the most specific answer wins.
 
     `--spawner` (whatever the caller names this once) > this line's own `spawner` policy
-    (`sw cycle policy <cycle> spawner dsh|zcode`, which rides along with the line's record) >
+    (`sw config set spawner <dsh|zcode> --cycle <cycle>`, which rides on the line's record) >
     `DSH_CONDUCT_SPAWNER` (this machine) > the host's own answer > `dsh`. A line with no policy and a
     call with no flag fall back to `SPAWNER_SCRIPT` -- an unconfigured line behaves unchanged.
     `SPAWNER_SCRIPT` rather than working out the host now: it is the replaceable seam at the entry
@@ -71,25 +71,26 @@ def resolve_spawner(project, cycle_id: str | None, cli_value: str | None = None)
 # ── the writer ───────────────────────────────────────────────────────────────
 
 def _snapshot(project: Path, cycle_id: str) -> tuple:
-    """Everything an action is allowed to be "progress" on: `(hand, path, status)`.
+    """Everything an action is allowed to be "progress" on: `(hand, path)`.
 
-    The cycle's hand (which nodes, collectively), where it points, and its status -- in a
-    one-node-per-slot pipeline those are the only things a command may move. One shape for both
-    answers: when the line is not on disk the three positions are still there, each answering
-    "nothing" (`None`) -- a caller reading by position always reads the same thing, and never the
-    cell of another shape whose meaning has shifted.
+    The cycle's hand (which nodes, collectively) and the path it has walked -- in a
+    one-node-per-slot pipeline those are the only things a command may move, and a line's own
+    record has no third movable cell (a stop writes nothing). One shape for both answers: when the
+    line is not on disk the two positions are still there, each answering "nothing" (`None`) -- a
+    caller reading by position always reads the same thing, and never the cell of another shape
+    whose meaning has shifted.
     """
     state = load_state(project)
     cycle = find_cycle(state, cycle_id)
     if cycle is None:
-        return (None, None, None)
+        return (None, None)
     sigs = tuple((node, (load_signal(project, cycle_id, node) or {}).get('status'))
                  for node in _holding_ids(cycle))
-    return (sigs, bool(cycle.get('path')), cycle.get('status'))
+    return (sigs, bool(cycle.get('path')))
 
 
-#: `_snapshot`'s three positions, by name: `progress` reports them under these keys, in this order.
-_SNAPSHOT_FIELDS = ('hand', 'path', 'status')
+#: `_snapshot`'s positions, by name: `progress` reports them under these keys, in this order.
+_SNAPSHOT_FIELDS = ('hand', 'path')
 
 
 def _graph_nodes(project: Path) -> frozenset:
@@ -479,10 +480,10 @@ def settle(project, cycle_id: str | None = None, node: str | None = None) -> dic
 
     The settle is the whole of a worker's close, and the whole of it: the plan behind it is
     `plan(project, cycle_id, after=node)` -- the same reading `sw plan --after` prints as a
-    rehearsal -- and `apply` runs the three steps it names (the step into the line's `path`, the
-    graph mark, the close-time plugin seam). It pins nothing, lands no prompt and opens nothing; a
-    line whose round the stop rule ended is turned `inactive` by that same write, and `parked` in
-    the answer says so.
+    rehearsal -- and `apply` runs the steps it names (the step into the line's `path`, the graph
+    mark, the close-time plugin seam). It pins nothing, lands no prompt and opens nothing, and it
+    writes nothing about the line itself: a stop is a gate the line now stands behind
+    (`planner.line_stop_gate`), and the note names the one move that clears it.
 
     `node` is required in practice (a line holding several needs to know which close this is); with
     it absent the plan takes the one node in hand, which is unambiguous only when the line holds
@@ -549,21 +550,20 @@ def advance(project, cycle_id: str | None = None, spawner=None,
       2. **material**: that dispatch's prompt files, which `apply` writes on the way through;
       3. **session**: `dispatch_cells`, one session per cell in hand.
 
-    Nothing else. It **settles nothing** -- a node whose work ended is recorded by `settle` -- and it
-    never writes a node's status. One exception, and it is the plan's own answer: a line whose plan
-    says `stop_pipeline` while it holds nothing and is still `active` is turned `inactive` here
-    (`parked`), because a stop is the plan's answer and somebody has to write it down.
+    Nothing else. It **settles nothing** -- a node whose work ended is recorded by `settle` -- and
+    it writes no status, on a node or on the line: a stop is a reading (`line_stop_gate`, or no
+    ready node), so there is nothing to write down -- the next `advance` answers the same stop
+    until a human clears what stands behind it.
 
     An insertion at a pick stops the step where it is: the graph grew a node and nothing was opened,
     and the caller commits and pushes before the next `advance` picks it up.
     """
     project = Path(project).resolve()
-    receipt = {'cycle': cycle_id, 'pinned': [], 'plan': None, 'acted': None, 'parked': False,
+    receipt = {'cycle': cycle_id, 'pinned': [], 'plan': None, 'acted': None,
                'spawned': [], 'skipped': [], 'unprompted': [], 'inserted': []}
     action = plan(project, cycle_id)
-    # The reading this word carried out, kept beside the fresh one below: after a park the plan on
-    # an inactive line reads `ask_user`, so the reason the line stopped would be nowhere in the
-    # receipt without this.
+    # What this word found and did, kept beside the fresh plan below: a caller reads both -- the
+    # action it executed, and the state as it stands after it.
     receipt['acted'] = action
     if action.get('action') == 'open_node':
         # `open_node` names the cells as ids; the dispatch `apply` re-plans into names them as
@@ -591,15 +591,5 @@ def advance(project, cycle_id: str | None = None, spawner=None,
         receipt['acted'] = action
         cells = dispatch_cells(project, cycle_id, spawner=spawner, dry_run=dry_run)
         receipt.update(cells)
-    elif action.get('action') == 'stop_pipeline' and not action.get('gate') and cycle_id:
-        # A gate's refusal is a `stop_pipeline` too, and it is the one stop that must NOT park the
-        # line: the gate is asking again on the next step, and an inactive line would answer
-        # "line not in service" instead of asking.
-        line = find_cycle(load_state(project), cycle_id)
-        if line and line.get('status') == 'active' and not _holding_ids(line):
-            apply(project, cycle_id, action={**action,
-                                             'commands': [seam.cmd('cycle', 'status',
-                                                                  cycle_id, 'inactive')]})
-            receipt['parked'] = True
     receipt['plan'] = plan(project, cycle_id) if cycle_id else action
     return receipt

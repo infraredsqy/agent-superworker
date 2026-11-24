@@ -9,8 +9,8 @@ from __future__ import annotations
 from pathlib import Path
 
 from . import plugin_host, seam
-from .store import (_holding_ids, active_cycles, cycle_policy, find_cycle,
-                    load_dag, load_signal, load_state, normalize_mode)
+from .store import (_holding_ids, cycle_policy, find_cycle,
+                    load_dag, load_signal, load_state, normalize_mode, running_cycles)
 from .nodes import (blocked_reason, holding_ready_nodes, mode_for, node_in_tag_scope, node_row,
                     pick_node, ranked_ready_nodes, tag_blocked_ready_nodes)
 from .prompts import started_marker
@@ -27,11 +27,12 @@ def stop_criterion(cycle: dict, node: dict | None) -> tuple:
     next node itself; `manual`'s gate is in the slot's session -- the whole slot is a back-and-forth
     with the user, and `completed` on the note is the user's own "mark it done, carry on", so the
     closing beat raises no second gate; `checkpoint`'s gate is on the closing beat: one round runs
-    and stops, and the next node opens only once the human has said continue.
+    and stops, and the next node opens only once the human has approved the delivery
+    (`sw dag approve`).
 
     Only then does the line's own `stop_after_nodes` get its word: once this many of its nodes have
-    closed, the line stops too. That count rides on the line record (`sw cycle policy <line>
-    stop_after_nodes <n>`), it is read after the mode, and it can therefore add a stop point but
+    closed, the line stops too. That count rides on the line record (`sw config set stop_after_nodes
+    <n> --cycle <line>`), it is read after the mode, and it can therefore add a stop point but
     never take the checkpoint gate away; absent, it adds nothing.
 
     `_settle_plan` uses this same rule for the session's own closing call, and nothing a caller says
@@ -39,8 +40,8 @@ def stop_criterion(cycle: dict, node: dict | None) -> tuple:
     """
     mode = normalize_mode((node or {}).get('mode'))
     if mode == 'checkpoint':
-        return True, ('node mode=checkpoint: this round is done, and the next node opens only once '
-                      'you say continue')
+        return True, ('node mode=checkpoint: this round is done, and the next node opens only '
+                      'once you approve it')
     cap = cycle_policy(cycle).get('stop_after_nodes')
     if isinstance(cap, int) and cap >= 1:
         # "stop after N": this close is the Nth -- by now all N nodes have been delivered.
@@ -48,6 +49,84 @@ def stop_criterion(cycle: dict, node: dict | None) -> tuple:
         if done >= cap:
             return True, f'line policy stop_after_nodes={cap}: stop after {cap} nodes'
     return False, ''
+
+
+_DAG_MODULE = None
+
+
+def _dag_module():
+    """`dag-manage.py` loaded by path: the graph owns the approval reading, and this gate borrows it.
+
+    `delivery_approved` is the one reading of "does the approval cover THIS delivery"; copying it
+    here would let the gate and the graph disagree about one judgement. Loaded by path, like every
+    cross-file reference in this tree, through the one loader (`store._loader`).
+    """
+    global _DAG_MODULE
+    if _DAG_MODULE is None:
+        from .store import _loader
+        _DAG_MODULE = _loader().load_by_path('sw_pipeline_dag_manage', seam.dag_manage_path(),
+                                             register=True, reuse=True)
+    return _DAG_MODULE
+
+
+def line_stop_gate(cycle: dict, nodes: dict) -> dict | None:
+    """A derived stop gate read off the line's path, its policies and the graph: whether this line is
+    blocked from picking any new node right now without human action.
+
+    Three gates, checked in order (node-level human gates first, then the line count):
+
+      1. Unapproved checkpoint: the most recent step on the path delivered a `mode=checkpoint` node
+         whose current graph status is still `completed` and whose approval does not cover that
+         delivery (`sw dag approve <node>` clears it).
+      2. Shelved stop: the most recent step did not deliver, the line's `when_shelved` is not
+         `continue`, and that node is still `shelved` on the graph (`sw dag revive <node>` clears it).
+      3. `stop_after_nodes`: the path has reached the configured count
+         (`sw config unset stop_after_nodes --cycle <id>` clears it).
+
+    A gate is a reading, never a record: nothing on disk says "stopped", and the gate re-derives
+    itself off the records every time it is asked. Anything that clears its own condition -- an
+    approval, a revive, an unset -- lets the line pick again.
+    """
+    path = cycle.get('path') or []
+    last = path[-1] if path else None
+    policy = cycle_policy(cycle)
+
+    if last and last.get('node'):
+        node = nodes.get(last['node']) or {}
+        mode = normalize_mode(node.get('mode'))
+        if (last.get('result') == 'completed' and node.get('status') == 'completed'
+                and mode == 'checkpoint' and not _dag_module().delivery_approved(node)):
+            return {'kind': 'checkpoint', 'node_id': last['node'],
+                    'reason': (f'node mode=checkpoint ({last["node"][:8]}): this round is done, and '
+                               f'the next node opens only once you approve it; to carry on: '
+                               f'sw dag approve {last["node"]}, then '
+                               f'sw advance --cycle {cycle["id"]} --json')}
+        if (last.get('result') != 'completed'
+                and policy.get('when_shelved') != 'continue'
+                and node.get('status') == 'shelved'):
+            return {'kind': 'shelved', 'node_id': last['node'],
+                    'reason': (f'node {last["node"][:8]} did not deliver ({last.get("result")}) and '
+                               f'is shelved; to carry on: sw dag revive {last["node"]}, then '
+                               f'sw advance --cycle {cycle["id"]} --json')}
+
+    cap = policy.get('stop_after_nodes')
+    if isinstance(cap, int) and cap >= 1 and len(path) >= cap:
+        return {'kind': 'stop_after_nodes', 'node_id': (last or {}).get('node'),
+                'reason': (f'line policy stop_after_nodes={cap}: stop after {cap} nodes '
+                           f'(ran {len(path)}); to carry on: sw config unset stop_after_nodes '
+                           f'--cycle {cycle["id"]}, then sw advance --cycle {cycle["id"]} --json')}
+    return None
+
+
+def cycle_derived_state(cycle: dict, nodes: dict) -> str:
+    """The three-state view of a line, derived and stored nowhere: holding nodes (`running`), blocked
+    on a human gate (`waiting`), or idle. This is what a human reads where a status used to be."""
+    if _holding_ids(cycle):
+        return 'running'
+    gate = line_stop_gate(cycle, nodes)
+    if gate is not None and gate['kind'] in ('checkpoint', 'shelved'):
+        return 'waiting'
+    return 'idle'
 
 
 # ── the pure planner ─────────────────────────────────────────────────────────
@@ -65,15 +144,15 @@ def plan(project, cycle_id: str | None = None, after: str | None = None) -> dict
     node in hand is taken: a line holding only one has no ambiguity to read.
 
     **Two gates, each minding its own business**:
-      * `settle <node>` is the gate through which a session closes its own node, and it **does not
-        look at the line's status**: the node itself says which line it belongs to (on the CLI side
-        `resolve_cycle_for_node` settles that), and a stopped line that could not close even its own
-        node would leave that node pinned there forever. When the line is not active this gate only
-        records -- see `_settle_plan`: it writes not one word of status, pins no node and opens
-        nothing.
-      * No other step drives a line that is not active: it pins nothing, opens nothing, and only
-        reports the one command that puts the line back in service. The close path is the only gate
-        into an inactive line.
+      * `settle <node>` is the gate through which a session closes its own node, and it does not ask
+        whether the line is running: the node itself says which line it belongs to (on the CLI side
+        `resolve_cycle_for_node` settles that), and a line that stopped mid-node would otherwise pin
+        that node forever. A close on a line at a human gate still records -- the gate decides what
+        is picked NEXT, never whether a finished node can be written down.
+      * No other step drives a line at a stop gate: it pins nothing, opens nothing, and the plan
+        answers `stop_pipeline` with the gate's own sentence -- naming the one move that clears it.
+        The gate is a reading (`line_stop_gate`), so whatever clears its condition lets the line
+        pick again.
     """
     project = Path(project).resolve()
     state = load_state(project)
@@ -85,17 +164,18 @@ def plan(project, cycle_id: str | None = None, after: str | None = None) -> dict
                         f'{[c["id"] for c in state.get("cycles", [])]}', requested=cycle_id)
         return _no_line(state)
 
-    if cycle.get('status') != 'active' and after is None:
-        return _ask(f'cycle {cycle["id"]!r} exists but is not active ({cycle.get("status")})',
-                    requested=cycle['id'], candidates=[cycle['id']],
-                    hint=f'sw cycle status {cycle["id"]} active')
-
     tags = cycle.get('tags') or []
     holding = _holding_ids(cycle)
 
     # No node in hand: the cycle is starting, or every node it carried has been closed. Either way
-    # the only question is what the DAG has, and the answer is the same rule for both.
+    # the only question is what the DAG has -- unless a derived stop gate stands in the way, which
+    # is the one thing a human has to clear first.
     if not holding:
+        dag = load_dag(project)
+        gate = line_stop_gate(cycle, dag.get('nodes') or {})
+        if gate is not None:
+            return _stop_action(project, cycle, gate['reason'], [], node_id=gate['node_id'],
+                                dag=dag)
         return _pick_next(project, cycle, tags)
 
     if after is not None:
@@ -117,8 +197,7 @@ def plan(project, cycle_id: str | None = None, after: str | None = None) -> dict
                     'note': f'{closing[:8]} has not handed in a note yet '
                             f'(signals/{cycle["id"]}/{closing[:8]}….json is absent, or still '
                             f'pending) -- there is nothing to settle.'}
-        return _settle_plan(project, cycle, closing, sig,
-                            line_active=cycle.get('status') == 'active')
+        return _settle_plan(project, cycle, closing, sig)
 
     # Every node in hand has a terminal ticket: the batch is over, and the close is what consumes
     # them -- one per call, the same stable state there has always been. A node whose ticket has
@@ -159,7 +238,14 @@ def _fill_slots(project: Path, cycle: dict, holding: list, slots: int, dag: dict
     every other line's hand taken out, cut to the free slots. The dispatch gate and the pick-time
     insertion seam are asked exactly where a first pick asks them, because this IS a pick, made on a
     line that already holds cells.
+
+    A stop gate the line already reached stands here too (`line_stop_gate`): a count or a human
+    gate from the last close stops the fill even while slots are free -- the slots stay empty
+    until what stands behind the gate is answered, and `None` lets the caller fall through to the
+    plain wait for the sessions in hand.
     """
+    if line_stop_gate(cycle, dag.get('nodes') or {}) is not None:
+        return None
     ready = ranked_ready_nodes(project, limit=slots, exclude_many=holding,
                                tags=cycle.get('tags') or [], dag=dag)
     if not ready:
@@ -176,30 +262,31 @@ def _fill_slots(project: Path, cycle: dict, holding: list, slots: int, dag: dict
 
 
 def _no_line(state: dict) -> dict:
-    """The sentence for when there is no line to drive: none at all, or lines but none in service.
+    """The sentence for when no line is running: none at all, or lines but none carrying nodes.
 
-    The two cases must read differently. Saying "no cycle" while a stopped line is plainly sitting on
-    disk (perhaps with an unfinished node still pinned) sends the reader off to start a new one, when
-    what should happen is putting that one back in service.
+    The two cases must read differently. A line that holds no node is not "gone" -- it is standing
+    at its stop gate, or waiting for the graph to grow -- and naming it (`--cycle`) is what makes
+    the plan say which of the two; a bare "no cycle" would send the reader off to start a new one.
     """
     cycles = state.get('cycles', [])
-    in_service = [c['id'] for c in active_cycles(state)]
-    if len(in_service) > 1:
-        return _ask('several active cycles: continue which one?', candidates=in_service)
+    running = [c['id'] for c in running_cycles(state)]
+    if len(running) > 1:
+        return _ask('several cycles are running: continue which one?', candidates=running)
     if not cycles:
         return {'action': 'no_cycle', 'cycle': None, 'commands': [],
-                'note': 'no active cycle. Creating one needs human intent (which nodes, '
+                'note': 'no cycle yet. Creating one needs human intent (which nodes, '
                         'unattended or not); this planner will not invent it.',
                 'known_cycles': []}
-    idle = [c['id'] for c in cycles]
-    if len(idle) == 1:
-        only = idle[0]
-        return _ask(f'no cycle is active; {only!r} is out of service (inactive)',
-                    requested=only, candidates=idle, known_cycles=idle,
-                    hint=f'sw cycle status {only} active')
-    return _ask(f'no cycle is active right now; these lines are all out of service: {idle}',
-                candidates=idle, known_cycles=idle,
-                hint='sw cycle status <cycle> active')
+    names = [c['id'] for c in cycles]
+    if len(names) == 1:
+        only = names[0]
+        return _ask(f'no cycle is running; {only!r} holds no node -- name it and the plan says '
+                    f'why it is idle (a stop gate standing, or nothing ready in the graph)',
+                    requested=only, candidates=names, known_cycles=names,
+                    hint=f'sw advance --cycle {only}')
+    return _ask(f'no cycle is running right now; these lines hold no node: {names}',
+                candidates=names, known_cycles=names,
+                hint='sw advance --cycle <cycle>')
 
 
 def _pick_next(project: Path, cycle: dict, tags) -> dict:
@@ -238,9 +325,8 @@ def _pick_next(project: Path, cycle: dict, tags) -> dict:
     holding = holding_ready_nodes(project, dag=dag)
     if tagged or holding:
         return _stop_action(project, cycle, blocked_reason(project, tags, tagged, holding),
-                            _park_commands(cycle), dag=dag)
-    return _stop_action(project, cycle, 'the DAG has no ready node left', _park_commands(cycle),
-                        dag=dag)
+                            [], dag=dag)
+    return _stop_action(project, cycle, 'the DAG has no ready node left', [], dag=dag)
 
 
 def _open(project: Path, cycle: dict, nodes: list) -> dict:
@@ -259,29 +345,19 @@ def _open(project: Path, cycle: dict, nodes: list) -> dict:
             'commands': [seam.cmd('hold', n['id'], '--cycle', cycle['id']) for n in nodes]}
 
 
-def _park_commands(cycle: dict) -> list:
-    """Stopping is one sentence: turn this line `inactive`.
-
-    There is no paused / completed fork: whether a stopped line should run on is a human's call --
-    a graph grows and its work multiplies, so no status can answer it. The tool never writes
-    `active`.
-    """
-    return [seam.cmd('cycle', 'status', cycle['id'], 'inactive')]
-
-
-def _settle_plan(project: Path, cycle: dict, node_id: str, sig: dict,
-                 line_active: bool = True) -> dict:
+def _settle_plan(project: Path, cycle: dict, node_id: str, sig: dict) -> dict:
     """Record one node's end: the step, the graph mark, the close-time seam. Nothing else.
 
     **A settle records; it does not advance.** It pins no node, lands no prompt, opens no session
     and moves no slot -- the next node is `advance`'s step (or a human's `hold`), and the session
-    that runs it is `dispatch`'s. What it does own is the line's one stop decision: a `checkpoint`
-    round ends at its close, a non-delivered node the `when_shelved` policy says stop ends it, and a
-    graph with nothing ready ends it -- so a line whose round is over is turned `inactive` here, in
-    the same call that records the node. The criterion is the node's own `mode` and the line's own
-    policies; there is no `--continue` / `--stop` for a caller to contradict it with (why only a
-    human writes `active`, and why the gate sits here, see `docs/conduct-state.md` "the two ways
-    in").
+    that runs it is `dispatch`'s. What it does own is the line's one stop DECISION: a `checkpoint`
+    round ends at its close, a non-delivered node the `when_shelved` policy says stop ends it, and
+    a graph with nothing ready ends it. The decision is spoken in `note` -- naming, at a gate, the
+    one move that clears it -- and the stop itself is written nowhere: it is the gate the line now
+    stands behind (`line_stop_gate`), a reading the next `advance` names again. The criterion is
+    the node's own `mode` and the line's own policies; there is no `--continue` / `--stop` for a
+    caller to contradict it with (why the gate sits here, see `docs/conduct-state.md` "the two
+    ways in").
 
     The outcome comes from the signal the worker already wrote ("completed" = it delivered,
     "failed"/"stopped" = it did not), so there is always an answer and nobody to ask. The verdict
@@ -291,10 +367,6 @@ def _settle_plan(project: Path, cycle: dict, node_id: str, sig: dict,
     and a settle only ever moves its own node. The slot this close frees is filled by the next
     `advance` (`plan`'s free-slot reading), not here: what this pass reads the ready set for is the
     decision ("is there something to carry on to") and the close seam's target.
-
-    `line_active=False` -- this line is not in service (a human turned it inactive): closing is still
-    the session's right (otherwise that node would stay pinned forever), but it records only -- not
-    one word of the line's status is written, and it keeps the status the human gave it.
 
     This closing pass **reads the graph once** (the `dag` below) and hands it down as an argument:
     the stop rule (the node's own mode, plus the instruction pass's scope judgement), the list the
@@ -306,10 +378,8 @@ def _settle_plan(project: Path, cycle: dict, node_id: str, sig: dict,
     policy = cycle_policy(cycle)
     policy_carries = policy.get('when_shelved') == 'continue'
     carry_on = delivered or policy_carries
-    others = [x for x in _holding_ids(cycle) if x != node_id]
-    if not line_active:
-        carry_on = False
     decision = 'continue' if carry_on else 'stop'
+    others = [x for x in _holding_ids(cycle) if x != node_id]
     tags = cycle.get('tags') or []
     parallel = policy['parallel']
     slots = max(parallel - len(others), 0)
@@ -344,43 +414,34 @@ def _settle_plan(project: Path, cycle: dict, node_id: str, sig: dict,
     # do not mix them.)
     shelved = [] if delivered else [node_id]
 
-    if not line_active:
-        # A line that is not in service: records only. Close this node, mark the DAG, then stop --
-        # not even the line's status is written.
-        reason = (f'cycle {cycle["id"]!r} is not active ({cycle.get("status")}): a close on this '
-                  f'line only records -- it closes {node_id[:8]} and marks the DAG, pins no next '
-                  f'node and opens nothing; the line keeps the status it was given.')
-        reason += f' To carry on: sw cycle status {cycle["id"]} active'
-        cmds = _close_commands(project, cycle, node_id, outcome)
-        return _settle_action(project, cycle, node_id, outcome, delivered, cmds, parked=False,
-                              reason=reason, shelved=shelved, dag=dag)
-
     if decision == 'stop' or not filled:
-        # With other nodes still in flight this line is not stopped: those nodes are still held, so
-        # the line has not stopped, and the baton is on their own closes -- parking it would make
-        # their closes record-only, and the work they free would have nobody to take it up.
-        park_line = decision == 'stop' or not others
-        cmds = _close_commands(project, cycle, node_id, outcome, park=park_line)
+        # With other nodes still in flight this line is not done: those nodes are still held, so
+        # the derived state stays `running` and the baton is on their own closes -- the note says
+        # so, and no word on the line's own record marks any of it.
+        cmds = _close_commands(project, cycle, node_id, outcome)
         open_notes = (f' (still holding {", ".join(x[:8] for x in others)}, their notes are '
                       f'collected as they arrive)' if decision == 'stop' and others else '')
         if not delivered and not policy_carries:
             slipped = sig.get('summary') or '(no reason written)'
-            reason = f'this node did not deliver ({outcome}): {slipped}'
+            reason = (f'this node did not deliver ({outcome}): {slipped}; to carry on: '
+                      f'sw dag revive {node_id}, then sw advance --cycle {cycle["id"]} --json')
         elif stop_why:
             reason = stop_why
-            # The middle tier stops to wait for a human's "continue" -- stopping turns the line
-            # inactive, so hand over both commands (back in service, and carry on); otherwise
-            # "continue" would have to guess how to continue.
+            # The stop rule left the line behind a gate; hand over the one move that clears it, so
+            # "carry on" is a command and not a guess.
             if mode_for(node_id, dag) == 'checkpoint':
-                reason += (f'; to carry on: sw cycle status {cycle["id"]} active, '
-                           f'then sw advance --cycle {cycle["id"]} --json')
+                reason += (f'; to carry on: sw dag approve {node_id}, then '
+                           f'sw advance --cycle {cycle["id"]} --json')
+            elif policy.get('stop_after_nodes'):
+                reason += (f'; to carry on: sw config unset stop_after_nodes '
+                           f'--cycle {cycle["id"]}, then sw advance --cycle {cycle["id"]} --json')
         elif not filled and carry_on:
             # Nothing is being filled: either this line still holds work (the baton is on those
             # closes), or the graph has nothing it can pick -- and then say which of the two.
             if others:
                 reason = (f'{node_id[:8]} is settled; still holding '
                           f'{", ".join(x[:8] for x in others)}, their notes are collected as they '
-                          f'arrive (sw settle <node id> --json) -- this line stays in service, and '
+                          f'arrive (sw settle <node id> --json) -- this line keeps running, and '
                           f'the next advance fills the freed slot.')
             else:
                 # What a one-slot line's close counts as delivered is this node: the dependents it
@@ -401,7 +462,7 @@ def _settle_plan(project: Path, cycle: dict, node_id: str, sig: dict,
         if open_notes:
             reason += open_notes
         return _settle_action(project, cycle, node_id, outcome, delivered, cmds,
-                              parked=park_line, reason=reason, shelved=shelved, dag=dag)
+                              reason=reason, shelved=shelved, dag=dag)
 
     # ── the close-time seam: what the plugins want in front of the next node ──
     # The plugins' one judgement, at the one moment it can be made: the settle that closes a node is
@@ -422,7 +483,7 @@ def _settle_plan(project: Path, cycle: dict, node_id: str, sig: dict,
                       f'inserted in front of the next pick ({titles}) -- commit and push, then '
                       f'run `sw advance --cycle {cycle["id"]} --json`')
             action = _settle_action(project, cycle, node_id, outcome, delivered,
-                                    list(inserted.get('commands') or []), parked=False,
+                                    list(inserted.get('commands') or []),
                                     reason=reason, shelved=shelved, dag=dag, inserted=inserted)
             return action
         # `None` = every offer was skipped (a plugin whose text builder raises): this close goes on
@@ -432,19 +493,19 @@ def _settle_plan(project: Path, cycle: dict, node_id: str, sig: dict,
     following = filled[0].get('title') or filled[0]['id']
     reason = (f'{node_id[:8]} settled; {following} ({filled[0]["id"]}) is what this line would run '
               f'next -- commit and push, then run `sw advance --cycle {cycle["id"]} --json`')
-    return _settle_action(project, cycle, node_id, outcome, delivered, cmds, parked=False,
+    return _settle_action(project, cycle, node_id, outcome, delivered, cmds,
                           reason=reason, shelved=shelved, dag=dag)
 
 
 def _settle_action(project: Path, cycle: dict, node_id: str, outcome: str, delivered: bool,
-                   cmds: list, *, parked: bool, reason: str, shelved=(), dag: dict | None = None,
+                   cmds: list, *, reason: str, shelved=(), dag: dict | None = None,
                    inserted: dict | None = None) -> dict:
-    """One node's settle as the caller reads it: what was recorded, and whether the line parked.
+    """One node's settle as the caller reads it: what was recorded, and why the line stands still.
 
     The shape is deliberately neither a dispatch nor a stop package: a settle records one node's end
-    and moves nothing else. `parked` is the one line-level fact it carries -- the stop rule said this
-    round was over and the line was turned `inactive` -- and `note` says why, in the rule's own
-    words. `inserted` is the insertion action the close seam built (a plugin's offer); its graph
+    and moves nothing else. Whether the line carries on is a reading (`line_stop_gate`), not a field
+    here -- `note` says what this close decided and, at a gate, names the one move that clears it.
+    `inserted` is the insertion action the close seam built (a plugin's offer); its graph
     edits ride ahead of this close's own commands, and its minted uuid is filled by the writer.
     """
     title = (node_row(dag or {}, node_id) or {}).get('title', '')
@@ -452,7 +513,7 @@ def _settle_action(project: Path, cycle: dict, node_id: str, outcome: str, deliv
         'action': 'settle', 'cycle': cycle['id'], 'node_id': node_id, 'node_title': title,
         'result': outcome, 'delivered': delivered,
         'graph': 'completed' if delivered else 'shelved',
-        'parked': parked, 'note': reason,
+        'note': reason,
         'attention': attention_items(project, cycle, shelved, dag=dag),
         'commands': cmds,
     }

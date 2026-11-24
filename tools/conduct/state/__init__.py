@@ -9,9 +9,9 @@ parser and nothing else; the machinery is here:
     pipeline_loader.py   how `conduct_pipeline.py` is loaded by path
     knobs.py             the settings table: the four kinds, the one chain (node -> cycle -> project
                          -> global -> factory default), and what came from which layer
-    cycles.py            the `cycle` group: one line of work -- create / start / rename / status /
-                         policy / list / current / show / close / retry -- and the claim write
-                         (`claim_nodes`) the `hold` word lands
+    cycles.py            the `cycle` group: one line of work -- create / start / rename / list /
+                         current / show / close / retry -- and the claim write (`claim_nodes`) the
+                         `hold` word lands
     instruct.py          the `instruction` group: the standing-instructions account, and what is
                          visible from where
     plancmd.py           the pipeline's front door: `plan` (read), `hold` (claim), `settle` (one
@@ -68,8 +68,6 @@ __all__ = [
     '_find_cycle', '_instructions_path', '_read_instructions', '_write_instructions',
     '_signal_path', '_read_signal', '_write_signal', 'bind_paths', '_cycles_holding_node',
     '_closed_steps_of_node', '_holding_of', '_holding_ids', '_set_holding',
-    # store: the cycle-status vocabulary
-    'CYCLE_VALID_STATUSES',
 
     # pipeline_loader: the by-path load of conduct_pipeline.py
     '_load_pipeline',
@@ -84,9 +82,10 @@ __all__ = [
     'VALID_TAGS', '_parse_cycle_tags',
     'POLICY_SPECS', 'POLICY_DEFAULTS', 'POLICY_VALUES', 'POLICY_NUMBERS', 'POLICY_COUNTS',
     'POLICY_WORDS', 'POLICY_WORD_CHOICES', 'POLICY_KEYS', 'cycle_policy',
-    'cmd_cycle_create', 'cmd_cycle_start', 'cmd_cycle_rename', 'cmd_cycle_status',
-    'cmd_cycle_policy', 'cmd_cycle_list', 'cmd_cycle_current', 'cmd_cycle_show',
+    'cmd_cycle_create', 'cmd_cycle_start', 'cmd_cycle_rename',
+    'cmd_cycle_list', 'cmd_cycle_current', 'cmd_cycle_show',
     'claim_nodes', 'cmd_cycle_hold', 'cmd_cycle_close', 'cmd_cycle_retry',
+    'write_cycle_policy', '_parse_policy_value',
 
     # plancmd: the closing call's by-node resolution, and the pipeline's five words
     'resolve_cycle_for_node', 'describe_holders',

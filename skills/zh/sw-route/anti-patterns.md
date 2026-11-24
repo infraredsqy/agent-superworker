@@ -93,7 +93,7 @@
 
 ## `route-reads-a-landed-line-as-a-started-node` · 把线落地读成节点已在跑
 
-**症状**：`cycle start` / `cycle status <line> active` 之后，agent 报「线开着了」「第一个节点钉住了，直接 /sw-conduct 就会接它」，把 `cycle current` 里那几行 `Node:` 读成节点在跑；其实一个会话都没开，用户那句「起这个节点」只拿到半句答案
+**症状**：`cycle start` / 给一条线清闸之后，agent 报「线开着了」「第一个节点钉住了，直接 /sw-conduct 就会接它」，把 `cycle current` 里那几行 `Node:` 读成节点在跑；其实一个会话都没开，用户那句「起这个节点」只拿到半句答案
 
 **纠正信号**：用户问「跑起来了吗」「谁在跑」
 

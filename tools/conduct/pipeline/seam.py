@@ -77,3 +77,13 @@ def spawner_script():
     `zcode-spawn.ps1` under ZCode, or whatever `DSH_CONDUCT_SPAWNER` names).
     """
     return _entry()['SPAWNER_SCRIPT']
+
+
+def dag_manage_path():
+    """The entry's `DAG_MANAGE`: where `dag-manage.py` lives.
+
+    The suite hooks point it elsewhere, so the path is read at call time like every other patchable
+    name: loading the module for a reading (the approval gate's) must land on the same file the
+    commands run.
+    """
+    return _entry()['DAG_MANAGE']

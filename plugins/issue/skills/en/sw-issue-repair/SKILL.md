@@ -1,108 +1,78 @@
 ---
 name: sw-issue-repair
-description: Repair the issue pool's debt back under the line: batch by change domain, Fix→Review per batch, commit once a batch passes; how an entry is disposed of follows "whose board is still open" only.
+description: Repair actionable debt in the issue pool until the target criterion is met: batch by change domain, run Fix → Review per batch, and commit on pass.
 disable-model-invocation: true
 ---
 
 # sw-issue-repair
 
-> Plugin I bind: `issue` — this skill is installed and removed with that plugin; the plugin not installed, this skill is not here
-> Who runs me: the conductor — a pipeline node's conductor, or the user's own session
-> What I am for: repair the pool's repairable entries back under the line (one metric / one batch, with the scope set by whatever called you in)
-> Do I dispatch subagents: yes, one layer (Fix / Review) and no more. An executor dispatched here reads this, stops and reports back — it does not work from it
+> Plugin: `issue` (installed and removed with the plugin).
+> Caller: a conductor (a pipeline node conductor or the user's session).
+> Responsibility: repair eligible pool entries until the caller's target criterion (metric threshold or batch completion) is met.
+> Dispatches subagents: yes, one layer (Fix / Review); if a dispatched executor reads this file, stop and report back.
 
-There is one place to draw material from: the pool. Tools and conventions are in
-[`./pool.md`](./pool.md). **The scope is not yours to set** — the pipeline
-node's spec, the few lines of "why it was inserted", or the user's sentence: whoever called you in
-sets it, and you do not widen it to everything yourself. Once the criterion is passed, stop.
+All entries come from the issue pool; tools and conventions live in [`./pool.md`](./pool.md). **The caller defines the scope** (pipeline node `spec.md`, insertion note, or user instruction)—never expand scope to the whole repository, and stop as soon as the criterion is met.
 
-## How one entry is disposed of
+Run `sw issue --help` (and `sw issue <verb> --help`) for exact flags.
 
-There is one criterion only: **is this piece of debt's board still open**. Do not pick the
-disposal by "which layer it reached", "how big it is" or "which line it belongs to" — none of
-those three is the criterion.
+## Disposal criteria
 
-| The board | What the entry looks like | The disposal |
+Each entry's disposal depends on one question only: **whether a decision is still open**. Do not decide based on layer touched, change size, or which cycle it belongs to:
+
+| State | Criteria | Disposal |
 |---|---|---|
-| **Already called** | `reason` / `suggestion` write the road and the rule out in full, or a `plan_path` hangs off it; `decision=autofix` is what that says | **do it** (through the "Run" section), then `resolve` |
-| **Still open** | nobody has made the call and only the user can pick; or doing it by the solution shows the solution does not hold | `update --decision external`, with the two roads and their costs in the reason |
-| **Not debt** | looking into it shows it does not stand | `reject`, with why it is not fixed in the reason |
+| **Decided** | `reason` / `suggestion` spells out the fix and rules, or a `plan_path` is attached (`decision=autofix`) | **Fix it**, then `sw issue resolve <id>` |
+| **Still open** | No decision made and only the user can weigh the trade-off; or implementing the stated fix proves unviable | `sw issue update <id> --decision external` with both options and their costs in `--reason` |
+| **Not debt** | Investigation shows the issue does not hold | `sw issue reject <id>` with why it is not fixed in `--reason` |
 
-There are only three ways out: putting an entry off (`acknowledge`) belongs to the pool's human
-face (`sw-issue-discuss`), and is not done here.
+These are the only three exits: `acknowledge` (defer) belongs to `/sw-issue-discuss` and is never used here.
 
 Two hard rules:
 
-- **An entry that has been given a solution may not turn `external`** — when the solution still
-  holds, do it; what this run truly cannot schedule stays untouched (its weight still counts, and
-  it is named in the report).
-- **Report the readings as they are.** Not at the line means reporting that it is not at the line
-  and naming what stands in the way; running inside the pipeline with the reading not at the line
-  means writing `failed` and putting the number read into `-s`, not `completed`.
+- **Never flip a solved entry to `external`; leave unschedulable entries untouched**: if a written solution still holds, fix it; entries genuinely unschedulable in this run stay untouched (their weight still counts, and they must be named in the report).
+- **Report readings verbatim**: if the metric is still above the threshold, report that honestly and name the blockers. Inside a pipeline node, an unmet threshold must be recorded as `failed` with the measured reading in `-s`—never `completed`.
 
-## Drawing the material
+## Intake and triage
 
-1. First read **the standard**: what the spec's "completion rule" says — one metric's reading
-   (`sw issue weight -v`), or "this batch of entries all reaching a terminal status"
-2. Take out the entries this round will touch: **actionable** (the three grades' conventions are
-   in pool.md; adding only `--status open` misses the deferred ones) **and `decision=autofix`**,
-   ordered by severity (to narrow it, add `--severity` / `--module`)
-3. Settle what has no disposal yet: a `decision` still `unknown` gets its disposal by the table
-   above — what can be fixed is re-ruled `autofix` and scheduled into this round; what needs a
-   trade-off is re-ruled `external`. `decision=external` is not fixed
-4. What `reason` / `suggestion` already spell out is done as written, not discussed again; when a
-   `plan_path` hangs off it, read the plan first
+1. **Read the completion standard**: confirm whether the caller requires a metric threshold (e.g., `sw issue weight -v` below target) or terminal status for a specific batch.
+2. **Fetch candidate entries**: pull **actionable** (`open` / `acknowledged` / `resolving`, per [`./pool.md`](./pool.md); `sw issue list` defaults to these, whereas filtering only `--status open` misses `acknowledged`) entries with `decision=autofix`, ordered by severity (narrow with `--severity` / `--module` if scoped).
+3. **Triage `unknown` on the spot**: classify `decision=unknown` entries immediately—reclassify fixable ones to `autofix` and schedule them; reclassify genuine trade-offs to `external`. Never fix `decision=external` entries.
+4. **Follow existing plans**: execute entries whose `reason` / `suggestion` already specifies the fix without re-litigating; read `plan_path` first if attached (`sw issue open-plan <id>` prints its resolved path).
 
-## Run
+## Execution loop
 
-The loop and the conductor's few things-not-to-do go through `/sw-conduct`, and are not copied a
-second time here. This flow adds three things only:
+Core loop mechanics and conductor boundaries follow `/sw-conduct`. This skill adds three rules:
 
-- **Batch by change domain, with the batch width under the in-flight cap**: entries of the same
-  module form one batch; a change family that truly has to cross modules is declared explicitly as
-  a whole batch. The same verification covers the changes inside a batch. Each batch's Fix plus
-  Review is 2 in flight, so before dispatching several batches together, count once against
-  [`../shared/superworker/subagents.md`](../shared/superworker/subagents.md)
-- **Fix → Review per batch**: Fix uses `~/.agents/skills/sw-conduct/subagent-prompts/fix.md`, and
-  Review the `review.md` in the same directory (read-only); the prompt follows sw-conduct's "Fix"
-  section
-- **Commit once a batch passes**: only when the whole batch reviews with no issue is it committed.
-  Running outside the pipeline there is no node-close step, so the commit lands here
+- **Batch by change domain within the concurrency cap**: group entries from the same module into one batch; declare any genuinely cross-module change family explicitly as a single batch so one verification run covers it. Each batch's Fix + Review occupies 2 concurrent slots—check `sw config get max_agents` before launching parallel batches.
+- **Run Fix → Review per batch**: Fix and Review read this skill's `~/.agents/skills/sw-issue-repair/subagent-prompts/fix.md` and `review.md` (Review is read-only). These mirror `skills/en/sw-conduct/subagent-prompts/` (see [`./subagent-prompts/README.md`](./subagent-prompts/README.md)) so the `issue` plugin works standalone. Each prompt must state at least three things: the batch's entries, the verification command, and the report output path (if `sw-conduct` is installed, follow its "Fix" section).
+- **Commit on batch pass**: commit immediately once a batch passes Review with no blocking issues. Outside a pipeline there is no node-close step, so commits happen here.
 
-`critical > 0` → dispatch a new round of Fix, and back to Review once it is fixed; a `minor` that
-is clearly harmless → recorded as a new entry for a later same-domain batch, and the rest is fixed
-as usual.
+Handling Review findings: `critical > 0` → dispatch a new Fix round and re-Review; clearly harmless `minor` findings → log as new pool entries for a later same-domain batch; fix all other findings.
 
-New debt run into while working is recorded into the pool as always (`add`, conventions in
-[`./pool.md`](./pool.md)), and then **its disposal is settled on the spot by
-the table above**: what the same batch and the same domain can swallow is swallowed, and what
-cannot is settled as it really is. A freshly recorded entry counts into the readings as it really
-is — "it was just found" does not cancel that number.
+Log any new debt discovered during repair via `sw issue add` (per [`./pool.md`](./pool.md)) and **dispose of it immediately**: absorb it into the current batch if it fits the same domain, or settle it according to the disposal criteria. Newly logged entries count toward current readings—being newly discovered does not exclude them.
 
 ## Settling
 
-Settle one entry at a time, leaving nothing half open (which disposal each takes is in the table
-above):
+Close out every touched entry cleanly—each of `resolve`, `update`, and `reject` accepts a **single `<id>`** per call:
 
 ```pwsh
-sw issue resolve <id> --reason "<where it was fixed, the verification reading>"
-sw issue update  <id> --decision external --reason "<the two roads and their costs>"
+sw issue resolve <id> --reason "<fix location and verification reading>"
+sw issue update  <id> --decision external --reason "<two options and their costs>"
 sw issue reject  <id> --reason "<why it is not fixed>"
 ```
 
-**What only the user can call, you may not call for a single one of them**: write each into the
-report's "left for a human" section, with the two roads and their costs.
+Invoke once per touched entry, recording its fix location and verification reading (or decision options / rejection rationale).
 
-## The report
+**Never decide a user-only trade-off yourself**: list each one in the report's "Left for a human" section with both options and their costs.
 
-- **The batch composition**: which entries each batch holds, which change domain, which commit
-- **The settling table**: how many resolve / external / reject, one line per entry
-- **The standard's reading**: where the number the spec wants stands now (the measured value of
-  `weight -v`; not at the line means saying so as it is, and naming what stands in the way)
-- **Left for a human**: one by one, where the trade-off is and what each of the two roads costs
-- **Known unresolved**: the entries this run did not get done, one line each (which one, why it
-  was not done, who can carry on with it in the next round); write "none" when there are none
+## Report
+
+- **Batch composition**: entries per batch, change domain, and commit hash
+- **Disposal table**: counts of `resolve` / `external` / `reject`, one line per entry
+- **Standard reading**: current measured value of the target metric (e.g., `sw issue weight -v`)
+- **Left for a human**: each trade-off with its options and costs
+- **Known unresolved**: entries not completed in this run (ID, reason, and what the next round needs), or `none`
 
 ## Anti-patterns
 
-Before starting, read [`./anti-patterns.md`](./anti-patterns.md) and check yourself against it.
+Check [`./anti-patterns.md`](./anti-patterns.md) before starting.

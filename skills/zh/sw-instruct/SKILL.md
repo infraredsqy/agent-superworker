@@ -1,28 +1,31 @@
 ---
 name: sw-instruct
-description: 往项目指令清单里记一条约束，让以后干活的 agent 都照办（sw 会话内用）
+description: 向项目指令清单追加一条约束，供后续管线会话遵循（仅限管线会话内使用）。
 disable-model-invocation: true
 ---
 
 # sw-instruct
 
-> 谁跑我：用户，只在 sw-route / sw-conduct 的会话里——只有它们读这份清单
-> 我解决什么：把用户的一句话原话记进项目指令清单
-> 我派不派 subagent：不派
+> 适用对象：用户，仅限 `sw-route` / `sw-conduct` 会话内（后续管线会话在开局运行 `sw instruction list` 读取并遵循）。
+> 职责：将用户的一句话**原话**记入项目指令清单。
+> 是否派发 subagent：否。
 
-别处敲了就是敲错地方，回一句，别往清单里记。
+若在非管线会话中调用，直接提示调用位置不对，不写入清单。
 
-把调用行里那句话**原话照抄**进清单，`--scope` 必须点名，它决定谁能看见这条：
+所有管线命令均经 shell 运行 `sw`（`sw --help` 或 `sw instruction --help` 查看用法）。
+
+将调用行中的约束**原话照抄**写入清单，`--scope` 为必填项，决定该条指令的可见范围：
 
 ```pwsh
-# global：往后每个读清单的会话都看见，一直生效
+# global：后续所有读取清单的会话均可见，持续生效
 sw instruction add --text "<用户原话>" --scope global
 
 # cycle：这条线上的会话看见，这条线手里还有活就一直在；线空了就读不到了
 sw instruction add --text "<用户原话>" --scope cycle --cycle <id>
 ```
 
-- 几条线并排时 `--cycle <id>` 要点名，绑不上工具会拒收
-- 干活的那一趟开工时读一次清单：你中途记的，已经在跑的那一趟看不见，下一趟起生效
-- 「跑多远、何时停」的话（跑够三个就停）不归清单管：那是线自己的旋钮，用 `config set stop_after_nodes 3 --cycle <line>` 写进这条线。它只能在线上加一个停点，节点自己的 `mode` 照旧先说话（`checkpoint` 该停还是停）；`off` 取消这个停点。清单里的条目不参与停机，记在这儿也不会让它停
-- 记完把条目 id 和 scope 念给用户
+- **仅两级作用域**：`global` 与 `cycle`。只针对单个节点的约束不入清单，写入该节点的 `spec.md`。
+- **几条线并排**：`--cycle <id>` 要点名，绑不上工具会拒收。
+- **开工读一次**：干活的那一趟开工时读一次清单；你中途记的，已经在跑的那一趟看不见，下一趟起生效。
+- **停机条件不入清单**：类似「跑够 3 个节点就停」的运行边界是线自己的旋钮，用 `sw config set stop_after_nodes 3 --cycle <cycle>` 写入（`sw config unset stop_after_nodes --cycle <cycle>` 撤掉计数）。它只是给这条线附加一个停点，节点自身的 `mode` 仍优先（`checkpoint` 照常停）；清单里的条目不参与停机，记在这儿也不会让它停。
+- **回执**：写入完成后，向用户报出条目的 `id` 与 `scope`。

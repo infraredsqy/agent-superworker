@@ -1,26 +1,34 @@
-# 池子（issue 库）
+# issue 池（共享口径）
 
-> 池子这一支的几个技能共用这一份：扫描、和用户裁定，外加把债修到线下的那张。命令细节以 `--help` 为准，这里只写口径。
+> 供 `sw-issue-scan`、`sw-issue-discuss`、`sw-issue-repair` 共用。命令参数以 `--help` 为准，本页只定义口径。
 
-池子住在项目的 `.superworker/issues/`，是统一的 to-do list。`source` 只说这条是怎么来的：`scan`（扫描入池）、`manual`（用户随手记的）、`conduct`（干活会话撞见的）。
+issue 池存放在项目的 `.superworker/issues/`，是统一的质量债清单。`source` 仅标识来源：`scan`（扫描入池）、`manual`（用户手工记录）、`conduct`（执行会话中发现）。
 
-## 只走工具
+## 只通过工具访问
 
-```pwsh
-sw issue <command> --help    # 动手前先看它
-sw issue status             # 现状
-sw issue top --limit 10     # 按优先级
-sw issue search '<正则>'    # 定位；同类词用 | 一次搜完
-sw issue weight -v          # 加权和是怎么加出来的
-```
+操作前先通过 `sw issue --help` 与 `sw issue <verb> --help` 查看命令与参数。
 
-- 与池子的**一切**读写只走这个工具。**禁止直接 read `.superworker/issues/issues.json`**：巨型 JSON，烧上下文，还绕过工具自己的统计口径。
+- **所有读写必须走 `sw issue` 命令**。**严禁直接读取 `.superworker/issues/issues.json`**：文件体量大、浪费上下文，且会绕过工具自身的统计口径。
+- **问什么用对动词**：要数量用 `sw issue status`（出计数、不出行）；要看按模块的分布用 `sw issue by_module`（返回 `{module: {count, weight}}`，按权重降序）；挑下一个动手用 `sw issue top`。`sw issue list` 是逐行读——默认只列未结的条目（`open` / `acknowledged` / `resolving`），已结的留在池里当去重记忆，`--all` 才把已结的（`resolved` / `rejected`）也一起打出来。
 
-## 口径
+## 批量操作
 
-- 状态：`open` / `acknowledged` / `resolving` 三档算 actionable，`resolved` / `rejected` 不算。
-- `decision`：`autofix`（能自己修）／`external`（取舍还开在用户手里）／`unknown`（还没判，入库时的默认）。**已经拍过板、解法写在条目里的条目一律 `autofix`**——落在别的节点或别的线上也算。
-- **加权和** ＝ P3/P2/P1/P0 = 1/2/4/8，只算 actionable 且 `decision` 不为 `external` 的条目。`unknown` 与 `autofix` 一样压着这条线；判成 `external` 就掉出计数。
-- 严重度（写每条时照它判）：**P0** 重复且带 bug 风险，或踩在业务关键路径上；**P1** 职责越界阻碍迭代（UI 里写业务逻辑、逻辑层碰 DOM、跨层依赖）；**P2** 结构改善提升效率（可提取的重复模式、散落的配置、加一个功能要改 3+ 文件）；**P3** 整洁（命名、过时注释、死代码、格式）。
-- **大改动单独立条**：≥3 文件、且要改模块间依赖的重构信号，单独立一条，建议转 `/engineering`。池子里只留那条债与它的判据，重构方案不在这里展开。
-- **入库前先搜同一条**：新发现进池子之前，先拿同类词搜一遍池子；写库时去重合并——同一条债两份记录，读的人要自己认亲。
+- **批量入池**：`sw issue add --from-file <JSON数组文件> [--auto-id]`（文件为 JSON 对象数组，而非逐行 JSONL；`--auto-id` 为缺失 `id` 的项自动生成 ID）。整批先校验后写入，任一项字段非法会拒绝整批且不写入任何字节；池中已存在的重复 ID 仅告警跳过。批量文件可暂存 `.superworker/meta/batch/`（或扫描临时目录），用完即删。
+- **原生多 ID 命令**：`sw issue mark <id1> <id2> ...`（记录扫描存活确认，未知 ID 记入返回结果不中断）与 `sw issue export_plan <id1> <id2> ...`（导出合并执行计划）。
+- **单条变更动词**：`sw issue update <id> ...`、`sw issue resolve <id> ...`、`sw issue reject <id> --reason "..."`、`sw issue acknowledge <id> ...`、`sw issue remove <id>` 均只接受单个 `<id>`；修改或结单多条记录时逐条调用。
+
+## 字段与统计口径
+
+- **状态**：`open` / `acknowledged` / `resolving` 属于 **actionable**；`resolved` / `rejected` 不计入。
+- **`decision`**：
+  - `autofix`：可自主修复。**凡已拍板且条目内写明解法的一律为 `autofix`**——即使落在其他节点或 cycle 中亦同。
+  - `external`：存在需用户拍板的取舍。
+  - `unknown`：尚未裁定（入池默认值）。
+- **加权和**：由 `sw issue weight` 计算，仅统计 actionable 且 `decision != external` 的条目，按严重度权值累加。**权值以插件代码 `plugins/issue/tools/storage.py` 中的 `SEVERITY_WEIGHTS` 为唯一准绳**，不在此处重复抄写。`unknown` 与 `autofix` 同样计入权重；改判 `external` 后移出计数。
+- **严重度**：
+  - **P0**：存在重复且带 bug 风险，或位于核心业务路径。
+  - **P1**：职责越界阻碍迭代（如 UI 含业务逻辑、逻辑层碰 DOM、跨层依赖）。
+  - **P2**：结构改进可提升迭代效率（可提取的重复模式、散落配置、单功能需改 3+ 文件）。
+  - **P3**：代码整洁度问题（命名、过时注释、死代码、格式）。
+- **大规模重构单独立条**：涉及 ≥3 个文件且需改动模块间依赖的重构信号，单独立一条并建议转 `/sw-route` 建节点进图。池中只记债与判据，不展开重构方案。
+- **入池前去重**：新条目入池前先用 `sw issue search` 检索池子，相同问题去重合并，避免同一笔债出现多份记录。

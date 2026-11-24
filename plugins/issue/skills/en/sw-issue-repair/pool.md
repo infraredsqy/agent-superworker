@@ -1,47 +1,38 @@
-# The pool (the issue store)
+# Issue Pool (Shared Conventions)
 
-> The skills on the pool's own branch share this one: scanning, ruling with the user, and
-> clearing the debt. For command detail go by `--help`; this writes the conventions only.
+> Shared by `sw-issue-scan`, `sw-issue-discuss`, and `sw-issue-repair`. Refer to `sw issue --help` for CLI flags; this page defines conventions only.
 
-The pool lives in the project's `.superworker/issues/` and is one unified to-do list. `source` only says
-how the entry came about: `scan` (scanned into the pool), `manual` (written down by the user in
-passing), `conduct` (run into by a working session).
+The issue pool lives in `.superworker/issues/` as a unified quality-debt backlog. `source` records origin only: `scan` (code scan), `manual` (user-logged), or `conduct` (discovered during execution).
 
-## Go through the tool only
+## Tool access only
 
-```pwsh
-sw issue <command> --help    # look at it before touching anything
-sw issue status             # the present state
-sw issue top --limit 10     # by priority
-sw issue search '<regex>'    # locate; search like words in one go with |
-sw issue weight -v          # how the weighted sum adds up
-```
+Check `sw issue --help` (and `sw issue <verb> --help`) before operating on the pool.
 
-- **Every** read and write of the pool goes through this tool only. **Reading
-  `.superworker/issues/issues.json` directly is forbidden**: a giant JSON, it burns context and it bypasses
-  the tool's own counting conventions too.
+- **All reads and writes must go through the `sw issue` command**. **Never read `.superworker/issues/issues.json` directly**—it is large, wastes context, and bypasses the tool's counting conventions.
+- **Ask the verb that answers the question**: `sw issue status` for counts (it prints no rows), `sw issue by_module` for `{module: {count, weight}}` sorted heaviest first, `sw issue top` for what to pick up next, `sw issue open-plan <id>` for a linked spec path, and `sw issue export_plan <id1> <id2> ...` to assemble a plan. `sw issue list` is the row-by-row read—it defaults to unsettled (actionable) entries, settled ones stay in the pool as dedup memory, and `--all` includes settled rows too.
 
-## The conventions
+## Batching
 
-- Status: `open` / `acknowledged` / `resolving` are the three that count as actionable; `resolved`
-  / `rejected` do not.
-- `decision`: `autofix` (it can be fixed by ourselves) / `external` (the trade-off is still open
-  in the user's hands) / `unknown` (not ruled yet, the default on the way into the pool). **An
-  entry whose call has already been made, with the solution written inside it, is `autofix`
-  without exception** — landing on another node or another line counts too.
-- **The weighted sum** = P3/P2/P1/P0 = 1/2/4/8, counting only entries that are actionable and
-  whose `decision` is not `external`. `unknown` presses on the line just as `autofix` does; ruled
-  `external` and it drops out of the count.
-- Severity (judge by this when writing each entry): **P0** duplicated and carrying a bug risk, or
-  standing on a business-critical path; **P1** a responsibility crossing its line and holding
-  iteration back (business logic inside the UI, the logic layer touching the DOM, a dependency
-  across layers); **P2** a structural improvement that raises efficiency (an extractable repeated
-  pattern, scattered configuration, a feature that takes 3+ files to change); **P3** tidiness
-  (naming, stale comments, dead code, formatting).
-- **A large change gets an entry of its own**: a refactor signal of ≥3 files that also changes
-  inter-module dependencies gets an entry of its own, and moving to `/engineering` is suggested.
-  The pool keeps that piece of debt and its criterion only; the refactor plan is not unfolded
-  here.
-- **Search for the same entry before pooling**: before a new finding enters the pool, search the
-  pool once with like words; dedup and merge on the way in — the same piece of debt in two records
-  leaves the reader to recognise its own kin.
+Match the command's own arity instead of inventing flags:
+
+- **Batch insert**: `sw issue add --from-file <file>.json [--auto-id]` — expects a **JSON array of objects** (`--auto-id` generates kebab-case IDs for entries without `id`). Single insert requires `--id <id>`. Any malformed entry (missing `id` without `--auto-id`, invalid `severity` or `decision`, non-list `files` or `functions`) rejects the entire batch atomically before writing; IDs already in the pool are skipped with a warning.
+- **Multi-ID commands**: `sw issue mark <id1> <id2> ...` and `sw issue export_plan <id1> <id2> ...` natively accept multiple IDs (`mark` reports unknown IDs in `unknown_ids` without failing the rest).
+- **Single-ID commands**: `sw issue update <id>`, `sw issue resolve <id>`, `sw issue reject <id> --reason "..."`, `sw issue acknowledge <id>`, and `sw issue remove <id>` each take a **single `<id>`**—call once per entry when updating or settling multiple items.
+
+Place temporary batch JSON files in `.superworker/meta/batch/` and delete them once imported.
+
+## Field and metric conventions
+
+- **Status**: `open`, `acknowledged`, and `resolving` are **actionable**; `resolved` and `rejected` are not.
+- **`decision`**:
+  - `autofix`: ready for autonomous repair. **Any entry whose decision is already settled with a written solution is `autofix`**, even if it belongs to another node or cycle.
+  - `external`: requires a user trade-off decision.
+  - `unknown`: not yet triaged (default on insert).
+- **Weighted sum**: computed by `sw issue weight` over actionable entries where `decision != external`, weighted by severity. **Authoritative weights live solely in `SEVERITY_WEIGHTS` (`plugins/issue/tools/storage.py`)** and are not duplicated here. Both `unknown` and `autofix` count toward the weight; reclassifying to `external` excludes the entry.
+- **Severity**:
+  - **P0**: duplicated logic carrying bug risk, or defects on a business-critical path.
+  - **P1**: boundary/responsibility violations blocking iteration (business logic in UI, logic layer touching DOM, cross-layer coupling).
+  - **P2**: structural improvements boosting velocity (extractable repeated patterns, scattered config, single feature requiring 3+ files).
+  - **P3**: hygiene (naming, stale comments, dead code, formatting).
+- **Large refactors as standalone entries**: refactor signals touching ≥3 files and changing inter-module dependencies get their own entry, with a recommendation to schedule them as a DAG node via `/sw-route`. Keep only the debt and criteria in the pool—do not expand the refactor plan here.
+- **Deduplicate before inserting**: search the pool with `sw issue search "<pattern>"` before adding a new finding, and merge duplicates so the same debt is never tracked twice.

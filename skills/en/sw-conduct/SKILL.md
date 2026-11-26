@@ -55,7 +55,7 @@ The `.superworker/` ledger mode is determined at Prepare step 0; read all other 
 
 ### Method (`method`)
 
-When `spec.md` contains `method: <skill name>`, read `~/.agents/skills/<skill name>/SKILL.md` (linked via `install.ps1`; expand to an absolute path before passing to any subagent).
+When `spec.md` contains `method: <skill name>`, read `~/.zcode/skills/<skill name>/SKILL.md` (linked via `install.ps1`; expand to an absolute path before passing to any subagent).
 
 - **Precedence: `method` overrides `weight`.** Maintenance/debt-clearing nodes carry no `weight` and do not follow the `standard` → Execute path.
 - **Self-declared layer**: if the method skill states it dispatches subagents, **you run it directly** rather than delegating it to Execute; if it does not dispatch, follow `weight`. Subagents dispatched by a method skill still may not dispatch further.
@@ -208,7 +208,7 @@ Execute these 9 steps in order (only Steps 1 and 2 run in parallel):
 
 ## References & Anti-patterns
 
-All relative paths below are rooted at this skill's directory (`cd ~/.agents/skills/sw-conduct/ && pwd` for absolute paths; always pass absolute paths to subagents):
+All relative paths below are rooted at this skill's directory (`cd ~/.zcode/skills/sw-conduct/ && pwd` for absolute paths; always pass absolute paths to subagents):
 
 - State machine contract & invariants: [`docs/conduct-state.md`](docs/conduct-state.md)
 - Manual startup & cycle selection: [`docs/startup.md`](docs/startup.md)

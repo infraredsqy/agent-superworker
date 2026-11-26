@@ -27,7 +27,7 @@ disable-model-invocation: true
 
 每个 prompt 必须包含：
 
-- 角色卡绝对路径：`<本技能目录>/scan.md`（安装后位于 `~/.agents/skills/sw-issue-scan/scan.md`，角色、输出格式与禁令均在其中）
+- 角色卡绝对路径：`<本技能目录>/scan.md`（安装后位于 `~/.zcode/skills/sw-issue-scan/scan.md`，角色、输出格式与禁令均在其中）
 - 项目架构约定与分配的文件清单（承担几份就列几份）
 - 在位条目清单（用于存活核对）
 - 输出路径：`.superworker/meta/scan/<module-slug>.json`（承担几份就写几个文件，每份对应一个文件）

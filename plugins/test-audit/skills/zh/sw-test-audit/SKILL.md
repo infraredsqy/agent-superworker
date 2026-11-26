@@ -55,7 +55,7 @@ scan subagent 数量按文件规模决定：默认 1 个覆盖全部，文件过
 
 每个 scan prompt 必须提供：
 
-- [`./garbage-patterns.md`](./garbage-patterns.md) 与 [`./compression-criteria.md`](./compression-criteria.md) 的**绝对路径**（安装后位于 `~/.agents/skills/sw-test-audit/`）
+- [`./garbage-patterns.md`](./garbage-patterns.md) 与 [`./compression-criteria.md`](./compression-criteria.md) 的**绝对路径**（安装后位于 `~/.zcode/skills/sw-test-audit/`）
 - 按当前项目测试框架翻译后的模式示例
 - 待扫描文件清单
 - 合并后的双判据返回格式

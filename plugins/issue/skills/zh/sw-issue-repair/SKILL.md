@@ -44,7 +44,7 @@ disable-model-invocation: true
 主循环与指挥者职责边界沿用 `/sw-conduct`，本技能仅补充三条：
 
 - **按改动域分批，受并发上限约束**：同一模块的条目归为一批；确需跨模块的改动族整批显式声明，确保单批改动可被同一次验证覆盖。每批 Fix + Review 占 2 个并发名额，多批并行前先核对 `sw config get max_agents`。
-- **每批执行 Fix → Review**：Fix 与 Review 分别读取本技能目录下的 `subagent-prompts/fix.md` 与 `subagent-prompts/review.md`（安装后位于 `~/.agents/skills/sw-issue-repair/subagent-prompts/`，Review 只读）。这些文件是 `skills/zh/sw-conduct/subagent-prompts/` 同名角色卡的副本（见 [`./subagent-prompts/README.md`](./subagent-prompts/README.md)），保证单独安装 `issue` 插件时同样可读。派发 prompt 至少写明三项：本批负责的条目清单、验证命令、报告输出路径（若同时安装了 `sw-conduct`，遵循其「Fix」一节）。
+- **每批执行 Fix → Review**：Fix 与 Review 分别读取本技能目录下的 `subagent-prompts/fix.md` 与 `subagent-prompts/review.md`（安装后位于 `~/.zcode/skills/sw-issue-repair/subagent-prompts/`，Review 只读）。这些文件是 `skills/zh/sw-conduct/subagent-prompts/` 同名角色卡的副本（见 [`./subagent-prompts/README.md`](./subagent-prompts/README.md)），保证单独安装 `issue` 插件时同样可读。派发 prompt 至少写明三项：本批负责的条目清单、验证命令、报告输出路径（若同时安装了 `sw-conduct`，遵循其「Fix」一节）。
 - **批过即 commit**：整批 Review 无阻塞问题后立即提交。脱离管线独立运行时没有节点收尾阶段，提交就落在这里。
 
 Review 结果处理：`critical > 0` → 派新一轮 Fix，修完重回 Review；明确无害的 `minor` → 记为新条目留给后续同域批次，其余照修。

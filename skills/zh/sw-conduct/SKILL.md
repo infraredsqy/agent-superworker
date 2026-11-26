@@ -55,7 +55,7 @@ disable-model-invocation: true
 
 ### 方法（`method`）
 
-当 `spec.md` 包含 `method: <技能名>` 时，读取 `~/.agents/skills/<技能名>/SKILL.md`（传给 subagent 时必须展开为绝对路径）。
+当 `spec.md` 包含 `method: <技能名>` 时，读取 `~/.zcode/skills/<技能名>/SKILL.md`（传给 subagent 时必须展开为绝对路径）。
 
 - **优先级：`method` 压过 `weight`**。清债/维护节点通常无 `weight`，不走「`standard` 派 Execute」路径。
 - **层级自声明**：方法技能开头写明会派 subagent 的，由**你亲自按该技能执行**，不要塞给 Execute；写明不派的，按 `weight` 规则执行。方法技能派出的 subagent 仍不得再往下派。
@@ -118,7 +118,7 @@ sw instruction list --node <节点id> --project <项目根绝对路径>
 2. `sw dag info <id> --verbose` 看节点详情与直接依赖，`sw dag context <id>` 看完整上下游。
 3. `sw dag open <id>` 获取 `spec.md` 路径并读取；文件不存在则停手请用户回 `sw-route` 补写 spec。
 4. 读取同目录 `intention.md`（若存在，严格只读；不存在则把 `spec.md` 视同 `intention.md` 只读）。
-5. 若 `spec.md` 有 `method: <技能名>`，读 `~/.agents/skills/<技能名>/SKILL.md` 并按「方法」定执行方式。
+5. 若 `spec.md` 有 `method: <技能名>`，读 `~/.zcode/skills/<技能名>/SKILL.md` 并按「方法」定执行方式。
 6. 读 `spec.md` 引用的参考文件及项目 `CLAUDE.md` / 相关 `docs/`。
 7. 读 `sw config get test_tier`、`sw config get worktree_mode`、`sw config get max_agents` 与 `sw cycle current`，记入 `run.md` 的「已核事实」。
 
@@ -206,7 +206,7 @@ sw instruction list --node <节点id> --project <项目根绝对路径>
 
 ## 参照与反模式
 
-所有相对路径均以本 skill 目录为基准（可用 `cd ~/.agents/skills/sw-conduct/ && pwd` 获取绝对路径；传给 subagent 必须用绝对路径）：
+所有相对路径均以本 skill 目录为基准（可用 `cd ~/.zcode/skills/sw-conduct/ && pwd` 获取绝对路径；传给 subagent 必须用绝对路径）：
 
 - 契约、状态机与不变量：[`docs/conduct-state.md`](docs/conduct-state.md)
 - 手动开局与选线：[`docs/startup.md`](docs/startup.md)

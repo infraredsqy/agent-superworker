@@ -27,7 +27,7 @@ Cap concurrent subagents at `sw config get max_agents`: **a single subagent may 
 
 Every prompt must provide:
 
-- Absolute path to the role card: `~/.agents/skills/sw-issue-scan/scan.md` (defines role, output schema, and prohibitions)
+- Absolute path to the role card: `~/.zcode/skills/sw-issue-scan/scan.md` (defines role, output schema, and prohibitions)
 - Project architecture conventions and assigned file list (covering all slices assigned to that subagent)
 - Active entry list (for liveness verification)
 - Output path: `.superworker/meta/scan/<module-slug>.json` (one file per slice if a subagent carries multiple slices)

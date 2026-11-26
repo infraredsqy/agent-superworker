@@ -55,7 +55,7 @@ Scale scan subagents to file count: default to 1 covering everything, splitting 
 
 Every scan prompt must include:
 
-- **Absolute paths** to [`./garbage-patterns.md`](./garbage-patterns.md) and [`./compression-criteria.md`](./compression-criteria.md) (installed under `~/.agents/skills/sw-test-audit/`)
+- **Absolute paths** to [`./garbage-patterns.md`](./garbage-patterns.md) and [`./compression-criteria.md`](./compression-criteria.md) (installed under `~/.zcode/skills/sw-test-audit/`)
 - Generic pattern examples translated into the project's test framework syntax
 - List of files to scan
 - The merged two-criteria return format

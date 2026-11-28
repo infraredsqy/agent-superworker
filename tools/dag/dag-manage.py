@@ -1018,13 +1018,18 @@ def cmd_list(args):
     graph = _graph()
     data = _read()
 
-    # Filter by status(es) if --status given: a literal match against the word on disk.
+    # The listing opens on the unfinished graph: `completed` nodes are history, they only pile up,
+    # and a bare listing of a graph holding hundreds of them pours all of it into the caller's
+    # context. `--all` puts the history back, and an explicit `--status` names its own answer,
+    # outranking both the default and that flag.
     if args.status:
         status_set = set(args.status)
         nodes = {k: v for k, v in data['nodes'].items()
                  if v.get('status') in status_set}
+        unfinished_only = False
     else:
         nodes = data['nodes']  # all
+        unfinished_only = not args.all
 
     rev = graph._reverse_adj(graph._adjacency(nodes))
 
@@ -1087,6 +1092,13 @@ def cmd_list(args):
         if wanted:
             result = [e for e in result if _in_tag_scope(e, wanted)]
 
+    # What the default keeps back, counted here: after the filters above, so the line names the rows
+    # this very call would have shown. Every row not yet finished stays; `completed` history goes.
+    hidden = 0
+    if unfinished_only:
+        hidden = sum(1 for e in result if e['status'] == 'completed')
+        result = [e for e in result if e['status'] != 'completed']
+
     # Eisenhower matrix: importance first, then urgency.
     # Completed and blocked nodes have no scores → sort to bottom (0, 0). Blocked must
     # sink: sw-route's global scan is `list --limit N`, so a blocked node left with real
@@ -1098,6 +1110,10 @@ def cmd_list(args):
         result = result[:args.limit]
 
     print(json.dumps(result, ensure_ascii=False))
+    if hidden:
+        # One line on the other stream: stdout stays the array every caller parses.
+        print(f'({hidden} completed node(s) hidden; pass --all or --status completed, or run '
+              f'search, to see them)', file=sys.stderr)
 
 
 def cmd_info(args):
@@ -1481,6 +1497,10 @@ def _build_parser() -> argparse.ArgumentParser:
     p.add_argument('--status', nargs='+', metavar='{todo,shelved,completed}',
                    choices=VALID_STATUSES,
                    help='Filter by status(es): --status todo shelved completed')
+    p.add_argument('--all', '-a', action='store_true',
+                   help='Include completed nodes; without it the listing is the unfinished graph '
+                        '(todo, shelved). An explicit --status names its own answer and outranks '
+                        'both')
     p.add_argument('--verbose', '-v', action='store_true',
                    help='Show dependencies and dependents')
     p.add_argument('--limit', '-n', type=int, default=0,

@@ -460,6 +460,105 @@ class TestTheNodeTimestamp(ProjectCase):
                                      f'source {clock.ISO_FMT!r} does not recognize {value!r}')
 
 
+class TestTheDefaultListing(ProjectCase):
+    """`list` opens on the unfinished graph: `completed` nodes are history, the count the default
+    keeps back rides on stderr, and `--all` or an explicit `--status` puts the history back.
+
+    stdout stays the one-line JSON array every caller parses -- a note printed there would stop it
+    being that array, so the count goes out on the other stream.
+    """
+
+    DELIVERED = 'dddddddd-4444-4444-8444-444444444444'
+    DELIVERED_TAGGED = 'eeeeeeee-5555-4555-8555-555555555555'
+
+    def setUp(self):
+        super().setUp()
+        self.write_graph({
+            A: {'title': 'an open node', 'status': 'todo', 'dependencies': []},
+            B: {'title': 'an open tagged node', 'status': 'todo', 'dependencies': [],
+                'tags': ['coding']},
+            OTHER: {'title': 'a parked node', 'status': 'shelved', 'dependencies': []},
+            self.DELIVERED: {'title': 'a delivered node', 'status': 'completed',
+                             'dependencies': []},
+            self.DELIVERED_TAGGED: {'title': 'a delivered tagged node', 'status': 'completed',
+                                    'dependencies': [], 'tags': ['writing']},
+        })
+
+    def listed(self, *argv):
+        """The rows one `list` line answers (as ids), and its stderr."""
+        code, out, err = run(self.root, 'list', *argv)
+        self.assertEqual(0, code, err or out)
+        return {e['id'] for e in json.loads(out)}, err
+
+    def test_the_default_lists_the_unfinished_graph_and_names_the_count_on_stderr(self):
+        ids, err = self.listed()
+
+        self.assertEqual({A, B, OTHER}, ids)
+        self.assertIn('2 completed node(s) hidden', err)
+        self.assertNotIn('hidden', run(self.root, 'list')[1], 'the note belongs on the other stream')
+
+    def test_all_and_a_put_the_history_back_without_a_note(self):
+        for flag in ('--all', '-a'):
+            with self.subTest(flag=flag):
+                ids, err = self.listed(flag)
+                self.assertEqual({A, B, OTHER, self.DELIVERED, self.DELIVERED_TAGGED}, ids)
+                self.assertEqual('', err)
+
+    def test_an_explicit_status_names_its_own_answer_and_outranks_both(self):
+        ids, err = self.listed('--status', 'completed')
+        self.assertEqual({self.DELIVERED, self.DELIVERED_TAGGED}, ids)
+        self.assertEqual('', err)
+
+        ids, err = self.listed('--status', 'todo', 'shelved', 'completed')
+        self.assertEqual({A, B, OTHER, self.DELIVERED, self.DELIVERED_TAGGED}, ids)
+        self.assertEqual('', err)
+
+        # Standing --all aside too: the named statuses are what is listed.
+        ids, _ = self.listed('--all', '--status', 'shelved')
+        self.assertEqual({OTHER}, ids)
+
+    def test_a_limit_counts_the_rows_this_line_shows_not_the_history_behind_them(self):
+        """The stored rows are three unfinished and two delivered: a limit of four fits the whole
+        unfinished set, so a delivered row never takes a slot."""
+        ids, err = self.listed('--limit', '4')
+
+        self.assertEqual({A, B, OTHER}, ids)
+        self.assertIn('2 completed node(s) hidden', err)
+
+    def test_a_ready_scan_carries_no_note(self):
+        """Nothing ready can be completed, so a `--ready` line has nothing to keep back."""
+        ids, err = self.listed('--ready')
+
+        self.assertEqual({A, B}, ids)
+        self.assertEqual('', err)
+
+    def test_verbose_rows_grow_their_edges_and_hide_the_same_way(self):
+        code, out, err = run(self.root, 'list', '--verbose')
+        self.assertEqual(0, code, err or out)
+        rows = json.loads(out)
+
+        self.assertEqual({A, B, OTHER}, {r['id'] for r in rows})
+        for row in rows:
+            self.assertIn('deps', row)
+            self.assertIn('dependents', row)
+        self.assertIn('2 completed node(s) hidden', err)
+
+    def test_a_tag_filter_counts_what_that_range_would_have_shown(self):
+        """The untagged rows stay in every range, the coding one does not enter this one, and both
+        delivered rows do -- one untagged, one tagged writing -- so both are what is kept back."""
+        ids, err = self.listed('--tags', 'writing')
+
+        self.assertEqual({A, OTHER}, ids)
+        self.assertIn('2 completed node(s) hidden', err)
+
+    def test_the_page_reads_the_default_out(self):
+        code, out, err = run(self.root, 'list', '--help')
+
+        self.assertEqual(0, code, err or out)
+        self.assertIn('--all', out)
+        self.assertIn('unfinished graph', out)
+
+
 class TestTheModuleBindsNothingAtImport(ProjectCase):
     """The path is the caller's word: importing this file binds no project."""
 
@@ -474,8 +573,8 @@ class TestTheModuleBindsNothingAtImport(ProjectCase):
         err = io.StringIO()
 
         with contextlib.redirect_stderr(err), self.assertRaises(SystemExit) as caught:
-            mod.cmd_list(mod.argparse.Namespace(status=None, ready=False, verbose=False,
-                                                limit=0, tags=None))
+            mod.cmd_list(mod.argparse.Namespace(status=None, ready=False, all=False,
+                                                verbose=False, limit=0, tags=None))
 
         self.assertEqual(1, caught.exception.code)
         self.assertIn('configure', err.getvalue())
@@ -495,8 +594,8 @@ class TestTheModuleBindsNothingAtImport(ProjectCase):
         mod.configure(other)
         out = io.StringIO()
         with contextlib.redirect_stdout(out):
-            mod.cmd_list(mod.argparse.Namespace(status=None, ready=False, verbose=False,
-                                                limit=0, tags=None))
+            mod.cmd_list(mod.argparse.Namespace(status=None, ready=False, all=False,
+                                                verbose=False, limit=0, tags=None))
 
         listed = json.loads(out.getvalue())
         self.assertEqual([A], [e['id'] for e in listed])

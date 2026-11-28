@@ -143,7 +143,8 @@ def _rank_ready_nodes(project: Path, exclude=None, exclude_many=(), assume_compl
     try:
         # This call goes through the seam (`seam.capture`): **a child process has this one road**, and
         # patching the entry's `_capture` / `_run` as documented stops it. It sits after the ready
-        # set: first work it out, then ask for the ranking.
+        # set: first work it out, then ask for the ranking. The listing opens on the unfinished
+        # graph, and every node the ready set can hold is in it, so no row the pick ranks is missing.
         out = seam.capture(seam.dag('list', '-n', '0'), project)
     except RuntimeError:
         # The ranking is a bonus: when dag-manage cannot answer (timeout, non-zero exit, will not

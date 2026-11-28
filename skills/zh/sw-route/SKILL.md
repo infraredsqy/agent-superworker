@@ -38,7 +38,7 @@ disable-model-invocation: true
 2. 读项目 `docs/` 与相关规格文档。
 3. **读取用户指令清单**：运行 `sw instruction list`（若当前工作目录可能不在项目根，显式加 `--project <项目根绝对路径>`），获取当前生效的全局与 cycle 约束并全程遵守，不要猜测。
 4. **建图或改图时**（纯查图跳过），用 `sw config get test_tier` 查看测试档（`full` / `minimal`，默认 `full`）。若该项目尚未配置且本次需要 `minimal`，只问一次并给出建议（demo/快速原型 → `minimal`，长期维护产品 → `full`），由用户拍板后执行 `sw config set test_tier minimal` 写入 `.superworker/config.json`。两档定义见 [`../sw-conduct/SKILL.md`](../sw-conduct/SKILL.md) 的「测试档与验证」。**禁止把配置写入项目根的 `AGENTS.md` / `CLAUDE.md`**；`worktree_mode` 同理，走 `sw config set worktree_mode`。
-5. 读图与 cycle 状态：先调用 `sw dag --help` 确认命令集，再用 `sw dag list` 看图骨架（或针对具体功能用 `sw dag search` 检索；Windows 下正则含 `|` 时改调 `python -X utf8 <checkout>/tools/bin/sw.py dag search ...`），命中节点后用 `sw dag info` 查看详情与直接依赖，需要时按路径读 `spec.md`。同时执行 `sw cycle list` 和 `sw cycle current`，确认当前活跃的 cycle 及其 `tags` 覆盖范围。
+5. 读图与 cycle 状态：先调用 `sw dag --help` 确认命令集，再用 `sw dag list` 看图骨架（默认只列未完成节点，`completed` 历史不在其中——确实要看历史时加 `--all` 或 `--status completed`；或针对具体功能用 `sw dag search` 检索；Windows 下正则含 `|` 时改调 `python -X utf8 <checkout>/tools/bin/sw.py dag search ...`），命中节点后用 `sw dag info` 查看详情与直接依赖，需要时按路径读 `spec.md`。同时执行 `sw cycle list` 和 `sw cycle current`，确认当前活跃的 cycle 及其 `tags` 覆盖范围。
 
 ### 第二步：退一步，对齐要什么
 
@@ -126,7 +126,7 @@ disable-model-invocation: true
 
 ## 查询模式
 
-查询图结构、就绪状态或节点详情时，使用 `sw dag` 查询命令（`sw dag list` 默认按 urgency×importance 排序、`completed` 沉底；定位节点优先 `sw dag search`，看详情用 `sw dag info`，看内容再读 `spec.md`）。提炼关键信息作答，不要直接 dump 原始 JSON。
+查询图结构、就绪状态或节点详情时，使用 `sw dag` 查询命令（`sw dag list` 按 urgency×importance 排序未完成节点、不列 `completed` 历史——看历史用 `--all` 或 `--status completed`；定位节点优先 `sw dag search`，看详情用 `sw dag info`，看内容再读 `spec.md`）。提炼关键信息作答，不要直接 dump 原始 JSON。
 
 ## 边界
 

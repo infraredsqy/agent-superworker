@@ -38,7 +38,7 @@ Write in a crisp, professional specification register rather than prose. Choose 
 2. Read active project constraints explicitly via `sw instruction list` (pass `--project <abs project root>` if your cwd might not be the project root); follow every returned instruction rather than guessing.
 3. Read the project's `docs/` and relevant specifications.
 4. **When creating or modifying the graph** (skip for pure queries), check `sw config get test_tier` (`full` / `minimal`, default `full`). If unset on this project and this run needs `minimal`, ask once with a recommendation (demo/prototype → `minimal`; long-term product → `full`), then write the user's decision with `sw config set test_tier minimal` into `.superworker/config.json`. See "Test Tier and Verification" in [`../sw-conduct/SKILL.md`](../sw-conduct/SKILL.md). **Never write settings into root `AGENTS.md` or `CLAUDE.md`**; `worktree_mode` works the same way via `sw config set worktree_mode`.
-5. Read the DAG and cycles: run `sw dag --help` to confirm commands, then `sw dag list` for the skeleton (or `sw dag search` for a specific feature; on Windows, invoke `python -X utf8 <checkout>/tools/bin/sw.py` if your regex carries `|`, since the `.cmd` shim strips `|`). For matching nodes, inspect `sw dag info` and direct dependencies, and read `spec.md` by path if needed. Run `sw cycle list` and `sw cycle current` to see running/waiting cycles and their `tags` coverage.
+5. Read the DAG and cycles: run `sw dag --help` to confirm commands, then `sw dag list` for the skeleton—it lists the unfinished nodes only (`--all` or `--status completed` adds the `completed` history back when that history is what you are reading), or `sw dag search` for a specific feature; on Windows, invoke `python -X utf8 <checkout>/tools/bin/sw.py` if your regex carries `|`, since the `.cmd` shim strips `|`. For matching nodes, inspect `sw dag info` and direct dependencies, and read `spec.md` by path if needed. Run `sw cycle list` and `sw cycle current` to see running/waiting cycles and their `tags` coverage.
 
 ### Step 2: Step Back and Align
 
@@ -126,7 +126,7 @@ Commits (up to two, as applicable):
 
 ## Query Mode
 
-Use `sw dag` query commands (`sw dag list` sorts by urgency×importance with `completed` at the bottom; prefer `sw dag search` to locate nodes, `sw dag info` for details, and read `spec.md` when judging content). Summarize key findings; never dump raw JSON.
+Use `sw dag` query commands (`sw dag list` sorts the unfinished nodes by urgency×importance and leaves the `completed` history out—`--all` or `--status completed` reads that history; prefer `sw dag search` to locate nodes, `sw dag info` for details, and read `spec.md` when judging content). Summarize key findings; never dump raw JSON.
 
 ## Boundaries
 

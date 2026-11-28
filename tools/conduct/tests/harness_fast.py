@@ -304,6 +304,8 @@ class InProcessDagManage:
                  '--tags': ('tags', True, None)}),
         'list': ((), {'--ready': ('ready', False, False),
                       '--status': ('status', True, None),
+                      '--all': ('all', False, False),
+                      '-a': ('all', False, False),
                       '--verbose': ('verbose', False, False),
                       '-v': ('verbose', False, False),
                       '--limit': ('limit', True, 0),

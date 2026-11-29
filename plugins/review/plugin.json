@@ -1,0 +1,19 @@
+{
+  "name": "review",
+  "summary": "a drained line inserts an acceptance-review node, so the delivered work is judged before the line archives",
+  "enable_knob": "review_auto",
+  "timing": "cycle_drain",
+  "action": "insert",
+  "knobs": {
+    "review_auto": {
+      "kind": "switch",
+      "default": "on",
+      "summary": "whether a drained line inserts an acceptance-review node (a `none` line stays silent unless the line itself states this knob on)"
+    },
+    "max_review_rounds": {
+      "kind": "integer",
+      "default": null,
+      "summary": "how many acceptance-review rounds a line may run: the last one may add no node (pass and archive, or report and shelve for a person); unset or 0 = no ceiling"
+    }
+  }
+}

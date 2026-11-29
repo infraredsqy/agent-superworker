@@ -120,7 +120,7 @@ class TestMigrate(unittest.TestCase):
         state = (record / 'state.json').read_bytes()
         self.assertNotIn(b'\r', state, 'a record still carries the 0.1.x separator')
         attributes = (record / '.gitattributes').read_text(encoding='utf-8')
-        self.assertIn('ideas.json merge=superworker', attributes)
+        self.assertIn('*.json merge=superworker', attributes)
         self.assertNotIn('merge=pf', attributes)
         self.assertIn('superworker ledger three-way merge',
                       attributes + git(self.root, 'config', '--get', 'merge.superworker.name').stdout)

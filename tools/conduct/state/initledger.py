@@ -11,7 +11,8 @@ What init writes -- one table (`LAYOUT_FILES`), and everything below derives fro
                                   that ignored: the committed kind needs it out of the project's
                                   history, the own-repo kind needs it out of the ledger's own.
     .superworker/.gitattributes   no EOL conversion on the record files, and the entry-wise merge for
-                                  the four that must not be merged line by line
+                                  the records that must not be merged line by line (one `*.json`
+                                  pattern: a record a plugin keeps needs no edit here)
     .superworker/AGENTS.md        how this directory is to be used. The tool owns it, not the host:
                                   every project that runs sw gets the same discipline, on any harness
     .superworker/config.json      the empty object, and only when the file is absent: a person edits
@@ -54,18 +55,19 @@ temp/
 """
 
 #: The patterns are relative to `.superworker/`, so the same file is right in both modes: the committed
-#: kind governs `<project>/.superworker/…`, and the own-repo kind governs that repository's root.
+#: kind governs `<project>/.superworker/…`, and the own-repo kind governs that repository's root. The
+#: one `*.json` pattern covers every record that must not be merged line by line -- the core's own and
+#: whatever an installed plugin keeps: a plugin record needs no edit here, and the driver knows it by
+#: its shape (`ledger_merge/generic.py`), never by a name.
 GITATTRIBUTES_BODY = """\
 # The line endings of these files are ours: every record is written with LF, and no machine's
 # core.autocrlf has any business rewriting that.
 ** -text
 
 # Records merge entry-wise, not line by line; the driver lives in tools/conduct/ledger-merge.py,
-# and the command is registered in each machine's git config (sw register).
-ideas.json merge=superworker
-state.json merge=superworker
-instructions.json merge=superworker
-signals/** merge=superworker
+# and the command is registered in each machine's git config (sw register). One pattern for every
+# record, core or plugin -- the driver reads which record a file is off its shape.
+*.json merge=superworker
 """
 
 #: `.superworker/`'s own usage note, written by `init` and carried with the project: everyone who runs

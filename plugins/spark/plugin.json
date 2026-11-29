@@ -1,0 +1,16 @@
+{
+  "name": "spark",
+  "summary": "a spark pool: ideas parked outside the graph, promoted into it by hand",
+  "commands": {
+    "spark": {
+      "summary": "the spark pool",
+      "keep_name": false
+    }
+  },
+  "files": [
+    "tools/__init__.py",
+    "tools/commands.py",
+    "tools/storage.py",
+    "tools/surface.py"
+  ]
+}

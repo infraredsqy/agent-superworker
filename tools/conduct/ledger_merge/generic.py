@@ -22,6 +22,12 @@ KIND_IDEAS = 'ideas'
 KIND_STATE = 'state'
 KIND_INSTRUCTIONS = 'instructions'
 KIND_SIGNAL = 'signal'
+#: The one kind that names no record: a record the driver has never heard of, recognised by the one
+#: shape it can merge without knowing whose it is -- one collection key, every entry carrying its
+#: own `id` -- and joined on that id (see `entries.py`). The word is also the merge strategy a
+#: plugin's declaration may state beside its record; driver and declaration read one rule from two
+#: sides, and neither spells a plugin's name.
+KIND_BY_ENTRY = 'by-entry'
 
 #: What the driver exits with: merged, a human has to decide, or a usage/read error.
 EXIT_OK = 0
@@ -70,7 +76,14 @@ def _kind_from_shape(*sides) -> str | None:
 
     Under git there often is not: `%O`/`%A`/`%B` are `.merge_file_XXXXXXXX`. The three collections
     are unmistakable (their key IS the kind), and a ticket is the one record that carries a `status`
-    with no collection under it. Anything else is refused rather than guessed at.
+    with no collection under it. The last reading is the anonymous one, and it is asked across the
+    three sides together (`_entry_shape_of`): the sides have to name the same collection key, since
+    two names would make the driver pick one side's spelling and carry the other side's table over.
+    Everything else is refused rather than guessed at.
+
+    The tables are asked first -- a collection key is a stronger signature than a ticket's own shape,
+    and both beat the anonymous fallback, which is asked last of all: a shape somebody else's own row
+    recognises is never merged as an anonymous table.
     """
     for data in sides:
         if isinstance(data, dict):
@@ -81,6 +94,8 @@ def _kind_from_shape(*sides) -> str | None:
         if isinstance(data, dict) and data.get('status') and (
                 'timestamp' in data or 'outputs' in data):
             return KIND_SIGNAL
+    if len(sides) == 3 and _entry_shape_of(sides[0], sides[1], sides[2]).key is not None:
+        return KIND_BY_ENTRY
     return None
 
 
@@ -126,6 +141,8 @@ def _label(kind: str, key) -> str:
         return f'cycle {key!r}'
     if kind == KIND_INSTRUCTIONS:
         return f'instruction {key}'
+    if kind == KIND_BY_ENTRY:
+        return f'entry {str(key)[:8]}'
     return 'note'
 
 
@@ -333,3 +350,81 @@ def _merge_collection(label, key, base, ours, theirs, rep, *, resolve_entry, ind
     if after is not None:
         after(merged, ours, theirs, rep)
     return merged
+
+
+# ═══════════════════════════════════════════════════════════════════════════════
+#  The anonymous shape: one collection key, every entry carrying its own `id`
+# ═══════════════════════════════════════════════════════════════════════════════
+
+def _entry_table_key(data) -> str | None:
+    """The one collection key of a record the named kinds do not recognise, or `None` when its shape
+    is not the one this driver merges anonymously.
+
+    The shape: a JSON object with one key holding a collection of entries, and every entry carrying
+    its own `id` (a non-empty string). Either spelling of a collection is this shape -- a list of
+    entries, or a table keyed by the id that each entry repeats under it. That is as far as the
+    driver can see: which table it is, what an entry means and whether a missing entry was deleted
+    are all things only the record's owner knows, and this rule asks about none of them.
+
+    One collection does not read as this shape when its table key is not the `id` its entry carries:
+    the file then names one row twice and differently, and the driver cannot tell which of the two
+    its owner addresses rows by. Two collections do not read as this shape either (which table would
+    the record be?), and neither does an empty one (nothing in the file says what it is): the driver
+    refuses those, it does not guess.
+    """
+    if not isinstance(data, dict):
+        return None
+    found = None
+    for key, value in data.items():
+        if not _is_entry_table(value):
+            continue
+        if found is not None:
+            return None
+        found = key
+    return found
+
+
+def _entry_id_of(entry) -> str | None:
+    """The `id` one entry carries (a non-empty string), or `None` when it carries none this driver
+    could join on."""
+    if not isinstance(entry, dict):
+        return None
+    entry_id = entry.get('id')
+    return entry_id if isinstance(entry_id, str) and entry_id else None
+
+
+def _is_entry_table(value) -> bool:
+    """Whether one field is a collection of entries that each carry their own `id`: a list, or a
+    table keyed by that id. A table key repeats the entry's own `id`, so the two are one identity
+    said twice; when they disagree the file states two identities for one row, and keying the merged
+    result by the entry's `id` would rename a row of a record the driver does not own -- that shape
+    is refused with the rest."""
+    if isinstance(value, list):
+        return bool(value) and all(_entry_id_of(entry) is not None for entry in value)
+    if not isinstance(value, dict):
+        return False
+    rows = list(value.items())
+    return bool(rows) and all(_entry_id_of(entry) == key for key, entry in rows)
+
+
+class _EntryShape:
+    """The collection key the three sides of one merge agree on, and what each of them named on its
+    own (`None`: that side gives no single collection)."""
+
+    __slots__ = ('key', 'base', 'ours', 'theirs')
+
+    def __init__(self, base, ours, theirs):
+        self.base = _entry_table_key(base)
+        self.ours = _entry_table_key(ours)
+        self.theirs = _entry_table_key(theirs)
+        named = {name for name in (self.base, self.ours, self.theirs) if name is not None}
+        self.key = named.pop() if len(named) == 1 else None
+
+
+def _entry_shape_of(base, ours, theirs) -> _EntryShape:
+    """Read the anonymous shape across the three sides. `entry_table_key` reads one side, and one
+    side is not enough once the three disagree: a file where this side's table is one name and the
+    other side's is another states two identities for one record, and there is no basis for picking
+    either name -- a disagreement is not a merge at all, and it reads as a shape the driver does not
+    recognise."""
+    return _EntryShape(base, ours, theirs)

@@ -8,6 +8,8 @@ behind it is here. The layers:
     state.py          `.superworker/state.json` -- the cycles
     instructions.py   `.superworker/instructions.json` -- the standing instructions
     signal.py         a node's ticket under `.superworker/signals/<cycle>/<node>.json`
+    entries.py        any record no engine names, merged by the shape it carries (one collection of
+                      id-carrying entries): the by-entry rule a plugin record arrives with
 
 The two tools it leans on, each by the same rule -- the sibling directory of the shipped tree, or the
 tool's own variable for a review draft or a drill copy that points at the real tool:
@@ -21,8 +23,8 @@ Under git, `<ours>` is NOT the worktree file: for a content merge git materializ
 its own temp files (`.merge_file_XXXXXXXX`) and copies `<ours>` into place afterwards. So the driver
 is told which ledger it is looking at by git's `%P`, the path in the repo, and the recommended
 `merge.superworker.driver` command passes it as the fourth argument. Name first (`%P`, then `<ours>`/`<theirs>`
-/`<base>` for a hand-run), shape second (a `nodes` / `cycles` / `instructions` key, else a ticket), and
-a file that is neither is refused with exit 2.
+/`<base>` for a hand-run), shape second (a `nodes` / `cycles` / `instructions` key, else a ticket,
+else the anonymous id-carrying table), and a file that is neither is refused with exit 2.
 
 Why a driver at all
 -------------------
@@ -45,6 +47,10 @@ One record per entry, and what identifies it
     .superworker/instructions.json   instructions[]   key: `id`
                             removed[]        key: `id` -- the trace a removal leaves (id + moment)
     .superworker/signals/<cyc>/<node>.json            the file IS one record: one node's ticket
+    any record an engine does not name                one collection whose entries each carry their
+                                                      own `id` -- merged by that shape (`entries.py`),
+                                                      deletions left alone: the driver has no
+                                                      owner's vocabulary to see one
 
 Every rule below runs ONLY when both sides changed a field to different values; `ours == base` takes
 theirs, `theirs == base` takes ours, and a field only one side touched is not a question at all.
@@ -142,9 +148,10 @@ import importlib.util
 import sys
 from pathlib import Path
 
-from . import generic, ideas, instructions, signal, state
-from .generic import (EXIT_CONFLICT, EXIT_OK, EXIT_USAGE, KIND_IDEAS, KIND_INSTRUCTIONS,
-                      KIND_STATE, Report, _kind_from_shape, _kind_of)
+from . import entries, generic, ideas, instructions, signal, state
+from .generic import (EXIT_CONFLICT, EXIT_OK, EXIT_USAGE, KIND_BY_ENTRY, KIND_IDEAS,
+                      KIND_INSTRUCTIONS, KIND_STATE, Report, _entry_shape_of, _kind_from_shape,
+                      _kind_of)
 
 HERE = Path(__file__).resolve().parent.parent   # the conduct tool directory
 
@@ -267,9 +274,14 @@ def _owner_bytes(kind: str, data) -> bytes:
     `ideas.json` is dag-manage's file and `state.json` / `instructions.json` / a ticket are the
     store's, so each is asked for its own record's bytes. Spelling either format out here instead
     would be a second copy of a writer: one byte of drift and every merge would look like a change.
+    The one exception is the anonymous kind (`KIND_BY_ENTRY`): its owner is a plugin folder the
+    driver names nothing of, so the merged record lands in the shared jsonio's own spelling -- the
+    one writer every record here goes through, this driver included.
     """
     if kind == KIND_IDEAS:
         return dag_manage().ideas_bytes(data)
+    if kind == KIND_BY_ENTRY:
+        return _loader().load_shared('jsonio').json_bytes(data)
     return store().record_bytes(data)
 
 
@@ -279,6 +291,8 @@ def _owner_write(kind: str, path: Path, payload: bytes) -> None:
     The landing primitive is `tools/shared/jsonio.py` in the OWNER's tree, not this module's:
     `DSH_CONDUCT_STATE_DIR` / `DSH_CONDUCT_DAG_MANAGE` can point a draft copy at another tree, and a
     file judged by one tree's format and written by another's writer is two answers to one question.
+    The anonymous kind rides the same jsonio in this tree (its writer holds the project's ledger
+    lock, which this write shares -- see `_write`).
     """
     if kind == KIND_IDEAS:
         dag_manage().write_ideas_bytes(path, payload)
@@ -297,6 +311,8 @@ def _merge(kind, base, ours, theirs, rep, ours_path, theirs_path):
         return state.merge_state(base, ours, theirs, rep)
     if kind == KIND_INSTRUCTIONS:
         return instructions.merge_instructions(base, ours, theirs, rep)
+    if kind == KIND_BY_ENTRY:
+        return entries.merge_by_entry(base, ours, theirs, rep)
     return signal.merge_signal(base, ours, theirs, rep, ours_path, theirs_path)
 
 
@@ -331,7 +347,7 @@ def run(args) -> int:
         kind = _kind_from_shape(ours, theirs, base)
     if kind is None:
         print(f'ledger-merge: by name ({args.path or args.ours}) this is not a ledger file this '
-              f'driver handles, and by its content it is none of the four records -- not touching it',
+              f'driver handles, and by its content it is none of the records it knows -- not touching it',
               file=sys.stderr)
         return EXIT_USAGE
 
@@ -358,6 +374,24 @@ def run(args) -> int:
             print(f'ledger-merge [{rep.path}]: base is not a JSON object; wrong shape, nothing written',
                   file=sys.stderr)
             return EXIT_USAGE
+        if kind == KIND_BY_ENTRY:
+            # The anonymous shape is one collection key, and the sides of a merge have to name that
+            # same key: a side whose table is one name in a file whose other side calls it another
+            # states two identities for one record, and neither name can be picked -- this one's
+            # name would carry the other side's whole table over as an ordinary field and leave a
+            # record the driver no longer recognises; the other's would drop this side's entries.
+            shape = _entry_shape_of(base, ours, theirs)
+
+            def says(side, key):
+                return f'{side} names no single collection' if key is None \
+                    else f'{side} names "{key}"'
+
+            if shape.key is None:
+                print(f'ledger-merge [{rep.path}]: the sides do not name one collection -- '
+                      f'{says("base", shape.base)}, {says("ours", shape.ours)}, '
+                      f'{says("theirs", shape.theirs)}: a record that gives its table two names is '
+                      'not the shape this driver merges, so not a byte is written', file=sys.stderr)
+                return EXIT_USAGE
         merged = _merge(kind, base, ours, theirs, rep, str(ours_path), str(theirs_path))
 
     if args.dry_run:
@@ -410,10 +444,10 @@ __all__ = [
     '_kind_of', '_kind_from_shape',
 
     # the layers themselves, for a caller that wants one engine alone
-    'generic', 'ideas', 'state', 'instructions', 'signal',
+    'generic', 'entries', 'ideas', 'state', 'instructions', 'signal',
 ]
 
-_LAYERS = (generic, ideas, state, instructions, signal)
+_LAYERS = (generic, entries, ideas, state, instructions, signal)
 
 for _name in __all__:
     if _name in globals():

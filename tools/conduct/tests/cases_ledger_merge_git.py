@@ -32,13 +32,13 @@ from harness import GIT, _decode, git, init_markers  # noqa: E402
 
 __all__ = ['TestGitEndToEnd']
 
-#: What the driver is wired to in `.gitattributes` -- the block the report hands over verbatim.
+#: What the driver is wired to in `.gitattributes` -- the block the report hands over verbatim. One
+#: `*.json` pattern for every record, the same line `init` writes: a plugin's record needs no edit
+#: here.
 GITATTRIBUTES = (
-    '.superworker/ideas.json        merge=superworker\n'
-    '.superworker/state.json        merge=superworker\n'
-    '.superworker/instructions.json merge=superworker\n'
-    '.superworker/signals/**        merge=superworker\n'
-    '.superworker/**                -text\n'
+    '.superworker/**           -text\n'
+    '.superworker/*.json        merge=superworker\n'
+    '.superworker/signals/**    merge=superworker\n'
 )
 
 
@@ -73,7 +73,7 @@ class TestGitEndToEnd(unittest.TestCase):
 
     def test_the_attributes_point_every_ledger_at_this_driver(self):
         ledgers = ('.superworker/ideas.json', '.superworker/state.json', '.superworker/instructions.json',
-                   '.superworker/signals/cyc/aaaa1111.json')
+                   '.superworker/signals/cyc/aaaa1111.json', '.superworker/sparks.json')
         out = git(self.repo, 'check-attr', 'merge', *ledgers).stdout
         for ledger in ledgers:
             with self.subTest(ledger=ledger):
@@ -165,6 +165,34 @@ class TestGitEndToEnd(unittest.TestCase):
         merged = _decode(self.repo / '.superworker/ideas.json')
         self.assertEqual({NODE1, NODE3}, set(merged['nodes']))           # plugin's node survived
         self.assertEqual('completed', merged['nodes'][NODE1]['status'])   # main's edit survived
+
+    def test_a_plugin_record_merges_by_entry_through_real_git(self):
+        """A record a plugin owns -- which the driver names by its shape, never by a name it carries
+        -- merges through a real `git merge`: an entry one branch parked comes back, an entry both
+        branches touched field by field, and the merged bytes land through the shared writer."""
+        shared = {'id': 'on-both', 'title': 'the shared one', 'status': 'open',
+                  'promoted_to': None, 'created_at': '2026-01-02T00:00:00Z'}
+        self.write('.superworker/sparks.json', {'version': 1, 'sparks': {shared['id']: dict(shared)}},
+                   sort_keys=True)
+        self.commit('ledger base', first=True)
+
+        git(self.repo, 'checkout', '-b', 'plugin')
+        parked = {'id': 'kept-on-theirs', 'title': 'parked over there', 'status': 'open',
+                  'promoted_to': None, 'created_at': '2026-01-03T00:00:00Z'}
+        promoted = {**shared, 'status': 'promoted', 'promoted_to': '0180-node-on-plugin'}
+        self.write('.superworker/sparks.json',
+                   {'version': 1, 'sparks': {shared['id']: promoted, parked['id']: parked}},
+                   sort_keys=True)
+        self.commit('plugin: parks a spark, promotes another')
+
+        proc = git(self.repo, 'merge', 'plugin', '--no-edit', check=False)
+
+        self.assertEqual(0, proc.returncode, f'{proc.stdout}\n{proc.stderr}')
+        self.assertNotIn('CONFLICT', proc.stdout + proc.stderr)
+        merged = _decode(self.repo / '.superworker/sparks.json')['sparks']
+        self.assertEqual({shared['id'], parked['id']}, set(merged))
+        self.assertEqual('0180-node-on-plugin', merged[shared['id']]['promoted_to'])
+        self.assertFalse((self.repo / '.superworker/sparks.json').read_bytes().endswith(b'\n'))
 
     def test_a_rebase_conflict_tells_the_user_how_to_get_out(self):
         """The escape hatch, pinned as documentation: `--continue` after fixing, `--abort` to back out.

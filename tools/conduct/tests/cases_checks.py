@@ -126,7 +126,8 @@ class TestTheValidator(Base):
         """
         registry = pipeline.registry()
         declared = {(plugin['decl']['timing'], plugin['decl']['action'])
-                    for plugin in registry.load_all() if isinstance(plugin.get('decl'), dict)}
+                    for plugin in registry.load_all() if isinstance(plugin.get('decl'), dict)
+                    if 'timing' in plugin['decl'] or 'action' in plugin['decl']}
         self.assertTrue(declared <= set(registry.CELLS), declared - set(registry.CELLS))
         skills = registry.skills()
         for method in registry.methods():

@@ -2,9 +2,10 @@
 
 A plugin is a folder under `plugins/` with two files in it: a declaration (`plugin.json`) and an
 implementation (`impl.py`). The core knows the **kinds** only -- four knob kinds, three timings
-(`close` / `pick` / `dispatch`), two actions (`insert` / `block`) -- and every name comes from a
-declaration, merged and de-duplicated by the registry (`plugin_registry.py`, loaded here by path);
-the method a metric names points at a skill in the plugin's own folder, which this module never reads.
+(`close` / `cycle_drain` / `dispatch`), two actions (`insert` / `block`), and the line kinds a
+declaration's `applies_to` may name -- and every name comes from a declaration, merged and
+de-duplicated by the registry (`plugin_registry.py`, loaded here by path); the method a metric
+names points at a skill in the plugin's own folder, which this module never reads.
 
 Two questions are asked of a folder, and this module is the one place they are asked:
 
@@ -21,19 +22,25 @@ the doctor (`sw doctor`) is where it is reported -- the same split as everywhere
 the write side is loud about what it can prove at the moment it happens, and the runtime never
 guesses.
 
+**Two gates stand in front of every door.** `enable_knob` is enforced here, for every plugin
+alike: a switch that resolves to `off` skips that plugin at that timing, whatever its
+implementation would have said -- turning a plugin off is a word knob on the resolution chain
+(node -> line -> project -> global -> factory default), so it needs no second mechanism and the
+plugin itself does not have to know it can be turned off. Beside it stands the **type
+subscription**: a declaration with `applies_to` is asked only on a line whose `kind` is one of the
+words it names, and a declaration without the cell is asked on every line (the shape plugins
+carried before the cell existed). A `none` line -- pure execution -- never sees a type-subscribed
+plugin.
+
 **What a plugin may look at is this module's `Context`, and nothing else.** It is handed the cycle,
 the node, the ticket and the graph the caller already read -- never a path to the ledger and never
 `load_dag`, so a plugin cannot read the project behind the pipeline's back. The doors it is given are
 the ones a judgement needs: a knob's effective value (`knob`), a number one of its declared readings
-answers (`reading`: the ticket's, or the one a source it claimed computes for it), the open nodes
-carrying a tag (`nodes_with_tag`), and the two ways to a child process (`capture` / `run`).
+answers (`reading`: the ticket's, or the one a source it claimed computes for it), the still-open
+nodes one identity inserted (`nodes_inserted_by`, the dedupe judgement over the node record's
+`inserted_by` cell), and the two ways to a child process (`capture` / `run`).
 `spec_path` is the sixth, and it is the tree's own layout (which only `nodes.py` spells), handed over
 so a plugin's generated text can name where it will land.
-
-`enable_knob` is enforced here, for every plugin alike: a switch that resolves to `off` skips that
-plugin at that timing, whatever its implementation would have said. Turning a plugin off is a word
-knob on the resolution chain (node -> line -> project -> global -> factory default), so it needs no
-second mechanism and the plugin itself does not have to know it can be turned off.
 """
 
 from __future__ import annotations
@@ -235,19 +242,22 @@ class Context:
         self._numbers[key] = value
         return value
 
-    def nodes_with_tag(self, tag: str) -> list:
-        """The ids of the still-open (`todo`) nodes carrying one tag, sorted.
+    def nodes_inserted_by(self, identity: str) -> list:
+        """The ids of the still-open (`todo`) nodes one identity inserted, sorted.
 
-        "Not settled yet" is `todo`: `completed` means the pass is delivered, and `shelved` is out of
-        play waiting for a human -- neither may block the next insertion, or a human who never
-        revives one would leave the plugin mute forever.
+        The `inserted_by` cell on a node record is the one landing place of a plugin's identity
+        (who asked for this node), and it is what dedupe reads: one identity has one live node at a
+        time, so "is there already one of mine open" is this question. "Not settled yet" is `todo`:
+        `completed` means the pass is delivered, and `shelved` is out of play waiting for a human --
+        neither may block the next insertion, or a human who never revives one would leave the
+        plugin mute forever.
         """
         nodes = (self.dag or {}).get('nodes') or {}
         out = []
         for uid, node in nodes.items():
             if not isinstance(node, dict) or node.get('status') != 'todo':
                 continue
-            if tag in [t for t in (node.get('tags') or []) if isinstance(t, str)]:
+            if node.get('inserted_by') == identity:
                 out.append(uid)
         return sorted(out)
 
@@ -283,6 +293,26 @@ def _enabled(plugin: dict, ctx: Context) -> bool:
         return False
 
 
+def _subscribed_to_line(plugin: dict, ctx: Context) -> bool:
+    """Whether this plugin is subscribed to the line this round runs on: a declaration without
+    `applies_to` subscribes to nothing (asked everywhere, the shape before the cell existed); one
+    with it is asked only when the line's `kind` is one of the words it names.
+
+    A pure-execution line (`kind: none`) asks no type-subscribed plugin, whatever the declaration
+    claims -- the kind is read after the not-subscribed early returns and short-circuits there, so
+    the invariant holds even when a declaration names `none` itself (a hand-edited file, or one
+    written before the declaration check refused it). A shape problem is the doctor's to report;
+    the gate stays tolerant and reads a broken cell as not subscribed.
+    """
+    applies = _decl(plugin).get('applies_to')
+    if not isinstance(applies, list) or not applies:
+        return True
+    kind = store.cycle_kind_of(ctx.cycle)
+    if kind == 'none':
+        return False
+    return kind in applies
+
+
 def _usable_offer(name: str, offer):
     """One answer, normalised to the fields `actions._insertions_due` reads -- or `None`.
 
@@ -298,6 +328,11 @@ def _usable_offer(name: str, offer):
     The steps an insertion action shows are the CORE's words (`actions._insertion_steps`: they carry
     the placeholder only `insertion.py` may spell, so an offer never has to state them). An offer that
     states `steps` anyway is shape-checked here and then not read.
+
+    **The dedupe identity rides with the offer** (`identity`): the node record's `inserted_by` cell
+    carries it once landed, and one identity has one live node at a time -- that cell is the whole of
+    dedupe. The offer's own word wins; absent or blank reads as the plugin's name underneath (the
+    identity only names the node, so a wrong one cannot corrupt anything).
 
     **`why` is the offer's own sentence, and `fields` is its own data.** The first is prose a reader
     sees beside the action, printed as the plugin wrote it -- so a plugin that says nothing about its
@@ -318,14 +353,9 @@ def _usable_offer(name: str, offer):
         warn(name, 'returned an unusable offer',
              '`spec_of` must be a callable that builds the node\'s text')
         return None
-    tags = offer.get('tags')
-    if tags is None:
-        tags = ()
-    if isinstance(tags, str) or not isinstance(tags, (list, tuple)) \
-            or not all(isinstance(tag, str) for tag in tags):
-        warn(name, 'returned an unusable offer',
-             f'`tags` must be a list of strings, got {tags!r}')
-        return None
+    raw_identity = offer.get('identity')
+    identity = (raw_identity.strip() if isinstance(raw_identity, str) and raw_identity.strip()
+                else name)
     fields = offer.get('fields')
     if fields is None:
         fields = {}
@@ -351,24 +381,28 @@ def _usable_offer(name: str, offer):
             or not all(isinstance(step, str) for step in steps):
         warn(name, 'returned an unusable offer', f'`steps` must be a list of strings, got {steps!r}')
         return None
-    return {'plugin': name, 'title': title, 'tags': list(tags), 'spec_of': spec_of,
+    return {'plugin': name, 'title': title, 'identity': identity, 'spec_of': spec_of,
             'fields': dict(fields), 'note': note, 'why': why, 'steps': list(steps)}
 
 
 def insertions(timing: str, ctx: Context) -> list:
     """Every insertion the plugins at this timing want now, in registry order.
 
-    Each answer is the plugin's own: a title, tags, a callable that builds the node's text, and the
-    fields a reader is shown -- checked here (`_usable_offer`) and handed on as the caller's fields.
-    Nothing is inserted here -- the graph edit is `insertion.py`'s, and the caller places it
-    (`actions._insertions_due`, which also contains the text builder's eager run).
+    Each answer is the plugin's own: a title, the dedupe identity, a callable that builds the
+    node's text, and the fields a reader is shown -- checked here (`_usable_offer`) and handed on
+    as the caller's fields. Nothing is inserted here -- the graph edit is `insertion.py`'s, and the
+    caller places it (`actions._insertions_due`, which also contains the text builder's eager run).
+
+    Two gates stand in front of the door: the plugin's switch (`_enabled`), then the type
+    subscription (`_subscribed_to_line`) -- a plugin that declared `applies_to: ["code"]` is not
+    asked on an art line, and no type-subscribed plugin is asked on a `none` line.
     """
     offers = []
     for plugin in _by_timing(timing):
         if _decl(plugin).get('action') != 'insert':
             continue
         name = plugin.get('name') or '?'
-        if not _enabled(plugin, ctx):
+        if not _enabled(plugin, ctx) or not _subscribed_to_line(plugin, ctx):
             continue
         impl = _impl_of(plugin)
         if impl is None or not hasattr(impl, 'offer'):
@@ -393,13 +427,15 @@ def gates(timing: str, ctx: Context) -> list:
 
     Gates combine with **and**: any one saying no is no. A gate that raises is skipped (its own
     failure is not a reason to stop somebody's line), and the reason it carries is prose for a human.
+    The same two gates stand in front of this door as stand in front of an offer's (`_enabled`, then
+    `_subscribed_to_line`).
     """
     reasons = []
     for plugin in _by_timing(timing):
         if _decl(plugin).get('action') != 'block':
             continue
         name = plugin.get('name') or '?'
-        if not _enabled(plugin, ctx):
+        if not _enabled(plugin, ctx) or not _subscribed_to_line(plugin, ctx):
             continue
         impl = _impl_of(plugin)
         if impl is None or not hasattr(impl, 'check'):

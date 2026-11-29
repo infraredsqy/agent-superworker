@@ -4,6 +4,7 @@
   "enable_knob": "test_audit",
   "timing": "close",
   "action": "insert",
+  "applies_to": ["code"],
   "knobs": {
     "test_audit": {
       "kind": "switch",
@@ -26,7 +27,6 @@
   "metrics": {
     "test_seconds": {
       "line": "test_seconds_limit",
-      "tag": "test-audit:test_seconds",
       "method": "sw-test-audit"
     }
   }

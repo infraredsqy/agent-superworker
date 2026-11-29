@@ -600,8 +600,11 @@ def main(argv=None) -> None:
                     '.superworker/meta/launch/<cycle>/<node>/prompt.txt. No bookkeeping and no state '
                     'change -- that is what makes "commit and push first, then dispatch" '
                     'expressible: the next session boots in the same worktree and pulls. '
-                    'DSH_CONDUCT_SPAWN_DRY_RUN=1 makes the call and reports it without opening a '
-                    'session.',
+                    '--dry-run is the rehearsal of this word\'s plugin gate: it asks the same gate '
+                    'the real call asks, then prints what would be opened and opens nothing -- '
+                    'a refused rehearsal exits non-zero without one byte written. The spawn drill '
+                    '(`DSH_CONDUCT_SPAWN_DRY_RUN=1`) is a different switch: it makes the real call '
+                    'answer without opening a session.',
         formatter_class=argparse.RawDescriptionHelpFormatter)
     p_disp.add_argument('id', help='Cycle id')
     p_disp.add_argument('--project', default=None, help='Project root (default: current directory)')
@@ -609,6 +612,9 @@ def main(argv=None) -> None:
     p_disp.add_argument('--spawner', default=None, metavar='KIND|PATH',
                         help='Which spawner opens that session: `dsh`, `zcode`, or a path. '
                              'Default: whichever host this shell runs under.')
+    p_disp.add_argument('--dry-run', action='store_true',
+                        help='Rehearse the dispatch gate and print what would be opened; nothing '
+                             'is opened and nothing is written')
 
     p_init = sub.add_parser(
         'init',

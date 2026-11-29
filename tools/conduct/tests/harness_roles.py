@@ -141,14 +141,6 @@ class Driver:
                     f'settle of {node} reported applied but no state on disk changed: {after}')
         return settled
 
-    def _apply(self, action):
-        """A plan that is a graph edit and nothing else: a pick-time insertion.
-
-        `insert_node` comes back from `plan` as a graph edit with nothing to open (no session, no
-        pin). `advance` carries it out -- and stops the round there, because nothing was opened.
-        """
-        return self._advance(action)
-
     # ── the whole walk ───────────────────────────────────────────────────────
     def step(self):
         """One reading of the line: the action the plan names, before anything is carried out."""
@@ -186,12 +178,6 @@ class Driver:
                 # A `pending` ticket is a red light: the retry pair is the only way forward, and the
                 # note says so. A driver that polled here would spin forever.
                 raise AssertionError(f'stalled on wait: {action}')
-
-            if kind == 'insert_node':
-                # A graph edit and nothing else: `advance` lands it, claims nobody and opens
-                # nothing, and the next round picks the new node up by the usual ranking.
-                self._apply(action)
-                continue
 
             if kind == 'settle':
                 continue

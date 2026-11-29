@@ -244,17 +244,14 @@ ACTIONS = {
                      'opens its session; `advance` is claim, material and session in one word)',
     'open_node':     'the line holds no node and the ranking has one -- `hold <node>` claims it, '
                      'then `dispatch <cycle>` opens it',
-    'insert_node':   'a new node has just been put into the graph: it is created, its spec is '
-                     'written and its edges are wired, and **nothing was opened** -- no session, no '
-                     'prompt file, and the new node is not pinned. Which node runs next is the next '
-                     'step\'s decision (`advance` picks it up by the usual ranking)',
     'stop_pipeline': 'nothing left to do / this line is not in service -- close out and tell the '
                      'user how it ended',
     'wait':          'it is not yet time to act -- read note / close_with, never poll',
     'ask_user':      'the state is ambiguous -- ask a human',
     'no_cycle':      'there is no cycle yet -- opening one takes a human\'s intent',
     'settle':        'one node\'s end, as `plan --after <node>` rehearses it: the step, the graph '
-                     'mark and the close-time seam -- never returned by a forward plan',
+                     'mark, the close-time seam and, on a drained line, the drain seam -- never '
+                     'returned by a forward plan',
 }
 
 

@@ -40,8 +40,8 @@ What this suite is organised around
   7. `TestEndToEnd`: the whole walk through the real CLI, with a dry-run spawn and no session
   8. the extension point: a plugin is a folder -- `TestTheRegistry` (what a declaration merges and
      what a broken one costs), `TestTheDeletedPluginFolder` (the pipeline with none installed),
-     `TestTheDispatchGate` and `TestThePickTiming` (the two timings it acts at), and
-     `TestTheInsertionActionShape` (the one action kind every insertion source shares)
+     `TestTheDispatchGate` and `TestTheDrainTiming` (the two timings it acts at), and
+     `TestTheInsertionActionShape` (the one shape every insertion rides)
 """
 
 from __future__ import annotations
@@ -87,6 +87,7 @@ from cases_init import *          # noqa: F401,F403
 from cases_config import *        # noqa: F401,F403
 from cases_knobs import *         # noqa: F401,F403
 from cases_plugin import *       # noqa: F401,F403
+from cases_plugin_kinds import *  # noqa: F401,F403
 from cases_checks import *        # noqa: F401,F403
 from cases_guards import *        # noqa: F401,F403
 from cases_session import *       # noqa: F401,F403

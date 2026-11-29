@@ -26,7 +26,7 @@ because those are what a caller patches. The machinery is here:
 There is no stage table and no per-round file: one cycle picks one DAG node at a time, and how that
 node splits its own work is the session's business. No plugin is a part of this package: a plugin is
 a folder under `plugins/` -- a declaration and an implementation, with the declaration naming the
-dedupe tag and the method skill the outside sees -- and the names this core feeds to every reader come
+dedupe method and the skill the outside sees -- and the names this core feeds to every reader come
 from those declarations, not from here.
 
 This package is loaded by PATH, never by name: `conduct_pipeline.py` registers it under `pf_pipeline`
@@ -61,7 +61,8 @@ __all__ = [
     'running_cycles', 'find_cycle', 'cycle_path',
     'POLICY_DEFAULTS', 'POLICY_VALUES', 'POLICY_NUMBERS', 'POLICY_COUNTS',
     'POLICY_WORDS', 'POLICY_WORD_CHOICES', 'cycle_policy',
-    'cycle_nodes_of', 'cycle_unfinished', 'cycle_archived', 'cycle_paused', 'cycle_kind_of',
+    'cycle_nodes_of', 'cycle_unfinished', 'cycle_archived', 'cycle_drain_ready', 'cycle_paused',
+    'cycle_kind_of',
     'cycle_schedule_block', 'default_cycle_id', 'resolve_default_cycle', 'cycle_parallel',
     '_holding_of', '_holding_ids',
     'session_note', 'session_notes', 'note_session', 'SESSION_NOTE_PY',
@@ -91,7 +92,7 @@ __all__ = [
     'is_add_slot', 'fill', 'fill_all',
 
     # actions: state -> an action package, and an action package as the caller reads it
-    '_ask', '_dispatch_many', '_insert_node', '_insertions_due', '_pick_insertions_due',
+    '_ask', '_dispatch_many', '_insert_node', '_insertions_due',
     'attention_items', '_ticket_wait',
     '_retry_wait', '_sessions_wait', '_close_commands', '_stop_action', 'render_action',
     'render_advance',

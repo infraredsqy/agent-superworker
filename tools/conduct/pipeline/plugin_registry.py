@@ -3,11 +3,12 @@
 
 A plugin is a folder under the plugins directory, and the folder is its identity: remove it and
 the plugin is gone, with no second place remembering it. The folder carries two files -- a
-declaration (`plugin.json`: the data, which timing it takes, which names it claims, which action it
-produces, per metric the dedupe tag and the method whose skill a session reads, the reading sources it
-claims for itself, and the commands `sw` itself hands to it) and an implementation (`impl.py`: the
-code, called once at the timing it claimed, or run as a script by one of those commands) -- and, when
-a method it names has a skill, the skill itself under `skills/<lang>/<method>/`. The names the outside
+declaration (`plugin.json`: the data, which timing it takes, which line kinds it subscribes to,
+which names it claims, which action it produces, per metric the dedupe method whose skill a session
+reads (the identity a landed node carries), the reading sources it claims for itself, and the
+commands `sw` itself hands to it) and an implementation (`impl.py`: the code, called once at the
+timing it claimed, or run as a script by one of those commands) -- and, when a method it names has
+a skill, the skill itself under `skills/<lang>/<method>/`. The names the outside
 writes down to name one of its debts, and the words `sw` routes to it, live in that declaration, never
 here.
 
@@ -53,19 +54,28 @@ from pathlib import Path
 #: change to the core, discussed on its own, never smuggled in with a plugin.
 KINDS = ('number', 'integer', 'word', 'switch')
 
-#: When a plugin may act: closing a node out, picking which node runs next, and dispatching (opening
-#: the session). Two axes: inserting a node is possible at close and at pick, blocking a gate only at
-#: dispatch.
-TIMINGS = ('close', 'pick', 'dispatch')
+#: When a plugin may act: closing a node out, draining a finished subgraph, and dispatching (opening
+#: the session). Two axes: inserting a node is possible at a close and at a drain, blocking a gate
+#: only at dispatch.
+TIMINGS = ('close', 'cycle_drain', 'dispatch')
 
 #: What a plugin may do at its timing: put a node into the graph, or stop a gate from opening.
 ACTIONS = ('insert', 'block')
 
 #: The two axes as one table: which (timing, action) cells the core actually serves. Inserting is
-#: meaningful at a close (the node the close picked is in hand) and at a pick (a node is about to
-#: run); blocking is a dispatch's question and nothing else. A declaration naming another cell would
-#: pass a plain membership check and then never run -- a closed set that lies -- so it is a problem.
-CELLS = (('close', 'insert'), ('pick', 'insert'), ('dispatch', 'block'))
+#: meaningful at a close (the node the close picked is in hand) and at a drain (the line's subgraph
+#: is finished and nothing is held); blocking is a dispatch's question and nothing else. A
+#: declaration naming another cell would pass a plain membership check and then never run -- a
+#: closed set that lies -- so it is a problem.
+CELLS = (('close', 'insert'), ('cycle_drain', 'insert'), ('dispatch', 'block'))
+
+#: The work kinds a line may declare: the same vocabulary the `kind` knob carries
+#: (`state/knobs.py`'s `BUILTIN`). This file restates the names because it is loaded by path from
+#: two packages and imports neither; they are the closed set a declaration's `applies_to` cell may
+#: subscribe to. There is deliberately no `all`: a declaration without the cell is the one asked on
+#: every line, and `none` -- the pure-execution kind -- can never be one of its words, because a
+#: line of that kind asks no type-subscribed plugin at all.
+CYCLE_KINDS = ('code', 'art', 'doc', 'none')
 
 #: The one reading source the core serves itself: the number the worker reports in its ticket. Every
 #: other number a reading may draw on is a name some declaration claims for itself (`SOURCES_GROUP`):
@@ -336,6 +346,32 @@ def _declaration_problems(plugin: dict) -> list:
         out.append(f'plugin {name!r}: {action!r} at {timing!r} is not a cell this core serves '
                    f'({served})')
 
+    # `applies_to` is the type subscription: a non-empty list of words of the line-kind vocabulary,
+    # and nothing else. An empty list would subscribe to nothing while looking subscribed; a word
+    # outside the vocabulary can never match a line's kind (the write side refuses that word, the
+    # read side falls back to `code`); and `none` names the pure-execution kind -- a line of it asks
+    # no type-subscribed plugin, so a subscription naming it could never fire. A declaration without
+    # the cell is not subscribed (asked on every line), which is why absence is fine and there is no
+    # `all` word.
+    applies = decl.get('applies_to')
+    if applies is not None:
+        if (not isinstance(applies, list) or not applies
+                or not all(isinstance(word, str) and word.strip() for word in applies)):
+            out.append(f'plugin {name!r}: applies_to must be a non-empty list of line kinds '
+                       f'({", ".join(CYCLE_KINDS)}), got {applies!r}')
+        else:
+            unknown = [word for word in applies if word not in CYCLE_KINDS]
+            if unknown:
+                out.append(f'plugin {name!r}: applies_to names '
+                           f'{", ".join(repr(word) for word in unknown)}, which is not a line kind '
+                           f'(the vocabulary: {", ".join(CYCLE_KINDS)}); a line whose kind is not '
+                           f'named never asks this plugin')
+            if 'none' in applies:
+                out.append(f'plugin {name!r}: applies_to names "none", the pure-execution kind: a '
+                           f'line of that kind asks no type-subscribed plugin, so the subscription '
+                           f'could never fire; name the real work kinds, or drop the cell to be '
+                           f'asked on every line')
+
     out.extend(_file_problems(name, decl.get(FILES)))
 
     groups = _names(decl)
@@ -386,7 +422,7 @@ def _declaration_problems(plugin: dict) -> list:
 
     for key, cell in metrics.items():
         if not isinstance(cell, dict):
-            out.append(f'plugin {name!r}: metric {key!r} must be an object (line, tag, method)')
+            out.append(f'plugin {name!r}: metric {key!r} must be an object (line, method)')
             continue
         if key not in readings:
             out.append(f'plugin {name!r}: metric {key!r} names a reading the plugin does not '
@@ -395,11 +431,10 @@ def _declaration_problems(plugin: dict) -> list:
         if line not in knobs:
             out.append(f'plugin {name!r}: metric {key!r} is judged against {line!r}, which the '
                        f'plugin does not declare as a knob')
-        for field in ('tag', 'method'):
-            value = cell.get(field)
-            if not isinstance(value, str) or not value.strip():
-                out.append(f'plugin {name!r}: metric {key!r} needs a {field} (the string the '
-                           f'outside writes down to name this debt)')
+        method = cell.get('method')
+        if not isinstance(method, str) or not method.strip():
+            out.append(f'plugin {name!r}: metric {key!r} needs a method (the name of the skill '
+                       f'that does this pass; it is also the node\'s dedupe identity)')
 
     for key, cell in sources.items():
         if not isinstance(cell, dict):
@@ -511,7 +546,7 @@ def _problems_of(plugin: dict) -> list:
 
 
 def _conflicts(plugins: list) -> list:
-    """The names two plugins may not share: plugin names, knobs, readings, sources, dedupe tags,
+    """The names two plugins may not share: plugin names, knobs, readings, sources, dedupe methods,
     commands."""
     out = []
     for label, values in (
@@ -519,7 +554,7 @@ def _conflicts(plugins: list) -> list:
         ('knob', _declared(plugins, 'knobs')),
         ('reading', _declared(plugins, 'readings')),
         ('source', _declared(plugins, SOURCES_GROUP)),
-        ('dedupe tag', _declared(plugins, 'metrics', 'tag')),
+        ('method', _declared(plugins, 'metrics', 'method')),
         ('command', _declared(plugins, COMMANDS)),
     ):
         out.extend(_first_claim(label, values))
@@ -544,12 +579,16 @@ def _declared(plugins: list, group: str, field: str | None = None) -> list:
 
 
 def _first_claim(label: str, values: list):
-    """One sentence per name a second plugin claims (`values` is ordered by folder)."""
+    """One sentence per name a second plugin claims (`values` is ordered by folder).
+
+    One owner repeating its own name is not a conflict -- one method may serve two metrics of the
+    same plugin (one skill, two debts) -- so a repeat by the same folder is folded away."""
     seen = {}
     for value, owner in values:
         if value in seen:
-            yield (f'{label} {value!r} is claimed by both {seen[value]!r} and {owner!r}: '
-                   f'two plugins may not share it')
+            if seen[value] != owner:
+                yield (f'{label} {value!r} is claimed by both {seen[value]!r} and {owner!r}: '
+                       f'two plugins may not share it')
         else:
             seen[value] = owner
 
@@ -583,13 +622,13 @@ class _StandIn:
     configured its knobs but holds nothing yet would: a declared knob reads the first value its cell
     allows (a `number` / `integer` as 1, a `word` as its first declared word, a `switch` as `on`), a
     declared reading the core hands a number for reads 1 -- the ticket's, and one drawn on a source
-    this declaration claims -- the line is in service with no tags, and the graph is empty. A reading
-    on a source this declaration neither is served nor claims reads nothing here, exactly as the real
-    context would answer it: the stand-in says what the real context would say.
+    this declaration claims -- the line is in service with the default kind, and the graph is empty.
+    A reading on a source this declaration neither is served nor claims reads nothing here, exactly
+    as the real context would answer it: the stand-in says what the real context would say.
 
-    The line carries no tags on purpose: which line a plugin judges is its own business, read off
-    the cycle it is handed, and the core guessing a tag on its behalf would be the core naming a
-    plugin's concern. A plugin that needs one answers "not known this pass", which is legal.
+    The line carries the default kind on purpose: which kinds a plugin is asked on is the host's
+    `applies_to` gate, answered before the door is knocked on, and a kind judgement of its own is
+    not something this file hands a plugin.
 
     **No child process starts and nothing is written.** `capture` answers the empty text without
     running anything, `run` does nothing, and `spec_path` only spells a landing spot: the validator
@@ -598,8 +637,8 @@ class _StandIn:
 
     def __init__(self, decl: dict, project):
         self.project = Path(project)
-        self.cycle = {'id': 'validator', 'title': 'the validator\'s stand-in line', 'tags': [],
-                      'status': 'active'}
+        self.cycle = {'id': 'validator', 'title': 'the validator\'s stand-in line',
+                      'kind': 'code', 'status': 'active'}
         self.node_id = None
         self.sig = {}
         self.dag = {'nodes': {}}
@@ -616,7 +655,7 @@ class _StandIn:
     def reading(self, key: str):
         return self._readings.get(key)
 
-    def nodes_with_tag(self, tag: str) -> list:
+    def nodes_inserted_by(self, identity: str) -> list:
         return []
 
     def capture(self, argv) -> str:
@@ -732,13 +771,13 @@ def _command_verbs(answer, out: list) -> None:
                 _command_verbs(part, out)
 
 
-#: The answer keys this check reads: the two list-shaped ones `plugin_host._usable_offer` reads and
-#: types as lists of strings (`tags`, `steps`). `fields` is left out on purpose -- its value is the
+#: The answer keys this check reads: the one list-shaped key `plugin_host._usable_offer` reads and
+#: types as a list of strings (`steps`). `fields` is left out on purpose -- its value is the
 #: free-shape dict a reader is shown, so a two-dimensional list there is a legitimate field and the
 #: core accepts it. A key the core never reads is left out for the same reason: an argv list in it
-#: edits nothing, and a flat one is no command list anyway. The rest (`title`, `note`, `spec_of`)
-#: carries a string or a callable, where no command list can live.
-EDIT_KEYS = ('tags', 'steps')
+#: edits nothing, and a flat one is no command list anyway. The rest (`title`, `note`, `spec_of`,
+#: `identity`) carries a string or a callable, where no command list can live.
+EDIT_KEYS = ('steps',)
 
 
 def _edit_problems(name: str, answer) -> list:
@@ -1001,17 +1040,6 @@ def source_names() -> list:
     return [*SOURCES, *[claim['name'] for claim in sources()]]
 
 
-def tags_of(plugin: dict) -> list:
-    """One plugin's dedupe tags, in declaration order (what a human writes to name the same debt)."""
-    decl = _decl_of(plugin) or {}
-    out = []
-    for cell in _names(decl)['metrics'].values():
-        tag = cell.get('tag') if isinstance(cell, dict) else None
-        if isinstance(tag, str) and tag.strip() and tag not in out:
-            out.append(tag)
-    return out
-
-
 def _command_summary(cell: dict) -> str:
     """One command cell's line for `--help`, or `''` when it does not carry a usable one."""
     summary = cell.get(COMMAND_SUMMARY)
@@ -1053,16 +1081,6 @@ def methods_of(plugin: dict) -> list:
         method = cell.get('method') if isinstance(cell, dict) else None
         if isinstance(method, str) and method.strip() and method not in out:
             out.append(method)
-    return out
-
-
-def dedupe_tags() -> list:
-    """Every dedupe tag the installed plugins declare, in folder/declaration order."""
-    out = []
-    for plugin in load_all():
-        for tag in tags_of(plugin):
-            if tag not in out:
-                out.append(tag)
     return out
 
 

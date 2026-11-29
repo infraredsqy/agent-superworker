@@ -1,10 +1,10 @@
 """The writing half: `apply` runs what `plan` decided; `settle`, `dispatch`, `advance` are the words.
 
-`settle` is one node's end (plan's closing reading, written down); `dispatch` opens the sessions of
-the cells a line holds; `advance` is claim + material + session in one word. Also `_snapshot`,
-`resolve_spawner`, `spawn_session`, `clean_launch_dir`, and `_color_insertion` -- the coloring half
-of a plugin's insertion, which makes a landed node this line's own work in the same pass that lands
-it.
+`settle` is one node's end (plan's closing reading, written down, the whole round behind one
+rollback); `dispatch` opens the sessions of the cells a line holds; `advance` is claim + material +
+session in one word. Also `_snapshot`, `resolve_spawner`, `spawn_session`, `clean_launch_dir`, and
+`_color_insertion` -- the coloring half of a plugin's insertion, which makes a landed node this
+line's own work in the same pass that lands it.
 """
 
 from __future__ import annotations
@@ -14,8 +14,8 @@ import time
 from pathlib import Path
 
 from . import insertion, seam
-from .store import (_holding_ids, _loader, cycle_policy, find_cycle, load_dag, load_signal,
-                    load_state, note_session)
+from .store import (_holding_ids, _loader, cycle_policy, find_cycle, ledger_dir, load_signal,
+                    load_state, meta_dir, note_session)
 from .prompts import (launch_dir, launch_prompt_path, started_marker, write_prompt_file)
 from .planner import plan
 
@@ -95,19 +95,70 @@ def _snapshot(project: Path, cycle_id: str) -> tuple:
 _SNAPSHOT_FIELDS = ('hand', 'path')
 
 
-def _graph_nodes(project: Path) -> frozenset:
-    """The node ids on the graph, for the one action whose whole product IS the graph's growth.
-
-    An insertion edits the graph and nothing else: it opens no session, pins no node and writes no
-    path step. At a close the commands that carry it also settle the node (so `_snapshot` moves), but
-    at a PICK there is no node to settle and the action would look like a no-op to the apply
-    contract -- while it has in fact created a node. This is the insertion's own progress reading,
-    and it is only ever asked for that action kind.
-    """
+def _snapshot_bytes(path: Path) -> bytes | None:
+    """One record file's bytes, for the rollback; a missing file is `None` and skipped on restore."""
     try:
-        return frozenset((load_dag(project).get('nodes') or {}))
-    except (RuntimeError, ValueError):
-        return frozenset()
+        return path.read_bytes()
+    except OSError:
+        return None
+
+
+def _children(directory: Path) -> set:
+    """The names of one directory's entries, for "what did this round create"; a missing directory
+    reads as empty (there was nothing there to create beside)."""
+    try:
+        return {entry.name for entry in directory.iterdir()}
+    except OSError:
+        return set()
+
+
+def _restore(project: Path, before: dict) -> None:
+    """Put the round's records back the way they were: the two record files by their bytes, and the
+    directories this round laid down (node directories, session notes) by removal -- the snapshots
+    do not carry them, and left behind they would name nodes no record holds."""
+    for path, data in before['files'].items():
+        if data is None:
+            continue                      # the file was not there before: nothing to put back
+        try:
+            path.write_bytes(data)
+        except OSError:
+            pass
+    import shutil
+    for directory, names in before['dirs']:
+        for name in _children(directory) - names:
+            target = directory / name
+            if target.is_dir():
+                shutil.rmtree(target, ignore_errors=True)
+            else:
+                try:
+                    target.unlink()
+                except OSError:
+                    pass
+
+
+def _applied_transaction(project: Path, action: dict) -> dict:
+    """`apply`, with the whole round behind one rollback.
+
+    A settle is a transaction the way its plan reads: the verdict, the graph mark, every insertion
+    the seams landed and their coloring are one round, and a failure in the middle must leave no
+    half record. The snapshot is taken before anything moves -- the two record files' bytes
+    (`state.json`, `ideas.json`), plus the listings of the directories the round may lay down
+    (the graph's `nodes/`, the session notes) -- and a failure puts all of it back before the
+    error travels on. What the plan promised but never applied (its commands still in hand) is
+    not here: this is the writing word's guarantee, not the reader's.
+    """
+    ledger = ledger_dir(project)
+    before = {
+        'files': {ledger / 'state.json': _snapshot_bytes(ledger / 'state.json'),
+                  ledger / 'ideas.json': _snapshot_bytes(ledger / 'ideas.json')},
+        'dirs': [(ledger / 'nodes', _children(ledger / 'nodes')),
+                 (meta_dir(project) / 'sessions', _children(meta_dir(project) / 'sessions'))],
+    }
+    try:
+        return apply(project, action=action)
+    except Exception:
+        _restore(project, before)
+        raise
 
 
 def _color_insertion(project: Path, action: dict, node_id: str):
@@ -372,14 +423,7 @@ def apply(project, cycle_id: str | None = None, action: dict | None = None) -> d
         action['applied'] = False
         return action
 
-    if add_command is None and kind == insertion.INSERT_ACTION and not insertions:
-        raise RuntimeError(f'action {kind!r} arrived without its `add` command: the inserted '
-                           f'node cannot be created')
-
     before_state = _snapshot(project, action['cycle'])
-    # An insertion may be the only thing that runs (a pick-time one carries no close commands):
-    # then the graph's own growth is the progress, and it is read only for that action kind.
-    before_graph = _graph_nodes(project) if kind == insertion.INSERT_ACTION else None
     # What runs, in order: one list per insertion (a singular action is one list too). The marker
     # slot is where `add` belongs: the close commands ahead of it have to land first (the dedup
     # judgement reads the graph, and `add`'s uuid is what the rest of the list is written in terms
@@ -426,16 +470,10 @@ def apply(project, cycle_id: str | None = None, action: dict | None = None) -> d
                         cmds.append(color_cmd)
                         total += 1
                     # The uuid did not exist when this action was built: the paths it reports and the
-                    # steps it shows a reader were written against the placeholder. The first
-                    # insertion is the action's own (`node_id` / `spec` / `steps`) -- unless the
-                    # action is something else that an insertion rode on (a `settle`, whose own
-                    # `node_id` is the node that was closed), and then the new node is reported in
+                    # steps it shows a reader were written against the placeholder. The action's own
+                    # `node_id` is the node the action settles, so the new node is reported in
                     # `inserted_node` instead.
-                    if kind == insertion.INSERT_ACTION:
-                        if index == 0:
-                            action['node_id'] = node_id
-                    else:
-                        action['inserted_node'] = node_id
+                    action['inserted_node'] = node_id
                     if insertions:
                         # Each insertion reports the node it became, next to the first one's mirror.
                         insertions[index]['node_id'] = node_id
@@ -479,7 +517,7 @@ def apply(project, cycle_id: str | None = None, action: dict | None = None) -> d
         action['insertions'] = insertions
     after_state = _snapshot(project, action['cycle'])
 
-    if before_state == after_state and (before_graph is None or before_graph == _graph_nodes(project)):
+    if before_state == after_state:
         raise RuntimeError(
             f'contract violation: action {kind!r} ran {len(commands)} command(s) but nothing '
             f'changed (before={before_state}, after={after_state})')
@@ -489,12 +527,10 @@ def apply(project, cycle_id: str | None = None, action: dict | None = None) -> d
                           'after': dict(zip(_SNAPSHOT_FIELDS, after_state))}
     action.pop('commands', None)
     # An open_node is a dispatch in disguise: run the follow-up too, so callers have exactly one
-    # shape to handle ("spawn a session with this prompt").
-    #
-    # An `insert_node` is NOT, and that is the whole point of it: the graph grew a node, no session
-    # was opened and the inserted node is not pinned, so this action is where the call stops. What
-    # picks the node up is the next dispatch (`_pick_next` and the ranking), exactly as for any other
-    # node.
+    # shape to handle ("spawn a session with this prompt"). An insertion riding a settle is the
+    # other shape: the graph grew a node, no session was opened and the inserted node is not
+    # pinned, so the settle answers and stops -- what picks the node up is the next dispatch
+    # (`_pick_next` and the ranking), exactly as for any other node.
     if kind == 'open_node':
         follow = apply(project, action['cycle'])
         follow['applied'] = True
@@ -516,9 +552,14 @@ def settle(project, cycle_id: str | None = None, node: str | None = None) -> dic
     The settle is the whole of a worker's close, and the whole of it: the plan behind it is
     `plan(project, cycle_id, after=node)` -- the same reading `sw plan --after` prints as a
     rehearsal -- and `apply` runs the steps it names (the step into the line's `path`, the graph
-    mark, the close-time plugin seam). It pins nothing, lands no prompt and opens nothing, and it
-    writes nothing about the line itself: a stop is a gate the line now stands behind
-    (`planner.line_stop_gate`), and the note names the one move that clears it.
+    mark, the close-time plugin seam and, on a line the settle drains, the drain seam). It pins
+    nothing, lands no prompt and opens nothing, and it writes nothing about the line itself: a
+    stop is a gate the line now stands behind (`planner.line_stop_gate`), and the note names the
+    one move that clears it.
+
+    The round is one transaction: the record files' bytes and the directories the round may lay
+    down are snapshotted before `apply` runs, and a failure in the middle puts all of it back --
+    no half record, no node directory naming a node no record holds (`_applied_transaction`).
 
     `node` is required in practice (a line holding several needs to know which close this is); with
     it absent the plan takes the one node in hand, which is unambiguous only when the line holds
@@ -531,7 +572,7 @@ def settle(project, cycle_id: str | None = None, node: str | None = None) -> dic
         # carry no commands: handing them back as they stand is the honest answer, and writing
         # nothing is what they promise.
         return action
-    return apply(project, action=action)
+    return _applied_transaction(project, action)
 
 
 def dispatch_cells(project, cycle_id: str, spawner=None, dry_run: bool | None = None) -> dict:
@@ -589,13 +630,10 @@ def advance(project, cycle_id: str | None = None, spawner=None,
     it writes no status, on a node or on the line: a stop is a reading (`line_stop_gate`, or no
     ready node), so there is nothing to write down -- the next `advance` answers the same stop
     until a human clears what stands behind it.
-
-    An insertion at a pick stops the step where it is: the graph grew a node and nothing was opened,
-    and the caller commits and pushes before the next `advance` picks it up.
     """
     project = Path(project).resolve()
     receipt = {'cycle': cycle_id, 'pinned': [], 'plan': None, 'acted': None,
-               'spawned': [], 'skipped': [], 'unprompted': [], 'inserted': []}
+               'spawned': [], 'skipped': [], 'unprompted': []}
     action = plan(project, cycle_id)
     # What this word found and did, kept beside the fresh plan below: a caller reads both -- the
     # action it executed, and the state as it stands after it.
@@ -606,17 +644,6 @@ def advance(project, cycle_id: str | None = None, spawner=None,
         receipt['pinned'] = list(action.get('nodes') or [])
         action = apply(project, cycle_id, action=action)
         receipt['acted'] = action
-    elif action.get('action') == insertion.INSERT_ACTION:
-        # A pick-time insertion is a graph edit and nothing else: it lands here, no cell is claimed
-        # and no session opens, and the caller commits and pushes before the next `advance` picks
-        # the new node up by the usual ranking.
-        applied = apply(project, cycle_id, action=action)
-        receipt['inserted'] = [item.get('node_id') for item in
-                               (applied.get('insertions') or []) if item.get('node_id')]
-        receipt['cycle'] = applied.get('cycle') or cycle_id
-        receipt['acted'] = applied
-        receipt['plan'] = plan(project, receipt['cycle']) if receipt['cycle'] else applied
-        return receipt
     cycle_id = action.get('cycle') or cycle_id
     receipt['cycle'] = cycle_id
     if action.get('action') == 'dispatch' and cycle_id:

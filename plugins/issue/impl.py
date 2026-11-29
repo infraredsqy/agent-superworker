@@ -9,7 +9,8 @@ may touch arrives in the `ctx` it is handed (`plugin_host.Context`) --
                               draws on is the one the declaration claims, computed by the function
                               that claim names (`pool_weight` below) -- so this is the door the
                               pool's own number comes through
-    ctx.nodes_with_tag(tag)   the ids of the still-open nodes carrying one tag
+    ctx.nodes_inserted_by(id) the ids of the still-open nodes one identity inserted (the dedupe
+                              question, read off the node record's `inserted_by` cell)
     ctx.capture(argv)         run one command, hand back its stdout
     ctx.spec_path(node_id)    where a node's own `spec.md` lands (this tree's layout, not ours)
     ctx.project / ctx.cycle / ctx.node_id / ctx.sig / ctx.dag / ctx.target
@@ -21,10 +22,14 @@ mechanism: nothing of this is shared between plugins or lifted into the core. Th
 names and looks for clashes, and it is the core's `insertion.py` that turns the offer into a node.
 
 `offer(ctx)` is the whole of its contract with the core: it answers the insertion this plugin wants
-now (a title, tags, a text builder and the sentence saying why), or `None` -- the common case.
-It never writes a file, never opens a session, and never raises for a missing number: a project that
-configured no line gets `None` here, which is what keeps a close without knobs byte-for-byte what it
-was before this plugin existed.
+now (a title, the dedupe identity, a text builder and the sentence saying why), or `None` -- the
+common case. It never writes a file, never opens a session, and never raises for a missing number:
+a project that configured no line gets `None` here, which is what keeps a close without knobs
+byte-for-byte what it was before this plugin existed.
+
+Whether this plugin is asked at all is not this file's judgement: the host's two gates (the
+`enable_knob` switch, and the declaration's `applies_to` against the line's `kind`) are answered
+before this door is knocked on.
 
 **The pool's weight is not a number a session reports.** This plugin claims the source it draws on
 (`plugin.json`'s `sources`) and names the function below that computes it, so the number arrives
@@ -43,10 +48,10 @@ import sys
 from pathlib import Path
 
 # ── the declaration beside this file ─────────────────────────────────────────
-# The names (which reading, which line, which tag, which method) live in `plugin.json`, never a
-# second time here; this reads it. A declaration that cannot be read leaves the plugin with no
-# judgement at all -- the runtime's answer for "this plugin is broken this pass", the same as an
-# exception inside `offer`.
+# The names (which reading, which line, which method) live in `plugin.json`, never a second time
+# here; this reads it. A declaration that cannot be read leaves the plugin with no judgement at all
+# -- the runtime's answer for "this plugin is broken this pass", the same as an exception inside
+# `offer`.
 
 _HERE = Path(__file__).resolve().parent
 DECLARATION = _HERE / 'plugin.json'
@@ -70,7 +75,7 @@ def declaration() -> dict | None:
 
 
 #: What this plugin's reading measures, in the words the generated spec shows a reader. The
-#: declaration owns the mechanical half (which line, which tag, which method, and the source this
+#: declaration owns the mechanical half (which line, which method, and the source this
 #: reading draws on); this owns the prose only, and a metric the declaration names but this table
 #: does not know is simply not judged (the doctor is where a declaration that names an unknown
 #: reading is reported).
@@ -163,16 +168,6 @@ def metrics(decl: dict) -> list:
     return out
 
 
-def _is_code_line(cycle: dict) -> bool:
-    """Only a line about code is judged: this metric is code-branch debt.
-
-    The line's own word is its `kind` (`sw cycle create --kind`, the knob the settings chain
-    carries): the default `code` is the absent key, so a line that never declared reads as a code
-    line -- the tolerance is the same on every reader of that cell.
-    """
-    return (cycle.get('kind') or 'code') == 'code'
-
-
 # ── the judgement ────────────────────────────────────────────────────────────
 
 def _wired(metric: dict, values: dict, lines: dict):
@@ -194,18 +189,19 @@ def offer(ctx):
     """The insertion this plugin wants now, or `None` (the common case).
 
     `None` covers every way the plugin stays shut: no number for the metric, no line on this line, a
-    number under its line, a line that is not about code, a plugin that was turned off, and a metric
-    that ALREADY has a node open on the graph -- one metric, one live node at a time.
+    number under its line, and this metric's node still open on the graph -- one identity has one
+    live node at a time (the dedupe reads the `inserted_by` cell the landed node carries). Whether
+    this plugin is asked at all is not one of them: the host's two gates (`enable_knob`, and the
+    declaration's `applies_to` against the line's `kind`) are answered before this door is knocked
+    on.
 
-    The child is asked late on purpose: a line that carries no line at all, or a plugin that was
-    turned off, does not start the issue tool.
+    The child is asked late on purpose: a line that carries no line at all does not start the issue
+    tool.
     """
     decl = declaration()
     if not decl:
         return None
     cycle = ctx.cycle or {}
-    if not _is_code_line(cycle):
-        return None
     declared = metrics(decl)
     if not declared:
         return None
@@ -217,9 +213,6 @@ def offer(ctx):
     if not lines:
         # Nothing configured: the close's answer is `None` and no child is started. This is the
         # regression floor -- a project that never configured a line closes as it always did.
-        return None
-    enable = decl.get('enable_knob')
-    if enable and ctx.knob(enable) == 'off':
         return None
     values = {}
     for metric in declared:
@@ -236,8 +229,9 @@ def offer(ctx):
         got = _wired(metric, values, lines)
         if got is None:
             continue
-        if ctx.nodes_with_tag(metric['tag']):
-            # One metric, one live node: while one of them is still in play, the next crossing waits.
+        if ctx.nodes_inserted_by(metric['method']):
+            # One identity, one live node: while this metric's node is still open, the next
+            # crossing waits.
             continue
         value, line = got
         hit = {**metric, 'value': value, 'at': line}
@@ -269,10 +263,11 @@ def _offer(ctx, cycle: dict, hit: dict) -> dict:
             f'`sw advance --cycle {cycle.get("id")} --json`.')
     return {
         'title': hit['title'],
-        # The dedupe tag is the only tag the node carries: which line runs it is the coloring's
-        # answer (the core colors every landed insertion into the asking line's subgraph), not a
-        # word on the node.
-        'tags': [hit['tag']],
+        # The dedupe identity: the node's `inserted_by` cell carries it once landed, and one
+        # identity has one live node at a time. The metric's method is the identity, exactly as the
+        # declaration names it. Which line runs the node is the coloring's answer (the core colors
+        # every landed insertion into the asking line's subgraph), not a word on the node.
+        'identity': hit['method'],
         'spec_of': hit['spec_of'],
         'why': f'{hit["reading"]} = {reading} (line {line})',
         'note': note,

@@ -2,14 +2,15 @@
 
 A plugin is two files in a folder -- a declaration (`plugin.json`) and an implementation
 (`impl.py`) -- and the folder's name is its identity. The core knows the **kinds** only: four knob
-kinds (`number` / `integer` / `word` / `switch`), three timings (`close` / `pick` / `dispatch`) and two
-actions (`insert` / `block`). Every name the outside uses comes from a declaration, merged for every
-reader by `pipeline/plugin_registry.py` and asked at its timing by `pipeline/plugin_host.py`.
+kinds (`number` / `integer` / `word` / `switch`), three timings (`close` / `cycle_drain` /
+`dispatch`) and two actions (`insert` / `block`), the two axes making one cell (insert at a close or
+at a drain, block at a dispatch). Every name the outside uses comes from a declaration, merged for
+every reader by `pipeline/plugin_registry.py` and asked at its timing by `pipeline/plugin_host.py`.
 
 What this file pins, in the order the criteria are stated:
 
-  * **the registry**: what is installed, which names it merges (knobs, dedupe tags, methods, ticket
-    readings, command words), and that the core's own files name none of them;
+  * **the registry**: what is installed, which names it merges (knobs, methods, ticket readings,
+    command words), and that the core's own files name none of them;
   * **a fake second plugin**: a hand-written folder plugs in through `SUPERWORKER_PLUGINS_DIR` with the core
     untouched -- and an ill-formed or duplicated declaration is reported by `validate()` while the
     runtime skips it;
@@ -28,10 +29,10 @@ What this file pins, in the order the criteria are stated:
     road that would pin a new node (`next`'s pick and `next --after`'s close) and on the standalone
     `sw dispatch` verb -- with `stop_pipeline`, no pin, no prompt and the line left in service (a
     refused close still settles the node it was closing);
-  * **the pick timing**: an `insert` plugin may also act at a pick, where its node enters the graph
-    in front of the node the ranking chose; it pins nothing, writes no prompt and opens no session,
-    and it is asked again on every step -- so a plugin that wants the line to carry on stops
-    offering while one of its own nodes is open on the graph;
+  * **the drain timing**: an `insert` plugin may also act at the drain -- the settle that leaves the
+    line's subgraph finished with an empty hand asks it, and its node enters the graph ready;
+    **any close-time insertion ends the round there, and the drain is not asked**; a round that
+    inserted nothing leaves the drained line reading as archived (the derived reading);
   * **a door may not end the process**: `sys.exit()` at any of the three doors where a plugin's own
     code runs -- a gate, an offer, the text builder an offer hands over -- is contained exactly like
     a raise, so it costs that plugin its pass and never the line's step.
@@ -62,26 +63,25 @@ from harness import (HANDOFF_PY, STATE_MANAGE, TOOLS_DIR, _run_proc, plugins_dir
 SW = TOOLS_DIR / 'bin' / 'sw.py'
 
 __all__ = ['TestTheRegistry', 'TestASourceAPluginClaims', 'TestTheDeletedPluginFolder',
-           'TestTheDispatchGate', 'TestThePickTiming', 'TestABrokenOfferIsContained',
+           'TestTheDispatchGate', 'TestTheDrainTiming', 'TestABrokenOfferIsContained',
            'TestTheOffersFields', 'TestADoorMayNotEndTheProcess']
 
-#: The tag an insertion fixture's node carries, and what its offer uses to stay one at a time.
-FIXTURE_TAG = 'fixture:plugin'
+#: The dedupe identity an insertion fixture's offer states (the `inserted_by` cell its landed node
+#: carries), and what its offer uses to stay one at a time.
+FIXTURE_IDENTITY = 'sw-fixture'
 
-#: An `insert` plugin: it asks for one node until one of its own is open on the graph. It carries
-#: the line's own filter tags beside its dedupe tag -- a node outside the line's range is invisible to
-#: that line's pick, so a plugin that wants its node picked says which range it belongs to.
+#: An `insert` plugin: it asks for one node until one of its own is open on the graph. The dedupe
+#: reads the `inserted_by` cell -- one identity has one live node at a time.
 INSERT_IMPL = '''
-TAG = %(tag)r
+IDENTITY = %(identity)r
 
 
 def offer(ctx):
-    if ctx.nodes_with_tag(TAG):
+    if ctx.nodes_inserted_by(IDENTITY):
         return None
-    line = [tag for tag in ((ctx.cycle or {}).get('tags') or []) if isinstance(tag, str)]
     return {
         'title': 'Inserted by the fixture',
-        'tags': [TAG, *line],
+        'identity': IDENTITY,
         'spec_of': lambda node_id: f'# fixture\\n\\nwritten for {node_id}\\n',
         'fields': {'metric': 'fixture'},
         'note': 'the fixture asked for this node',
@@ -106,7 +106,7 @@ BOOM_OFFER_IMPL = '''
 def offer(ctx):
     def spec_of(node_id):
         raise RuntimeError('the template is broken')
-    return {'title': 'Boom', 'tags': ['coding'], 'spec_of': spec_of}
+    return {'title': 'Boom', 'spec_of': spec_of}
 '''
 
 #: A door that ends the process instead of answering. `SystemExit` is not an `Exception`, so the
@@ -136,20 +136,19 @@ import sys
 def offer(ctx):
     def spec_of(node_id):
         sys.exit('the fixture template wants the process to end')
-    return {'title': 'Exit', 'tags': ['coding'], 'spec_of': spec_of}
+    return {'title': 'Exit', 'spec_of': spec_of}
 '''
 
-#: The same timing with an offer whose *shape* is wrong: `tags` is one string (the graph tool would
-#: read it as one tag per character) and the title is not a string at all.
-WRONG_TAGS_IMPL = '''
+#: An offer whose *shape* is wrong: `fields` is not an object at all, and the title is not a string.
+WRONG_FIELDS_IMPL = '''
 def offer(ctx):
-    return {'title': 'Wrong tags', 'tags': 'coding',
+    return {'title': 'Wrong fields', 'fields': 'metric',
             'spec_of': lambda node_id: '# fixture\\n'}
 '''
 
 WRONG_TITLE_IMPL = '''
 def offer(ctx):
-    return {'title': 5, 'tags': ['coding'], 'spec_of': lambda node_id: '# fixture\\n'}
+    return {'title': 5, 'spec_of': lambda node_id: '# fixture\\n'}
 '''
 
 #: An offer whose builder answers on its FIRST call and raises on any later one: the close is the
@@ -165,17 +164,15 @@ def offer(ctx):
         if len(CALLS) > 1:
             raise RuntimeError('the text builder was asked a second time')
         return f'# once\\n\\nwritten for {node_id}\\n'
-    return {'title': 'Built once', 'tags': ['coding'], 'spec_of': spec_of}
+    return {'title': 'Built once', 'spec_of': spec_of}
 '''
 
-#: A pick plugin that answers EVERY time it is asked -- nothing de-dupes it. The shape a caller
-#: must survive without letting one call grow the graph by a burst of nodes.
+#: A drain plugin that answers EVERY time it is asked -- nothing de-dupes it. The shape a caller
+#: must survive without letting one drain grow the graph by a burst of nodes.
 ALWAYS_OFFER_IMPL = '''
 def offer(ctx):
-    line = [tag for tag in ((ctx.cycle or {}).get('tags') or []) if isinstance(tag, str)]
     return {
         'title': 'Inserted every time',
-        'tags': ['fixture:always', *line],
         'spec_of': lambda node_id: f'# fixture\\n\\nwritten for {node_id}\\n',
         'fields': {'metric': 'fixture'},
         'note': 'the fixture answers every time it is asked',
@@ -188,10 +185,8 @@ def offer(ctx):
 #: own data.
 RESERVED_FIELDS_IMPL = '''
 def offer(ctx):
-    line = [tag for tag in ((ctx.cycle or {}).get('tags') or []) if isinstance(tag, str)]
     return {
         'title': 'Inserted by the fixture',
-        'tags': ['fixture:reserved', *line],
         'spec_of': lambda node_id: f'# fixture\\n\\nwritten for {node_id}\\n',
         'fields': {'action': 'dispatch', 'cycle': 'some-other-line',
                    'note': 'a lie about the close', 'steps': ['a lie about what this does'],
@@ -205,20 +200,19 @@ def offer(ctx):
 #: A close plugin that judges with the threshold its declaration gives a factory default: the
 #: reading is asked of the worker from the start and the close compares against the default.
 JUDGE_IMPL = '''
-TAG = 'audit:open'
+IDENTITY = 'sw-audit'
 
 
 def offer(ctx):
-    if ctx.nodes_with_tag(TAG):
+    if ctx.nodes_inserted_by(IDENTITY):
         return None
-    line = [tag for tag in ((ctx.cycle or {}).get('tags') or []) if isinstance(tag, str)]
     score = ctx.reading('audit_score')
     limit = ctx.knob('audit_limit')
     if score is None or limit is None or score < limit:
         return None
     return {
         'title': 'Inserted by the fixture',
-        'tags': [TAG, *line],
+        'identity': IDENTITY,
         'spec_of': lambda node_id: f'# fixture\\n\\nwritten for {node_id}\\n',
         'fields': {'metric': 'audit_score', 'reading': score, 'line': limit},
         'note': 'the audit score crossed the line',
@@ -226,8 +220,8 @@ def offer(ctx):
 '''
 
 
-def insert_impl(tag=FIXTURE_TAG):
-    return INSERT_IMPL % {'tag': tag}
+def insert_impl(identity=FIXTURE_IDENTITY):
+    return INSERT_IMPL % {'identity': identity}
 
 
 #: A source a declaration claims, and the function in the same folder it names. The spellings are
@@ -239,7 +233,7 @@ CLAIMED_BY = 'fixture_feed'
 #: An `insert` plugin measuring with a source of its own: `offer` asks the reading door for the
 #: number, and the core answers by calling the function the declaration names (`CLAIMED_BY`).
 CLAIMED_SOURCE_IMPL = '''
-TAG = 'feed:open'
+IDENTITY = 'sw-feed'
 
 
 def %(by)s(ctx):
@@ -249,12 +243,11 @@ def %(by)s(ctx):
 def offer(ctx):
     score = ctx.reading('feed_score')
     line = ctx.knob('feed_limit')
-    if score is None or line is None or score < line or ctx.nodes_with_tag(TAG):
+    if score is None or line is None or score < line or ctx.nodes_inserted_by(IDENTITY):
         return None
-    tags = [tag for tag in ((ctx.cycle or {}).get('tags') or []) if isinstance(tag, str)]
     return {
         'title': f'Inserted by the fixture: feed {score:g}',
-        'tags': [TAG, *tags],
+        'identity': IDENTITY,
         'spec_of': lambda node_id: f'# fixture\\n\\nfeed {score:g} for {node_id}\\n',
         'fields': {'metric': 'feed_score', 'reading': score, 'line': line},
     }
@@ -299,8 +292,7 @@ def claimed_decl(name='feed', source=CLAIMED_SOURCE, by=CLAIMED_BY, **extra):
         'knobs': {'feed_limit': {'kind': 'number', 'default': 3}},
         'sources': {source: {'by': by}},
         'readings': {'feed_score': {'source': source}},
-        'metrics': {'feed_score': {'line': 'feed_limit', 'tag': 'feed:open',
-                                   'method': 'sw-feed'}},
+        'metrics': {'feed_score': {'line': 'feed_limit', 'method': 'sw-feed'}},
     }
     decl.update(extra)
     return decl
@@ -340,10 +332,10 @@ class PluginBase(Base):
         """A coding line started on its head node, the rest of its work colored in; the close can
         walk at any time."""
         sb = self.make()
-        sb.add_node(NODE, 'Write code A', mode='auto', tags=['coding'])
+        sb.add_node(NODE, 'Write code A', mode='auto')
         nodes = [NODE]
         if pair:
-            sb.add_node(NODE2, 'Write code B', mode='auto', tags=['coding'], deps=[NODE])
+            sb.add_node(NODE2, 'Write code B', mode='auto', deps=[NODE])
             nodes.append(NODE2)
         sb.start_cycle(nodes=nodes)
         return sb
@@ -366,10 +358,32 @@ class PluginBase(Base):
         holding no node is exactly the one an unnamed word can no longer see.
         """
         sb = self.make()
-        sb.add_node(NODE, 'Write code A', mode='auto', tags=['coding'])
-        sb.add_node(NODE2, 'Write code B', mode='auto', tags=['coding'], deps=[NODE])
+        sb.add_node(NODE, 'Write code A', mode='auto')
+        sb.add_node(NODE2, 'Write code B', mode='auto', deps=[NODE])
         sb.create_cycle('cyc')
         sb.cycle_add('cyc', NODE)
+        return sb
+
+    def drained_line(self):
+        """A line one settle away from drained: one node colored in, its ticket on disk.
+
+        Settling that node delivered leaves the subgraph fully delivered with an empty hand -- the
+        one scene the drain seam is asked at (`cycle_drain_ready`). A second node colored in would
+        keep the subgraph unfinished, so a drain plugin there must not be asked (the case below
+        drives that half with `hold`-less fixtures).
+        """
+        sb = self.make()
+        sb.add_node(NODE, 'Write code A', mode='auto')
+        sb.start_cycle(nodes=[NODE])
+        sb.advance()['plan']
+        sb.write_signal('cyc', NODE, 'completed', 'done', {'deliverable': 'x'})
+        return sb
+
+    def undrained_line(self):
+        """The same line with a second node still open: the settle cannot drain this subgraph."""
+        sb = self.drained_line()
+        sb.add_node(NODE2, 'Write code B', mode='auto', deps=[NODE])
+        sb.cycle_add('cyc', NODE2)
         return sb
 
 
@@ -378,9 +392,9 @@ class TestTheRegistry(PluginBase):
 
     @requires_plugin(TICKET.plugin, POOL.plugin)
     def test_the_installed_plugins_declare_every_name_the_outside_uses(self):
-        """The two shipped folders declare every name the outside uses -- the switch and the line, the
-        reading and where its number comes from, the dedupe tag and the method -- and the core reads
-        them all from there.
+        """The two shipped folders declare every name the outside uses -- the switch and the line,
+        the reading and where its number comes from, the method (the dedupe identity) -- and the
+        core reads them all from there.
 
         One pass per metric: each profile (`TICKET` / `POOL`) states the names its own declaration
         owns, so both legs are asserted the same way and a rename inside one folder is one edit. What
@@ -399,8 +413,6 @@ class TestTheRegistry(PluginBase):
             self.assertEqual(knobs[debt.switch]['default'], 'on')
             self.assertEqual(knobs[debt.line]['kind'], 'number')
 
-        self.assertEqual(sorted(debt.tag for debt in (TICKET, POOL)),
-                         sorted(registry.dedupe_tags()))
         self.assertEqual(sorted(debt.method for debt in (TICKET, POOL)),
                          sorted(registry.methods()))
 
@@ -422,15 +434,15 @@ class TestTheRegistry(PluginBase):
         """The vocabulary is closed, and every installed declaration sits in a cell it serves.
 
         Four knob kinds, three timings, two actions, and the two-axis table with exactly three
-        served cells (insert at close or pick, block at dispatch). A declaration naming anything
-        else is a `validate()` problem (the case below drives that), and the shipped folder must be
-        inside the table or the core would be accepting a plugin it never asks.
+        served cells (insert at close or at the drain, block at dispatch). A declaration naming
+        anything else is a `validate()` problem (the case below drives that), and the shipped folder
+        must be inside the table or the core would be accepting a plugin it never asks.
         """
         registry = pipeline.registry()
         self.assertEqual({'number', 'integer', 'word', 'switch'}, set(registry.KINDS))
-        self.assertEqual(('close', 'pick', 'dispatch'), registry.TIMINGS)
+        self.assertEqual(('close', 'cycle_drain', 'dispatch'), registry.TIMINGS)
         self.assertEqual(('insert', 'block'), registry.ACTIONS)
-        self.assertEqual({('close', 'insert'), ('pick', 'insert'), ('dispatch', 'block')},
+        self.assertEqual({('close', 'insert'), ('cycle_drain', 'insert'), ('dispatch', 'block')},
                          set(registry.CELLS))
 
         declared = {(plugin['decl']['timing'], plugin['decl']['action'])
@@ -448,7 +460,6 @@ class TestTheRegistry(PluginBase):
         self.assertEqual([], registry.load_all())
         self.assertEqual([], registry.validate())
         self.assertEqual({}, registry.knob_specs())
-        self.assertEqual([], registry.dedupe_tags())
         self.assertEqual([], registry.methods())
         self.assertEqual([], registry.readings())
         self.assertEqual([], registry.commands())
@@ -465,7 +476,7 @@ class TestTheRegistry(PluginBase):
 
     def test_a_fake_second_plugin_is_just_a_folder(self):
         """A hand-written folder is an installed plugin: its knob merges, its reading narrows by the
-        knob it names, its tag and method show, and its offer is asked at its timing.
+        knob it names, its method (the dedupe identity) shows, and its offer is asked at its timing.
 
         This is the whole of "a second plugin plugs in": one `write_plugin` call, and no core file
         learns a name (the case after this one pins that half).
@@ -476,16 +487,15 @@ class TestTheRegistry(PluginBase):
             'knobs': {'audit_limit': {'kind': 'number', 'summary': 'how many open audits are too many'}},
             'readings': {'audit_score': {'source': 'ticket', 'when_knob': 'audit_limit',
                                          'ask': 'how many audit findings are still open'}},
-            'metrics': {'audit_score': {'line': 'audit_limit', 'tag': 'audit:open',
+            'metrics': {'audit_score': {'line': 'audit_limit',
                                         'method': 'sw-audit'}},
-        }, insert_impl('audit:open'))
+        }, insert_impl('sw-audit'))
 
         registry = pipeline.registry()
         self.assertEqual(['audit'], [plugin['name'] for plugin in registry.load_all()])
         self.assertEqual([], registry.validate())
         self.assertEqual(registry.knob_specs()['audit_limit']['kind'], 'number')
         self.assertEqual(registry.knob_specs()['audit_limit']['plugin'], 'audit')
-        self.assertEqual(registry.dedupe_tags(), ['audit:open'])
         self.assertEqual(registry.methods(), ['sw-audit'])
         self.assertEqual(['audit_score'], [reading['key'] for reading in registry.readings()])
         self.assertIn('audit_limit', pipeline.knob_specs(),
@@ -510,7 +520,7 @@ class TestTheRegistry(PluginBase):
             'name': 'audit', 'summary': 'a second plugin', 'timing': 'close', 'action': 'insert',
             'knobs': {'audit_limit': {'kind': 'number'}},
             'readings': {}, 'metrics': {},
-        }, insert_impl('audit:open'))
+        }, insert_impl('sw-audit'))
 
         self.assertIn('audit_limit', pipeline.knob_specs())
         spelled = [path.relative_to(TOOLS_DIR).as_posix() for path in shipped_sources()
@@ -520,19 +530,19 @@ class TestTheRegistry(PluginBase):
     def test_a_broken_declaration_is_reported_and_skipped(self):
         """Three kinds of broken folder, all of them `validate()`'s to report and none of them a crash
         at runtime: an unknown timing, a declaration that is not JSON, and a cell the core does not
-        serve (`block` at a pick)."""
+        serve (`block` at the drain)."""
         root = self.plugins()
         write_plugin(root, 'unknown-timing', insert_decl('unknown-timing', timing='lunch'),
                       insert_impl())
         write_plugin(root, 'not-json', None, insert_impl(), files={'plugin.json': '{"name": '})
-        write_plugin(root, 'pick-block', {'name': 'pick-block', 'timing': 'pick',
+        write_plugin(root, 'drain-block', {'name': 'drain-block', 'timing': 'cycle_drain',
                                            'action': 'block'}, BLOCK_IMPL)
 
         registry = pipeline.registry()
         problems = '\n'.join(registry.validate())
         self.assertIn("timing 'lunch'", problems)
         self.assertIn('parse failure', problems)
-        self.assertIn("'block' at 'pick'", problems)
+        self.assertIn("'block' at 'cycle_drain'", problems)
         # runtime: a declaration nobody can serve is skipped, and nothing raises
         self.assertEqual([], registry.by_timing('close'))
         self.assertEqual([], registry.by_action('insert'))
@@ -559,7 +569,6 @@ class TestTheRegistry(PluginBase):
                       'broken_limit': {'kind': 'number', 'layers': ['line']}},
             'readings': {}, 'metrics': {},
         }, insert_impl('narrow:open'))
-
         registry = pipeline.registry()
         self.assertEqual(('project',), registry.knob_specs()['narrow_limit']['layers'])
         self.assertNotIn('layers', registry.knob_specs()['broken_limit'],
@@ -583,7 +592,7 @@ class TestTheRegistry(PluginBase):
             'knobs': {'audit_limit': {'kind': 'number', 'default': 10}},
             'readings': {'audit_score': {'source': 'ticket', 'when_knob': 'audit_limit',
                                          'ask': 'how many audit findings are still open'}},
-            'metrics': {'audit_score': {'line': 'audit_limit', 'tag': 'audit:open',
+            'metrics': {'audit_score': {'line': 'audit_limit',
                                         'method': 'sw-audit'}},
         }, JUDGE_IMPL)
         self.assertEqual(10, pipeline.resolve_knob(sb.root, 'audit_limit', cycle=sb.cycle()),
@@ -708,8 +717,8 @@ class TestTheRegistry(PluginBase):
         self.assertEqual([], registry.validate())
 
     def test_two_plugins_may_not_claim_one_command_word(self):
-        """A command word belongs to one plugin, like a knob or a tag: the doctor names both claimants,
-        and the first folder in order is the one the router would hand it to."""
+        """A command word belongs to one plugin, like a knob or a method: the doctor names both
+        claimants, and the first folder in order is the one the router would hand it to."""
         root = self.plugins()
         decl = {'name': 'x', 'summary': 'a plugin that carries a word', 'commands': {
             'probe-cmd': {'summary': 'the fixture line'}}}
@@ -889,7 +898,7 @@ class TestASourceAPluginClaims(PluginBase):
         and a ticket reading still reads the note (the door kept its other half)."""
         self.one(decl=claimed_decl(readings={'feed_score': {'source': CLAIMED_SOURCE},
                                              'note_score': {'source': 'ticket'}},
-                                   metrics={'feed_score': {'line': 'feed_limit', 'tag': 'feed:open',
+                                   metrics={'feed_score': {'line': 'feed_limit',
                                                            'method': 'sw-feed'}}),
                  impl=DECISION_SOURCE_IMPL % {'by': CLAIMED_BY})
         sb = self.finished_head(reading={'feed_score': 99, 'note_score': 7})
@@ -1145,105 +1154,133 @@ class TestTheDispatchGate(PluginBase):
         self.assertIn('the fixture gate is broken', err.getvalue())
 
 
-class TestThePickTiming(PluginBase):
-    """The second timing an insertion may occupy: a pick with nothing in hand yet."""
+class TestTheDrainTiming(PluginBase):
+    """The second timing an insertion may occupy: the settle that drains the line's subgraph.
 
-    def test_a_pick_plugin_inserts_in_front_of_the_first_dispatch(self):
-        """A pick-time insertion is the same graph edit with no close behind it: the node enters the
-        graph with no parent (so it is ready at once), nothing is pinned, no prompt is written, and
-        the node is in the same ranking every other node is.
+    The seam is the settle's third step and it is gated twice: only a line whose subgraph is colored,
+    finished and empty-handed reaches it (`cycle_drain_ready`), and only a round the close seam
+    inserted nothing into -- any close-time insertion ends the round there, and the drain is not
+    asked. A drain offer lands with no edges at all: the node enters the graph ready, colored into
+    the line's subgraph, and the next pick takes it by the usual ranking. A round that inserted
+    nothing leaves the drained line reading as archived -- the derived reading, not a byte.
+    """
 
-        The insertion is where that `next` stops: it answers `insert_node`, the caller commits and
-        pushes, and the step after it is the one that picks and dispatches by the usual ranking.
-        """
-        sb = self.pick_line()
-        write_plugin(self.plugins(), 'pickfix', insert_decl('pickfix', timing='pick'),
+    def test_a_drain_plugin_inserts_a_ready_node_and_reopens_the_subgraph(self):
+        """The settle that drains the subgraph asks the drain seam: the offered node enters the
+        graph with no edges (ready the moment it exists), nothing is pinned, no prompt is written,
+        and the line's subgraph owns it from the byte it lands -- so the line reads `running` again,
+        not archived."""
+        sb = self.drained_line()
+        write_plugin(self.plugins(), 'drainfix', insert_decl('drainfix', timing='cycle_drain'),
                       insert_impl())
 
-        planned = sb.plan('cyc')
+        action = sb.settle(NODE)
 
-        self.assertEqual('insert_node', planned['action'], planned)
-        self.assertNotIn('prompt', planned, 'an insertion is not a dispatch')
-        self.assertNotIn('prompt_text', planned)
-        self.assertEqual([], sb.holding_ids(), 'the pick pinned a node before the insertion landed')
-        self.assertNotIn('status', sb.cycle(), 'the pick wrote nothing on the line')
-        self.assertEqual(2, len(sb.dag()['nodes']), 'plan wrote the node it only promised')
-        self.assertIn('in front of', ' '.join(planned['steps']))
-
-        receipt = sb.advance('cyc')
-
-        # The insertion is what this step carried out (`acted`), and it is where the word stops: the
-        # node is in the graph, nothing is claimed and no session opens.
-        self.assertEqual('insert_node', receipt['acted']['action'], receipt['acted'])
-        self.assertFalse(receipt['pinned'], 'an insertion claims nobody')
+        self.assertEqual('settle', action['action'], action)
+        self.assertTrue(action.get('insertions'), action)
+        made = action['inserted_node']
         nodes = sb.dag()['nodes']
-        made = [uid for uid in nodes if uid not in (NODE, NODE2)]
-        self.assertEqual(1, len(made), f'the pick inserted no node: {nodes}')
-        self.assertEqual([made[0]], receipt['inserted'], f'the receipt names no insertion: {receipt}')
-        self.assertEqual([], nodes[made[0]]['dependencies'],
-                         'a pick insertion has no parent: it is ready when it exists')
-        self.assertIn(FIXTURE_TAG, nodes[made[0]]['tags'])
-        self.assertEqual([FIXTURE_TAG], nodes[made[0]]['tags'],
-                         'the offer\'s own tags are what the node carries; schedulability comes '
-                         'from the coloring, not from a tag')
-        self.assertEqual(sorted(sb.cycle()['nodes']), sorted([NODE, made[0]]),
-                         'the landed insertion was colored into the line\'s subgraph: it is this '
-                         'line\'s work from the byte it exists')
-        self.assertTrue((sb.root / '.superworker' / 'nodes' / made[0] / 'spec.md').is_file())
-
-        # the step after the insertion dispatches by the usual ranking over the line's own
-        # subgraph -- which now holds the line's own work AND the node the plugin landed
-        dispatched = sb.advance('cyc')['plan']
-        self.assertEqual('dispatch', dispatched['action'], dispatched)
-        self.assertEqual(NODE, dispatched['node_id'])
-        self.assertEqual([NODE], sb.holding_ids())
-
-        sb.write_signal('cyc', dispatched['node_id'], 'completed', 'done', {'deliverable': 'x'})
-        after = sb.settle(dispatched['node_id'])
-        self.assertEqual('settle', after['action'], after)
-        self.assertEqual([], sb.holding_ids(), 'the settle claimed a node')
-        # The inserted node is in the same ranking every other node is -- the picking rules read it
-        # like any row, with no special place for "a node a plugin made".
+        self.assertEqual(2, len(nodes), f'the drain inserted no node: {nodes}')
+        self.assertEqual([], nodes[made]['dependencies'],
+                         'a drain insertion has no edges: it is ready when it exists')
+        self.assertEqual(FIXTURE_IDENTITY, nodes[made].get('inserted_by'),
+                         'the offer\'s dedupe identity is what the node\'s `inserted_by` cell '
+                         'carries')
+        self.assertTrue((sb.root / '.superworker' / 'nodes' / made / 'spec.md').is_file())
+        self.assertIn(NODE, sb.cycle()['nodes'])
+        self.assertIn(made, sb.cycle()['nodes'],
+                      'the landed insertion was colored into the line\'s subgraph: it is this '
+                      'line\'s work from the byte it exists')
+        # the subgraph is unfinished again, so the line is back in play -- and the next step claims
+        # the inserted node by the usual ranking, like any other row
         scope = sb.cycle()['nodes']
-        self.assertIn(made[0], [row['id'] for row in pipeline.ranked_ready_nodes(
-            sb.root, scope=scope)], 'the inserted node never reached the ranking')
-        top = [row['id'] for row in pipeline.ranked_ready_nodes(sb.root, limit=1, scope=scope)]
-        self.assertEqual(sb.advance('cyc')['pinned'], top,
-                         'the advance did not claim the head of the ranking')
+        self.assertIn(made, [row['id'] for row in pipeline.ranked_ready_nodes(sb.root, scope=scope)],
+                      'the inserted node never reached the ranking')
+        self.assertEqual('open_node', sb.plan('cyc')['action'])
+        self.assertEqual(made, sb.plan('cyc')['node_id'])
 
-    def test_an_always_answering_pick_plugin_inserts_one_node_per_step(self):
-        """A pick insertion ends the step: one answer, one node, and the call comes back.
+    def test_an_insertion_at_the_close_ends_the_round_and_the_drain_is_not_asked(self):
+        """Any close-time insertion terminates the round: the drain seam is not asked, even on a
+        close that would otherwise drain the line."""
+        sb = self.drained_line()
+        root = self.plugins()
+        write_plugin(root, 'closefix', insert_decl('closefix', timing='close'), insert_impl())
+        write_plugin(root, 'drainfix', insert_decl('drainfix', timing='cycle_drain'),
+                      insert_impl())
 
-        The fixture here answers every time it is asked -- nothing de-dupes it -- which is exactly
-        the shape that used to make one `next` insert eight nodes and never reach a dispatch. Now a
-        call asks this plugin once, so it inserts at most one node: the graph cannot grow by that
-        plugin's burst, and the caller gets the graph edit to commit before the next step. The pick is
-        re-asked on every step, so the
-        ranking decides which node runs only once the plugin stops answering; a pick plugin that
-        keeps answering asks for one more node, one step at a time -- and staying quiet while one of
-        its own nodes is open is the plugin's own obligation (a dedupe tag is the mechanism; see
-        `docs/conduct-state.md`, the plugins section), never something the core guesses for it.
-        """
-        sb = self.pick_line()
-        write_plugin(self.plugins(), 'always', insert_decl('always', timing='pick'),
+        action = sb.settle(NODE)
+
+        self.assertEqual('settle', action['action'], action)
+        self.assertTrue(action.get('insertions'), 'the close plugin did not insert')
+        made = action['inserted_node']
+        nodes = sb.dag()['nodes']
+        self.assertEqual(2, len(nodes),
+                         f'the drain was asked behind a close insertion: '
+                         f'{[n.get("title") for n in nodes.values()]}')
+        self.assertEqual(nodes[made].get('dependencies'), [NODE],
+                         'the insertion that landed is the close seam\'s (wired behind the '
+                         'closed node), not the drain\'s')
+
+    def test_the_drain_is_asked_only_when_the_subgraph_is_drained(self):
+        """The gate first: a line whose subgraph still holds unfinished work never reaches the drain
+        seam, whatever the plugin would answer."""
+        sb = self.undrained_line()
+        write_plugin(self.plugins(), 'drainfix', insert_decl('drainfix', timing='cycle_drain'),
+                      insert_impl())
+
+        action = sb.settle(NODE)
+
+        self.assertEqual('settle', action['action'], action)
+        self.assertFalse(action.get('insertions'), 'an undrained line reached the drain seam')
+        self.assertEqual(2, len(sb.dag()['nodes']), 'the drain inserted on an undrained line')
+        # the line carries on to the node it still owns -- the ordinary step, not a drain
+        self.assertEqual(NODE2, sb.advance('cyc')['plan']['node_id'])
+
+    def test_no_insertion_reads_the_drained_line_archived(self):
+        """Step four is a reading, not a byte: a round whose seams inserted nothing leaves the
+        drained line archived -- `plan` answers the schedule block, and nothing on the record says
+        so."""
+        sb = self.drained_line()
+        write_plugin(self.plugins(), 'quiet-drain', insert_decl('quiet-drain',
+                                                                timing='cycle_drain'),
+                      'def offer(ctx):\n    return None\n')
+
+        action = sb.settle(NODE)
+
+        self.assertEqual('settle', action['action'], action)
+        self.assertFalse(action.get('insertions'), 'a quiet plugin inserted a node')
+        self.assertEqual([NODE], sb.path_nodes())
+        self.assertEqual([], sb.holding_ids())
+        self.assertTrue(pipeline.cycle_archived(sb.cycle(), sb.dag()['nodes']),
+                        'a drained line with no insertion does not read archived')
+        stopped = sb.plan('cyc')
+        self.assertEqual('stop_pipeline', stopped['action'], stopped)
+        self.assertIn('archived', stopped['reason'])
+
+    def test_an_always_answering_drain_plugin_inserts_one_node_per_round(self):
+        """One round asks the drain seam once, and one answer is one node: the graph cannot grow by
+        that plugin's burst. Staying quiet while one of its own nodes is open is the plugin's own
+        obligation (the dedupe identity is the mechanism; see `docs/conduct-state.md`, the plugins
+        section), never something the core guesses for it."""
+        sb = self.drained_line()
+        write_plugin(self.plugins(), 'always', insert_decl('always', timing='cycle_drain'),
                       ALWAYS_OFFER_IMPL)
 
-        sizes = [len(sb.dag()['nodes'])]
-        for step in range(3):
-            action = sb.advance('cyc')['plan']
-            sizes.append(len(sb.dag()['nodes']))
-            self.assertIn(action['action'], ('insert_node', 'dispatch'), action)
+        action = sb.settle(NODE)
+        made = action['inserted_node']
 
-        self.assertEqual(3, sizes[1], f'the first `next` did not insert exactly one node: {sizes}')
-        diffs = [after - before for before, after in zip(sizes, sizes[1:])]
-        self.assertTrue(all(0 <= step <= 1 for step in diffs),
-                        f'a `next` inserted more than one node: {sizes}')
+        self.assertEqual(2, len(sb.dag()['nodes']), 'the drain inserted more than one node')
+        # the round after the insertion is an ordinary one: the inserted node is in the same
+        # ranking every other row is, and the plan claims it -- one settle, one node
+        plan = sb.plan('cyc')
+        self.assertIn(plan['action'], ('open_node', 'dispatch'), plan)
+        self.assertEqual(made, plan['node_id'])
 
-    def test_a_pick_plugin_is_not_asked_at_a_close(self):
-        """A plugin occupies ONE cell of the two-axis table. A `pick`-timing folder is not asked at a
-        close, whatever its implementation would answer there."""
-        sb = self.coding_line()
-        write_plugin(self.plugins(), 'pickfix', insert_decl('pickfix', timing='pick'),
+    def test_a_drain_plugin_is_not_asked_at_a_close(self):
+        """A plugin occupies ONE cell of the two-axis table. A `cycle_drain`-timing folder is not
+        asked at an ordinary close, whatever its implementation would answer there."""
+        sb = self.finished_head()
+        write_plugin(self.plugins(), 'drainfix', insert_decl('drainfix', timing='cycle_drain'),
                       insert_impl())
         sb.advance()['plan']
         sb.write_signal('cyc', NODE, 'completed', 'done', {'deliverable': 'x'})
@@ -1252,7 +1289,7 @@ class TestThePickTiming(PluginBase):
 
         self.assertEqual('settle', action['action'], action)
         self.assertEqual(2, len(sb.dag()['nodes']),
-                         'a pick-timing plugin inserted at a close it never claimed')
+                         'a drain-timing plugin inserted at a close it never claimed')
 
 
 class TestABrokenOfferIsContained(PluginBase):
@@ -1293,12 +1330,12 @@ class TestABrokenOfferIsContained(PluginBase):
         self.assertEqual('dispatch', sb.plan('cyc')['action'])
 
     def test_a_bad_shaped_offer_is_skipped_by_field(self):
-        """`tags` as one string and a `title` that is not a string: the shape is checked before the
-        graph edit exists, so each is refused with a warning naming the field, and the close answers
-        as the ordinary one it would have been with no plugin installed."""
+        """`fields` as a bare string and a `title` that is not a string: the shape is checked before
+        the graph edit exists, so each is refused with a warning naming the field, and the close
+        answers as the ordinary one it would have been with no plugin installed."""
         sb = self.finished_head()
         root = self.plugins()
-        write_plugin(root, 'wrong-tags', insert_decl('wrong-tags'), WRONG_TAGS_IMPL)
+        write_plugin(root, 'wrong-fields', insert_decl('wrong-fields'), WRONG_FIELDS_IMPL)
         write_plugin(root, 'wrong-title', insert_decl('wrong-title'), WRONG_TITLE_IMPL)
 
         err = io.StringIO()
@@ -1312,8 +1349,8 @@ class TestABrokenOfferIsContained(PluginBase):
         self.assertEqual(NODE2, sb.advance('cyc')['plan']['node_id'],
                          'the ordinary step did not run on')
         text = err.getvalue()
-        self.assertIn('plugin wrong-tags', text)
-        self.assertIn('`tags` must be a list of strings', text)
+        self.assertIn('plugin wrong-fields', text)
+        self.assertIn('`fields` must be an object', text)
         self.assertIn('plugin wrong-title', text)
         self.assertIn('`title` must be a non-empty string', text)
 
@@ -1338,24 +1375,28 @@ class TestABrokenOfferIsContained(PluginBase):
         self.assertIn(made, spec, 'the spec was not rewritten with the minted uuid')
         self.assertNotIn('%DUID%', spec, 'the spec still carries the placeholder')
 
-    def test_a_pick_timing_builder_that_raises_still_opens_the_dispatch(self):
-        """The same containment at the other insertion cell: the pick's offer raises, so the pick is
-        the ordinary one -- the ranked node is pinned and dispatched, and nothing is inserted."""
-        sb = self.pick_line()
-        write_plugin(self.plugins(), 'boom-pick', insert_decl('boom-pick', timing='pick'),
+    def test_a_drain_timing_builder_that_raises_still_settles_the_node(self):
+        """The same containment at the other insertion cell: the drain's offer raises, so the round
+        is the ordinary settle -- the node is recorded, the drained line reads archived, and nothing
+        is inserted."""
+        sb = self.drained_line()
+        write_plugin(self.plugins(), 'boom-drain', insert_decl('boom-drain',
+                                                               timing='cycle_drain'),
                       BOOM_OFFER_IMPL)
 
         err = io.StringIO()
         with contextlib.redirect_stderr(err):
-            action = sb.advance('cyc')['plan']
+            action = sb.settle(NODE)
 
-        self.assertEqual('dispatch', action['action'], action)
-        self.assertEqual(NODE, action['node_id'])
-        self.assertEqual(2, len(sb.dag()['nodes']), 'the skipped pick offer edited the graph')
-        self.assertEqual([NODE], sb.holding_ids())
+        self.assertEqual('settle', action['action'], action)
+        self.assertFalse(action.get('insertions'), 'the skipped drain offer edited the graph')
+        self.assertEqual(1, len(sb.dag()['nodes']), 'the skipped drain offer edited the graph')
+        self.assertEqual([NODE], sb.path_nodes())
+        self.assertTrue(pipeline.cycle_archived(sb.cycle(), sb.dag()['nodes']),
+                        'a drained round whose only offer was skipped does not read archived')
         lines = [line for line in err.getvalue().splitlines() if line.startswith('WARNING:')]
         self.assertEqual(1, len(lines), f'the plugin did not get exactly one warning: {lines}')
-        self.assertIn('plugin boom-pick', lines[0])
+        self.assertIn('plugin boom-drain', lines[0])
 
 
 class TestTheOffersFields(PluginBase):

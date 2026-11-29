@@ -19,7 +19,7 @@ All three live in the sw layer, and what is measured is the rules of that layer:
     read the ledger by: cwd is the root, the one exception being that a linked worktree goes back to
     the main tree. That the two readings agree is what these cases prove.
   * `doctor`'s `plugins:` section: what the scan found, how each one works (its own summary and the
-    knobs it declares), the dedupe tags and methods each plugin shows the outside, zero installed for
+    knobs it declares), the methods each plugin shows the outside, zero installed for
     an empty plugins directory, a declaration problem counted
     in the exit code, a declaration that claims a built-in setting's name (reported by the one door
     that sees both tables, with the built-in cell still in force), and an `impl.py` that cannot even
@@ -515,7 +515,7 @@ class TestDoctorPlugins(unittest.TestCase):
                                       'summary': 'the audited minutes the line must read below'}},
             'readings': {'audit_minutes': {'source': 'ticket', 'when_knob': 'audit_limit',
                                            'ask': 'the minutes a full audit took'}},
-            'metrics': {'audit_minutes': {'line': 'audit_limit', 'tag': 'audit:minutes',
+            'metrics': {'audit_minutes': {'line': 'audit_limit',
                                           'method': FIXTURE_METHOD, 'order': 0}},
         }), encoding='utf-8')
         if declaration is None:
@@ -529,7 +529,7 @@ class TestDoctorPlugins(unittest.TestCase):
         return run_argv([SW, *args], cwd=self.project, env=env, check=False)
 
     # ── cases ────────────────────────────────────────────────────────────────
-    def test_an_installed_plugin_is_listed_with_its_tags_and_methods(self):
+    def test_an_installed_plugin_is_listed_with_its_methods(self):
         self.add_plugin()
 
         proc = self.doctor()
@@ -537,8 +537,8 @@ class TestDoctorPlugins(unittest.TestCase):
         self.assertEqual(0, proc.returncode, proc.stdout)
         self.assertIn('plugins: 1 installed', proc.stdout)
         self.assertIn('auditor', proc.stdout)
-        self.assertIn('audit:minutes', proc.stdout, 'the dedupe tag the outside writes down')
-        self.assertIn(FIXTURE_METHOD, proc.stdout, 'the method name its nodes point at')
+        self.assertIn(FIXTURE_METHOD, proc.stdout, 'the method name its nodes point at (the dedupe '
+                                                    'identity the outside writes down)')
         self.assertIn('the audited minutes the line must read below', proc.stdout,
                       'the knob it declares, in the declaration\'s own words')
 

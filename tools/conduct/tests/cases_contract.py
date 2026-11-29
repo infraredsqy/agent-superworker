@@ -694,18 +694,18 @@ class TestOneChildProcessPath(Base):
 # ═══════════════════════════════════════════════════════════════════════════════
 
 #: An insertion source the cases below plug in themselves: one file, one offer, no core change. It
-#: offers once per close and once per pick (the tag keeps it from offering twice), so the same
-#: fixture serves both timings without depending on any shipped declaration.
+#: offers once per close (the dedupe identity keeps it from offering twice), so the same
+#: fixture serves the close seam without depending on any shipped declaration.
 FIXTURE_IMPL = '''
-TAG = 'fixture:insertion-shape'
+IDENTITY = 'sw-insertion-shape'
 
 
 def offer(ctx):
-    if ctx.nodes_with_tag(TAG):
+    if ctx.nodes_inserted_by(IDENTITY):
         return None
     return {
         'title': 'Inserted by the fixture',
-        'tags': [TAG],
+        'identity': IDENTITY,
         'spec_of': lambda node_id: f'# fixture\\n\\nwritten for {node_id}\\n',
         'fields': {'metric': 'fixture'},
         'why': 'the fixture measured 42, over its line',
@@ -732,19 +732,16 @@ def _places(value, key: str):
 
 
 class TestTheInsertionActionShape(Base):
-    """`insert_node` is one action kind with one shape, whatever the source and whatever the timing.
+    """An insertion is one shape riding one action, whatever the source and whatever the timing.
 
-    Three things are pinned, and they are the three a caller is handed:
+    Two things are pinned, and they are the two a caller is handed:
 
       * the vocabulary: the action kinds are the entry's own table (`conduct_pipeline.ACTIONS`), and
-        `insert_node` is one of them;
+        an insertion is never a kind of its own -- it rides the settle that ran at it (`insertions`,
+        one entry per source that asked), so `ACTION_VOCABULARY` has no insertion word;
       * the planned shape: an action that has not run yet still carries the commands and the text
         builder (`apply` consumes them), but a PREVIEW must not hand any of that to a caller -- not
-        at the top, and not inside each nested `insertions[*]`;
-      * the walk: an insertion is where a step stops -- a pick's graph edit comes back as
-        `insert_node`, `advance` lands it, the caller commits, and the next round dispatches -- so the
-        caller always sees the graph edit before the session, and no single call grows the graph by a
-        burst: one plugin answers with one node, and the calls in one step are the plugins'.
+        at the top, and not inside each nested `insertions[*]`.
     """
 
     def fixture(self, sb, timing='close'):
@@ -759,11 +756,14 @@ class TestTheInsertionActionShape(Base):
         """The caller's list (`cases_base.ACTION_VOCABULARY`) and the tool's table are one list.
 
         Two copies drift silently: a caller that has not learned a kind the tool can return has no
-        branch for it, and nothing raises until the day it happens.
+        branch for it, and nothing raises until the day it happens. The insertion package keeps its
+        inner kind (`INSERT_ACTION`) as the marker of what `apply` runs -- but no caller ever reads
+        an action by that kind.
         """
         self.assertEqual(set(ACTION_VOCABULARY), set(pipeline.ACTIONS),
                          'the caller vocabulary and the entry table disagree')
-        self.assertIn(pipeline.INSERT_ACTION, pipeline.ACTIONS)
+        self.assertNotIn(pipeline.INSERT_ACTION, pipeline.ACTIONS,
+                         'an insertion is not an action kind a caller reads')
         self.assertEqual('insert_node', pipeline.INSERT_ACTION)
 
     def test_the_sources_reason_is_printed_as_written_and_the_landing_spot_is_the_cores(self):
@@ -775,8 +775,8 @@ class TestTheInsertionActionShape(Base):
         core knows where it put the node, so it is the core that says it.
         """
         sb = self.make()
-        sb.add_node(NODE, 'Write code A', mode='auto', tags=['coding'])
-        sb.add_node(NODE2, 'Write code B', mode='auto', tags=['coding'], deps=[NODE])
+        sb.add_node(NODE, 'Write code A', mode='auto')
+        sb.add_node(NODE2, 'Write code B', mode='auto', deps=[NODE])
         sb.start_cycle(nodes=[NODE, NODE2])
         sb.advance()
         sb.write_signal('cyc', NODE, 'completed', 'done', {'deliverable': 'x'})
@@ -806,8 +806,8 @@ class TestTheInsertionActionShape(Base):
         it would not even serialize.
         """
         sb = self.make()
-        sb.add_node(NODE, 'Write code A', mode='auto', tags=['coding'])
-        sb.add_node(NODE2, 'Write code B', mode='auto', tags=['coding'], deps=[NODE])
+        sb.add_node(NODE, 'Write code A', mode='auto')
+        sb.add_node(NODE2, 'Write code B', mode='auto', deps=[NODE])
         sb.start_cycle(nodes=[NODE, NODE2])
         sb.advance()
         sb.write_signal('cyc', NODE, 'completed', 'done', {'deliverable': 'x'})
@@ -832,52 +832,3 @@ class TestTheInsertionActionShape(Base):
         self.assertEqual(['Inserted by the fixture'], [i['title'] for i in action['insertions']])
         self.assertTrue(action['insertions'][0]['spec_path'])
         self.assertEqual({'metric': 'fixture'}, action['insertions'][0]['fields'])
-
-    def test_a_pick_insertion_is_a_graph_edit_and_ends_the_step(self):
-        """A pick-time source: the plan is an insertion that pins nothing, and the walk applies it.
-
-        A pick has no close commands to run with it, so the graph's own growth is the only progress
-        there is -- and the walk stops there and answers `insert_node`: the caller commits and
-        pushes, and the step after it picks and dispatches. One plugin answers with one node, so the
-        graph never grows by a burst from it.
-
-        The line is named here (`--cycle`): a line holding nothing is idle, and a bare plan would
-        ask instead of reading the pick -- naming it is the caller saying which line to read.
-        """
-        sb = self.make()
-        sb.add_node(NODE, 'Write code A', mode='auto', tags=['coding'])
-        sb.create_cycle('cyc')
-        sb.cycle_add('cyc', NODE)         # the pick reads only the line's own subgraph
-        self.fixture(sb, timing='pick')
-
-        planned = sb.plan('cyc')
-
-        self.assertEqual('insert_node', planned['action'], planned)
-        self.assertNotIn('prompt', planned, 'an insertion is not a dispatch')
-        self.assertNotIn('prompt_text', planned)
-        self.assertEqual([], sb.holding_ids(), 'the pick pinned a node before the insertion landed')
-        self.assertNotIn('status', sb.cycle(), 'the record grew a status word')
-        self.assertEqual(1, len(sb.dag()['nodes']), 'plan wrote the node it only promised')
-
-        walked = sb.advance('cyc')
-
-        self.assertEqual(1, len(walked['inserted']),
-                         f'a bare advance did not land the insertion itself: {walked}')
-        self.assertEqual([], walked['pinned'], 'a graph edit pinned a node')
-        nodes = sb.dag()['nodes']
-        made = [uid for uid in nodes if uid != NODE]
-        self.assertEqual(1, len(made), f'the fixture inserted no node: {nodes}')
-        self.assertEqual([walked['inserted'][0]], made)
-        self.assertEqual([], nodes[made[0]]['dependencies'],
-                         'a pick insertion has no parent: it is ready when it exists')
-        self.assertTrue((sb.root / '.superworker' / 'nodes' / made[0] / 'spec.md').is_file(),
-                        'the inserted node has no text')
-        self.assertEqual([], sb.holding_ids(), 'the insertion claimed a node')
-        self.assertFalse((sb.root / '.superworker' / 'meta' / 'launch' / 'cyc' / made[0]).exists(),
-                         'an insertion opened a session')
-
-        dispatched = sb.advance('cyc')['plan']
-
-        self.assertEqual('dispatch', dispatched['action'], dispatched)
-        self.assertIn(dispatched['node_id'], (NODE, made[0]),
-                      'the step after the insertion dispatched neither node in the graph')

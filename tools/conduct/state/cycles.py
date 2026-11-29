@@ -102,6 +102,16 @@ def cycle_archived(record: dict, nodes: dict) -> bool:
                for step in path)
 
 
+def cycle_drain_ready(record: dict, nodes: dict) -> bool:
+    """Whether one line is drained -- the cycle_drain reading: its subgraph is colored, nothing is
+    held, and nothing in the subgraph is unfinished. The gate the settle's drain seam asks before it
+    questions the cycle_drain plugins; an old line without a subgraph never drains (it can never
+    reach the milestone the drain plugins answer at)."""
+    if not cycle_nodes_of(record):
+        return False
+    return not _holding_ids(record) and not cycle_unfinished(record, nodes)
+
+
 def cycle_schedule_block(record: dict, nodes: dict) -> str | None:
     """Whether one line may schedule right now -- the one gate every picking reading passes
     through: a paused line claims and opens nothing new (what it holds keeps settling), and an

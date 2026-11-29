@@ -12,7 +12,7 @@ Two things are pinned here, and they are the two halves of one claim:
     may carry a second copy either.
 
 What an insertion deliberately does NOT do (open no session, write no prompt, move no hand) is a
-property of the action, and the cases that pin it drive a close or a pick:
+property of the action, and the cases that pin it drive a close or a drain:
 `cases_maintenance.py` and `cases_plugin.py`.
 """
 
@@ -31,16 +31,16 @@ __all__ = ['TestTheInsertionMechanism']
 #: The second source's own implementation: an offer and nothing else. It declares what it wants
 #: inserted and where -- the place, the uuid, the text file and the edges are the core's.
 SECOND_SOURCE_IMPL = '''
-TAG = 'second-source'
+IDENTITY = 'sw-second-source'
 
 
 def offer(ctx):
     """One node in front of whatever this close picked, until one of ours is already open."""
-    if ctx.nodes_with_tag(TAG):
+    if ctx.nodes_inserted_by(IDENTITY):
         return None
     return {
         'title': 'Inserted by a second source',
-        'tags': ['coding', TAG],
+        'identity': IDENTITY,
         'spec_of': lambda node_id: f'# Inserted by a second source\\n\\nwritten for {node_id}\\n',
         'fields': {'metric': 'second_source'},
         'note': 'a hand-written plugin folder asked for this node',
@@ -70,8 +70,8 @@ class TestTheInsertionMechanism(Base):
         No cycle: the mechanism is a graph edit, so the case that pins it does not need a line at all.
         """
         sb = self.make()
-        sb.add_node(NODE, 'Write code A', tags=['coding'])
-        sb.add_node(NODE2, 'Write code B', tags=['coding'], deps=[NODE])
+        sb.add_node(NODE, 'Write code A')
+        sb.add_node(NODE2, 'Write code B', deps=[NODE])
         return sb
 
     def test_a_second_source_gets_the_same_mint_spec_and_edges(self):
@@ -103,7 +103,11 @@ class TestTheInsertionMechanism(Base):
         self.assertEqual(len(nodes), 3, f'nothing was inserted: {action}')
         self.assertRegex(made, r'^[0-9a-fA-F-]{36}$', 'the id is not the uuid the tool minted')
         self.assertEqual(nodes[made]['title'], 'Inserted by a second source')
-        self.assertEqual(nodes[made]['tags'], ['coding', 'second-source'])
+        self.assertEqual(nodes[made].get('inserted_by'), 'sw-second-source',
+                         'the offer\'s dedupe identity is what the node\'s `inserted_by` cell '
+                         'carries')
+        self.assertNotIn('tags', nodes[made],
+                         'a node record carries no filter vocabulary: node tags are retired')
         self.assertEqual(nodes[made]['dependencies'], [NODE],
                          'the new node must be the place it was given')
         self.assertEqual(nodes[NODE2]['dependencies'], [made],

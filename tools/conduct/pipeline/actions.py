@@ -80,16 +80,13 @@ def _dispatch_many(project: Path, cycle: dict, node_ids: list, dag: dict | None 
 
 
 def _insert_node(cycle: dict, edit: dict, note: str, steps, fields: dict | None = None) -> dict:
-    """One insertion source's package, as the caller reads it.
+    """One insertion source's package, as the writing half runs it.
 
     The graph edit itself is `insertion.insert`'s (`edit`); what a source adds is the words: why this
-    node, and where it went. The shape is the same for every source, because it is the same action --
-    which is the point of the core mechanism.
-
-    **It is not a dispatch and it is not shaped like one.** There is no `prompt` / `prompt_text` /
-    `mode`: no session is opened, no prompt file is written, and the line's hand is not moved
-    (`insertion.py`). The node sits in the graph and the next dispatch picks it up by the usual
-    ranking, so a caller that reads `dispatch` fields here has nothing to read -- deliberately.
+    node, and where it went. The shape is the same for every source, because it is the same mechanism.
+    The package never reaches a caller as its own action: the settle it rides on
+    (`planner._settle_action`) mirrors the reader-facing cells onto itself, so a caller always reads
+    one action -- the settle -- with the insertions beside it.
 
     `node_id` is the `NEW_NODE` placeholder until `writer.apply` has run `add` and rebound it, and
     the same goes for the paths in `steps`: the uuid does not exist before that.
@@ -118,12 +115,18 @@ def _insertion_steps(project: Path, closed: str | None, target: dict) -> list:
     spec's landing spot, which is `insertion.NEW_NODE` until `apply` has minted the uuid) and the two
     things an insertion deliberately does not do.
 
-    `closed` is the node this insertion rides on at a CLOSE, or `None` at a PICK -- where no node was
-    closed at all, so the words must not claim one was: the new node simply enters the graph in front
-    of the node the pick had chosen.
+    `closed` is the node this insertion rides on at a CLOSE, or `None` at a DRAIN -- where no node
+    was closed at all and there is no picked one either, so the words must not claim one was: the
+    new node enters the graph with no edges, ready the moment it exists.
     """
     target_id = (target or {}).get('id') or ''
-    where = f'between {closed} and {target_id}' if closed else f'in front of {target_id}'
+    if closed:
+        where = f'between {closed} and {target_id}'
+    elif target_id:
+        where = f'in front of {target_id}'
+    else:
+        where = ('into the graph with no edges: the line\'s subgraph just finished, so the node is '
+                 'ready the moment it exists')
     return [f'insert a node with the generated spec '
             f'({node_spec_path(project, insertion.NEW_NODE)}), {where}',
             'no session was opened and the inserted node is not pinned: the next dispatch picks it '
@@ -131,25 +134,6 @@ def _insertion_steps(project: Path, closed: str | None, target: dict) -> list:
             'rest of its fill)' if closed else
             'no session was opened and the inserted node is not pinned: the next dispatch picks it '
             'by the usual ranking']
-
-
-def _pick_insertions_due(project: Path, cycle: dict, offers: list, target: dict) -> dict | None:
-    """The action that inserts one node per offer at a PICK, in front of the node the pick chose.
-
-    The pick is the other timing an insertion is allowed at (see `plugin_registry.TIMINGS`), and it
-    is the same mechanism as the close's: each offer declares a node, `insertion.insert` makes it,
-    and the ranking is what decides who runs first. What is different is that there is no node being
-    closed: no close commands, no pins, and the place is `after=None` -- the new node has no parent,
-    so it is ready the moment it exists.
-
-    The picked node is NOT deferred by an edge here (nothing is wired to it): the pick was made by
-    ranking, and this insertion's node is ranked by the same rules on the next step. Naming the pick
-    in the words is what tells the reader which node it stood in front of.
-
-    `None` when every offer had to be skipped (see `_insertions_due`): the pick then answers as it
-    always did.
-    """
-    return _insertions_due(project, cycle, None, offers, target, [])
 
 
 def _text_of(offer: dict):
@@ -218,8 +202,9 @@ def _insertions_due(project: Path, cycle: dict, closed: str | None, offers: list
     it in `why`, which is printed as written, and a source that keeps its own record puts it in
     `fields`, which travels and is not interpreted.
 
-    `closed` is `None` for a PICK-time insertion (`_pick_insertions_due`): no node was closed, so
-    there are no close commands to carry and the new nodes enter the graph with no parent.
+    `closed` is `None` for a DRAIN-time insertion (the line's subgraph finished and nothing is held,
+    so there is no closed node and no picked one): no edges at all -- the node enters the graph ready,
+    colored into the line's subgraph, and the next pick takes it by the usual ranking.
 
     The node the insertion stands in front of is named in `before_node`: it is still the next thing
     this line will do, just not yet -- the new node stands ahead of it. What does NOT happen here is a
@@ -231,7 +216,6 @@ def _insertions_due(project: Path, cycle: dict, closed: str | None, offers: list
             edit = insertion.insert(
                 project,
                 title=offer['title'],
-                tags=offer.get('tags') or (),
                 spec_of=_text_of(offer),
                 after=closed,
                 before=(target or {}).get('id'),
@@ -240,8 +224,8 @@ def _insertions_due(project: Path, cycle: dict, closed: str | None, offers: list
                 close_commands=close_commands if not edits else None,
                 # The dedupe identity rides with the landing: who asked for this node is known the
                 # moment it is declared, and the `add` argv hands it to the graph writer for the
-                # node record's `inserted_by` cell.
-                inserted_by=offer.get('plugin'),
+                # node record's `inserted_by` cell -- the cell the plugin's own dedupe reads back.
+                inserted_by=offer.get('identity') or offer.get('plugin'),
             )
         except (Exception, SystemExit) as e:     # noqa: BLE001 -- tolerant at runtime, strict in doctor
             plugin_host.warn(offer.get('plugin') or '?', 'failed', e)
@@ -267,7 +251,7 @@ def _insertions_due(project: Path, cycle: dict, closed: str | None, offers: list
     # The first insertion is mirrored into the singular fields, so a reader that knows only the old
     # shape (one `spec`, one `node_id`) still reads something true; `insertions` is where the whole
     # list lives and is the field to walk when there is more than one.
-    insertions = [{'title': edit['title'], 'tags': edit['tags'],
+    insertions = [{'title': edit['title'],
                    'spec_path': edit['spec_path'], 'add_command': edit['add_command'],
                    'spec_of': edit['spec_of'], 'commands': edit['commands'],
                    'fields': edit['fields'], 'note': edit['note'], 'why': edit['why'],
@@ -449,8 +433,6 @@ def render_advance(receipt: dict, as_json: bool = False) -> str:
         lines.append('skipped (already started): ' + ', '.join(receipt['skipped']))
     if receipt.get('unprompted'):
         lines.append('no prompt landed yet: ' + ', '.join(receipt['unprompted']))
-    if receipt.get('inserted'):
-        lines.append('inserted into the graph: ' + ', '.join(receipt['inserted']))
     plan = receipt.get('plan') or {}
     if plan:
         lines.append('')

@@ -110,21 +110,21 @@ class Sandbox:
     def dag(self) -> dict:
         return json.loads((self.root / '.superworker' / 'ideas.json').read_text(encoding='utf-8'))
 
-    def add_node(self, uid, title, status='todo', mode='auto', deps=(), tags=(), weight=None):
+    def add_node(self, uid, title, status='todo', mode='auto', deps=(), weight=None,
+                 inserted_by=None):
         """One DAG node on disk. `status` is the account's own word -- `todo` by default, which is
-        what `dag-manage add` writes."""
+        what `dag-manage add` writes. `inserted_by` is the dedupe identity a plugin-inserted node
+        carries (its `inserted_by` cell); a fixture that fakes one is writing the cell the host's
+        dedupe question reads."""
         dag = self.dag()
         dag['nodes'][uid] = {'title': title, 'status': status, 'mode': mode,
                              'dependencies': list(deps)}
-        if tags:
-            # A node with no tag looks like this in the ledger today: the `tags` key does not
-            # appear at all.
-            dag['nodes'][uid]['tags'] = list(tags)
         if weight:
-            # `weight` is the same as `tags`: the key appears only when it was really written.
-            # Passing a value outside the vocabulary is what tests the "an unknown word reads as
-            # standard" fallback.
+            # The key appears only when it was really written. Passing a value outside the
+            # vocabulary is what tests the "an unknown word reads as standard" fallback.
             dag['nodes'][uid]['weight'] = weight
+        if inserted_by:
+            dag['nodes'][uid]['inserted_by'] = inserted_by
         self.write_dag(dag['nodes'])
         node_dir = self.root / '.superworker' / 'nodes' / uid
         node_dir.mkdir(parents=True, exist_ok=True)

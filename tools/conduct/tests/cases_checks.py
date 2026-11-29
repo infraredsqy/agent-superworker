@@ -14,8 +14,8 @@ What this file pins, in the order the criteria are stated:
   * the installed tree validates, and the shipped folders are inside the closed sets;
   * a declaration naming a timing or a knob kind the core does not know is a *problem*, and the
     sentence names the plugin (which is the half a human acts on);
-  * two plugins may not claim one name (a knob, a reading, a dedupe tag) -- and they may share a
-    method, because one skill can serve two debts;
+  * two plugins may not claim one name (a knob, a reading, a method) -- and they may share nothing
+    of those, because one name is one owner;
   * a method needs its `SKILL.md` in a skill folder some installed plugin ships, one that has it is
     silent, and a skill folder whose method nothing names is a problem in the other direction;
   * an implementation that raises at its door, or that answers with a command-shaped list in a key
@@ -47,13 +47,13 @@ __all__ = ['TestTheValidator']
 #: folder beside the declaration, so the fixture writes both.
 CARDED = 'sw-skill-fixture'
 
-#: A minimal, valid declaration: one metric, one line, one tag. A case changes the one cell it is
+#: A minimal, valid declaration: one metric, one line, one method. A case changes the one cell it is
 #: about, so the case's subject is the only thing that differs between a green and a red run.
 DECL = {
     'name': 'probe', 'summary': 'a fixture', 'timing': 'close', 'action': 'insert',
     'knobs': {'probe_limit': {'kind': 'number'}},
     'readings': {'probe_minutes': {'source': 'ticket', 'when_knob': 'probe_limit'}},
-    'metrics': {'probe_minutes': {'line': 'probe_limit', 'tag': 'probe:minutes',
+    'metrics': {'probe_minutes': {'line': 'probe_limit',
                                   'method': None, 'order': 0}},
 }
 
@@ -185,11 +185,11 @@ class TestTheValidator(Base):
             self.one(name='knob-only', timing=None, action=None, readings={}, metrics={}),
             self.one(name='name-only', timing=None, action=None, knobs={}, readings={}, metrics={}),
             self.one(name='metric-only', timing=None, action=None, knobs={}, readings={},
-                     metrics={'probe_minutes': {'line': 'probe_limit', 'tag': 'probe:minutes',
+                     metrics={'probe_minutes': {'line': 'probe_limit',
                                                 'method': None, 'order': 0}}),
         ):
             text = '\n'.join(problems)
-            self.assertIn("timing None is not one of ['close', 'pick', 'dispatch']", text)
+            self.assertIn("timing None is not one of ['close', 'cycle_drain', 'dispatch']", text)
             self.assertIn("action None is not one of ['insert', 'block']", text)
 
     # ── (a3) the command face: a word, a line, whether it travels ───────────
@@ -240,11 +240,12 @@ class TestTheValidator(Base):
 
     # ── (b) two declarations, one name ──────────────────────────────────────
     def test_two_plugins_may_not_claim_one_name(self):
-        """A knob, a reading, a dedupe tag and a skill belong to one plugin each; every sentence names
-        both claimants.
+        """A knob, a reading and a method belong to one plugin each; every sentence names both
+        claimants.
 
         A skill name is the plugin's own: two declarations naming one method, with the skill sitting in
-        one of the two folders, leaves the other naming something it does not carry.
+        one of the two folders, leaves the other naming something it does not carry -- and the same
+        name two plugins claim is one conflict, said once.
         """
         root = self.plugins()
         method = CARDED
@@ -257,7 +258,7 @@ class TestTheValidator(Base):
 
         self.assertIn("knob 'probe_limit' is claimed by both 'one' and 'two'", text)
         self.assertIn("reading 'probe_minutes' is claimed by both 'one' and 'two'", text)
-        self.assertIn("dedupe tag 'probe:minutes' is claimed by both 'one' and 'two'", text)
+        self.assertIn(f"method {method!r} is claimed by both 'one' and 'two'", text)
         self.assertIn("plugin 'two': method", text)
         self.assertIn('has no skill of its own', text)
         self.assertEqual(4, len(problems), text)
@@ -325,7 +326,7 @@ class TestTheValidator(Base):
         """
         problems = self.one(impl=(
             'def offer(ctx):\n'
-            '    return {"title": "a node", "tags": ["probe:minutes"],\n'
+            '    return {"title": "a node", "identity": "sw-probe",\n'
             '            "spec_of": lambda node_id: "# a node\\n",\n'
             '            "steps": [["rm", "aaaaaaaa-1111-4111-8111-aaaaaaaaaaaa"]]}\n'))
 
@@ -406,7 +407,7 @@ class TestTheValidator(Base):
         """
         self.assertEqual([], self.one(impl=(
             'def offer(ctx):\n'
-            '    return {"title": "a node", "tags": ["probe:minutes"],\n'
+            '    return {"title": "a node", "identity": "sw-probe",\n'
             '            "spec_of": lambda node_id: "# a node\\n",\n'
             '            "fields": {"pairs": [["a", "b"], ["c", "d"]]}}\n')))
 
@@ -416,7 +417,7 @@ class TestTheValidator(Base):
         """
         self.assertEqual([], self.one(impl=(
             'def offer(ctx):\n'
-            '    return {"title": "a node", "tags": ["probe:minutes"],\n'
+            '    return {"title": "a node", "identity": "sw-probe",\n'
             '            "spec_of": lambda node_id: "# a node\\n"}\n')))
 
     def test_the_live_call_starts_no_child_process(self):

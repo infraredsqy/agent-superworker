@@ -51,7 +51,7 @@
 
 - **旧 session 一律不复活**：每次派发都创建全新会话。
 - **退避重试与降级标记**：spawner 对 API 调用自带递增退避重试；全部失败（含环境缺 python 等外壳错误）时，按 `spawn/marker.py` 定义的正本路径与形状写入按线命名的降级标记文件，下次 spawn 成功时自动清除。**标记存在 = 派发链已断**，需按 [`./conduct-state.md`](./conduct-state.md) 的「故障恢复」人工接管。
-- **演练开关**：设置环境变量 `DSH_CONDUCT_SPAWN_DRY_RUN=1` 时，`sw dispatch` / `sw advance` 完整走完拼装与上报流程但不真正打开会话。
+- **演练开关**：设置环境变量 `DSH_CONDUCT_SPAWN_DRY_RUN=1` 时，`sw dispatch` / `sw advance` 完整走完拼装与上报流程但不真正打开会话。`sw dispatch --dry-run` 是另一扇只读的门：预演插件闸门并打印将开哪些会话，什么都不开、什么都不写——两个开关各管各的，词面上也分得清。
 - **排查顺序**：
   - `401`：核对 cookie 签名与 `~/.dsh/.credentials.yaml`。
   - `404`：检查方法名是否误写成点号形式。

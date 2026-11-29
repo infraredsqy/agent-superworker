@@ -55,8 +55,8 @@ class CliCases:
 
     def test_the_insertion_opens_nothing_and_the_next_dispatch_picks_it(self):
         sb = self.make(cli=True)
-        sb.add_node(NODE, 'Write code A', mode='auto', tags=['coding'])
-        sb.add_node(NODE2, 'Write code B', mode='auto', tags=['coding'], deps=[NODE])
+        sb.add_node(NODE, 'Write code A', mode='auto')
+        sb.add_node(NODE2, 'Write code B', mode='auto', deps=[NODE])
         sb.start_cycle(nodes=[NODE, NODE2])
         sb.set_policy('cyc', self.DEBT.line, self.DEBT.at)
         sb.advance()['plan']                                  # the real `next` CLI pins NODE and dispatches it
@@ -101,8 +101,8 @@ class CliCases:
         invariant at its sharpest -- not even a caller asking for a session gets one.
         """
         sb = self.make()
-        sb.add_node(NODE, 'Write code A', mode='auto', tags=['coding'])
-        sb.add_node(NODE2, 'Write code B', mode='auto', tags=['coding'], deps=[NODE])
+        sb.add_node(NODE, 'Write code A', mode='auto')
+        sb.add_node(NODE2, 'Write code B', mode='auto', deps=[NODE])
         sb.start_cycle(nodes=[NODE, NODE2])
         sb.set_policy('cyc', self.DEBT.line, self.DEBT.at)
         sb.advance()['plan']
@@ -223,8 +223,8 @@ class TestTicketDrive(DriveCases, Base):
         arrives written by `handoff.py` itself, not by anything the pipeline does.
         """
         sb = self.make()
-        sb.add_node(NODE, 'Write code A', mode='auto', tags=['coding'])
-        sb.add_node(NODE2, 'Write code B', mode='auto', tags=['coding'], deps=[NODE])
+        sb.add_node(NODE, 'Write code A', mode='auto')
+        sb.add_node(NODE2, 'Write code B', mode='auto', deps=[NODE])
         sb.start_cycle(nodes=[NODE, NODE2])
         sb.set_policy('cyc', TICKET.line, TICKET.at)
         sb.advance()['plan']

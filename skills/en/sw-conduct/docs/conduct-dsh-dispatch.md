@@ -1,7 +1,7 @@
 # Conduct: Spawner Dispatch and Authentication
 
 > Reference for **how `sw` opens worker sessions** (`dsh-spawn.ps1` and `zcode-spawn.ps1`), why the calls are structured this way, and how to troubleshoot or dry-run dispatch.
-> For conductor operations, see [`../SKILL.md`](../SKILL.md); for state and recovery contracts, see [`./conduct-state.md`](./conduct-state.md); for tag filtering, see [`./conduct-node-tags.md`](./conduct-node-tags.md).
+> For conductor operations, see [`../SKILL.md`](../SKILL.md); for state and recovery contracts, see [`./conduct-state.md`](./conduct-state.md); for explicit subgraph coloring, see [`./conduct-node-tags.md`](./conduct-node-tags.md).
 
 ## 1. Single Entry Point and Spawner Resolution
 
@@ -11,7 +11,7 @@
 - **Required prompt**: `-PromptFile` is mandatory—spawners only open worker sessions and exit with an error if no prompt file is supplied.
 - **Skill-driven chains (`tools/conduct/spawn/chain-spawn.py`)**: A CLI wrapper routed through the same `spawn_session()` door so session notes and degradation markers stay uniform. Because skill chains place prompts outside the standard launch directory, launch-claim mutex does not prevent two concurrent calls from firing the same prompt file twice.
 - **Session note capture**: On success, the spawner's final stdout line (`spawned: session <id> (...)` on DSH, `spawned: automation <id> (session <id>, ...)` on ZCode) is the single source of the new session ID, which `sw` records in the node's local run manifest (machine-local, never committed).
-- **Dry-run**: Set `DSH_CONDUCT_SPAWN_DRY_RUN=1` to run the full argv/dispatch path and report the command without opening a real session.
+- **Dry-run**: Set `DSH_CONDUCT_SPAWN_DRY_RUN=1` to run the full argv/dispatch path and report the command without opening a real session. `sw dispatch --dry-run` is the other reading: it rehearses the plugin gate and prints what would open, opening nothing and writing nothing — the two switches stay distinct.
 
 ### Spawner Selection Precedence
 

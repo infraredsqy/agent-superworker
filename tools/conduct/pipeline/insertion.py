@@ -7,9 +7,9 @@ the same picking rules every other node goes through (`_pick_next` and the ranki
 here holds a shared decision, so two sources never have to know about each other: each lands its own
 node, and the ranking is what orders them.
 
-**A source declares, this file does.** A source says what node it wants (title, tags, spec text) and
-where it goes (`after` / `before`); this file is the one implementation of the three steps that turn
-that into a node:
+**A source declares, this file does.** A source says what node it wants (title, dedupe identity,
+spec text) and where it goes (`after` / `before`); this file is the one implementation of the three
+steps that turn that into a node:
 
   1. **the uuid** -- `dag-manage add` mints it, and it is printed on that command's stdout and
      nowhere else, so `read_new_node_id` goes through `seam.capture` (`run` throws stdout away);
@@ -67,12 +67,12 @@ class HalfLandedInsertion(RuntimeError):
 
 # ── the declaration: what goes in, where it goes ────────────────────────────
 
-def insert(project, *, title: str, tags=(), spec_of, after: str | None = None,
+def insert(project, *, title: str, spec_of, after: str | None = None,
            before: str | None = None, close_commands: list | None = None,
            inserted_by: str | None = None) -> dict:
     """The whole graph edit as one package: the node, its edges, and the commands that run them.
 
-    `title` / `tags` / `spec_of` are what the SOURCE decides, and nothing here looks inside them:
+    `title` / `spec_of` are what the SOURCE decides, and nothing here looks inside them:
     `spec_of(node_id)` is the text, called twice on purpose (once here so a builder that explodes
     leaves nothing behind, once more in `mint` with the real uuid) because the uuid does not exist
     until `add` has run.
@@ -83,24 +83,25 @@ def insert(project, *, title: str, tags=(), spec_of, after: str | None = None,
     is a no-op), because while it is still in place `after -> new -> before` closes a cycle through
     it and the graph tool refuses a graph with a cycle in it. Dropping the edge is also what makes
     the insertion VOID the close's current pick: whatever `before` was going to be, it now waits.
+    Both left out -- the drain's landing -- wires nothing: the node enters the graph ready.
 
     `close_commands` is the mechanical close this insertion rides on. It goes FIRST, and never the
     other way round: the judgement that decided to insert read the graph as it is on disk, so the
     node this close settles has to be marked before the new node is created.
 
-    `inserted_by` is the landing node's dedupe identity (who asked for it -- the plugin's name
-    today): the package carries it and the `add` argv hands it to the graph writer, so the node
-    record grows its `inserted_by` cell -- the identity's one landing place on the record.
+    `inserted_by` is the landing node's dedupe identity (who asked for it -- the offer's own word,
+    or the plugin's name): the package carries it and the `add` argv hands it to the graph writer,
+    so the node record grows its `inserted_by` cell -- the identity's one landing place on the
+    record, and the one cell the plugin's own dedupe question reads back.
 
     The `add` command is ALSO handed back on its own, as `add_command`: its stdout is the only place
     its uuid appears, so `writer.apply` runs it separately (`mint`). `commands` keeps the marker
     where it belongs, so the order the pipeline and the graph tool demand cannot drift.
     """
-    tags = [str(t) for t in tags if str(t).strip()]
     spec = spec_of(NEW_NODE)
     if not isinstance(spec, str):
         raise TypeError(f'`spec_of` must return the node\'s text as a string, got {type(spec).__name__}')
-    add = ['add', *_add_argv(title, tags, inserted_by)]
+    add = ['add', *_add_argv(title, inserted_by)]
     commands = [*(close_commands or []), [ADD_MARKER]]
     if after and before:
         commands.append(seam.dag('undepend', before, after))
@@ -109,15 +110,14 @@ def insert(project, *, title: str, tags=(), spec_of, after: str | None = None,
     if after and before:
         commands.append(seam.dag('depend', before, '--on', NEW_NODE))
     return {
-        'title': title, 'tags': tags, 'spec_path': node_spec_path(project, NEW_NODE),
+        'title': title, 'spec_path': node_spec_path(project, NEW_NODE),
         'add_command': seam.dag(*add), 'spec_of': spec_of, 'commands': commands,
         **({'inserted_by': inserted_by} if inserted_by else {}),
     }
 
 
-def _add_argv(title: str, tags, inserted_by: str | None = None) -> list:
-    """`add`'s own arguments: the title, the tags when there are any, the dedupe identity when the
-    package carries one, and nothing else.
+def _add_argv(title: str, inserted_by: str | None = None) -> list:
+    """`add`'s own arguments: the title, and the dedupe identity when the package carries one.
 
     The generated text does not travel through `add` at all: the node's record carries no cell for
     it, so `write_spec` puts it in `spec.md` and nowhere else. The identity is the one exception --
@@ -125,8 +125,6 @@ def _add_argv(title: str, tags, inserted_by: str | None = None) -> list:
     writer's door for it.
     """
     argv = [title]
-    if tags:
-        argv += ['--tags', ','.join(tags)]
     if inserted_by:
         argv += ['--inserted-by', inserted_by]
     return argv

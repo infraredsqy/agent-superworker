@@ -133,14 +133,13 @@ class Debt:
     in the worker's own note (`TicketDebt`) or is computed by a tool out of a store (`PoolDebt`).
     """
 
-    #: The plugin folder, and the five names its declaration owns: the switch that turns it on and
-    #: off, the line it compares against, the reading it draws its number from, the dedupe tag the
-    #: outside writes down to name this debt, and the method its generated node points a session at.
+    #: The plugin folder, and the four names its declaration owns: the switch that turns it on and
+    #: off, the line it compares against, the reading it draws its number from, and the method its
+    #: generated node points a session at (the node's dedupe identity, its `inserted_by` cell).
     plugin = ''
     switch = ''
     line = ''
     reading = ''
-    tag = ''
     method = ''
     #: Which source the number comes from -- the core's own `ticket` (a number a session reports in
     #: its note), or a name the plugin's own declaration claims for a number its own tool computes
@@ -197,7 +196,6 @@ class TicketDebt(Debt):
     switch = 'test_audit'
     line = 'test_seconds_limit'
     reading = 'test_seconds'
-    tag = 'test-audit:test_seconds'
     method = 'sw-test-audit'
     source = 'ticket'
     when_knob = line                       # the form asks once this line is in force
@@ -228,7 +226,6 @@ class PoolDebt(Debt):
     switch = 'issue_pool'
     line = 'issue_pool_weight_limit'
     reading = 'issue_pool_weight'
-    tag = 'issue:issue_pool_weight'
     method = 'sw-issue-repair'
     source = 'pool'                        # nobody reports it: the tool computes it, so no form asks
     subject = "the issue pool's weighted sum"
@@ -277,9 +274,9 @@ def coding_line(test, debt, *, thresholds=True, value=None, dispatch=True, pair=
     subject is the line's own settings takes just the head.
     """
     sb = test.make()
-    sb.add_node(NODE, 'Write code A', mode='auto', tags=['coding'])
+    sb.add_node(NODE, 'Write code A', mode='auto')
     if pair:
-        sb.add_node(NODE2, 'Write code B', mode='auto', tags=['coding'], deps=[NODE])
+        sb.add_node(NODE2, 'Write code B', mode='auto', deps=[NODE])
     sb.start_cycle(nodes=[NODE, NODE2] if pair else [NODE])
     if thresholds:
         sb.set_policy('cyc', debt.line, debt.at)
@@ -321,6 +318,9 @@ class DebtWorker(WorkerSession):
         # Each instance starts from the real graph: `last_added` is whatever the last `add` in this
         # process minted, which belongs to another sandbox's case as often as not.
         self.own = set()
+        # Whether one of this debt's own nodes has RUN yet: from that moment the debt is repaid and
+        # every later note reports the repaired number.
+        self.repaid = False
 
     def work(self, action):
         """Note what this pass inserted, repay the debt when that node's turn comes, then report.
@@ -334,10 +334,15 @@ class DebtWorker(WorkerSession):
         node = action.get('node_id') or self.sb.current_node(self.cycle)
         if node in self.own:
             self.debt.repay(self.sb, self.settled)
+            self.repaid = True
         return super().work(action)
 
     def outputs_for(self, action, deliverable, node):
-        value = self.settled if node in self.own else self.crosses
+        """The number this session reports: the crossing one until the debt's own node has run, the
+        repaired one after -- once the debt node repaid, the debt stays repaid, and a later note that
+        reported the crossing again would cross the metric anew at the next close (the close seam is
+        asked on every settle)."""
+        value = self.settled if (self.repaid or node in self.own) else self.crosses
         return {**super().outputs_for(action, deliverable, node), **self.debt.note(value)}
 
 
@@ -364,9 +369,7 @@ class ChannelCases:
         Two projects walk the same line, the one difference being that one of them wrote one more line
         onto its cycle. The configured one still inserts **nothing** (the number is under the line),
         so the two ledgers must match word for word -- the policies slot aside (it is supposed to
-        differ). The rest follows
-        `TestNodeTags.test_an_untagged_cycle_picks_what_it_always_picked`: a timestamp is a legitimate
-        difference, and nothing else may change by a word.
+        differ). Timestamps are a legitimate difference, and nothing else may change by a word.
         """
         def walked(data):
             """Drop the policies slot from the ledger: what the close wrote is all in what is left."""
@@ -461,9 +464,10 @@ class ChannelCases:
         self.assertEqual(nodes[made]['status'], 'todo')
         self.assertEqual(sb.path_nodes(), [NODE])
 
-        # the declaration's dedupe tag is the only tag the outside writes to name this debt; which
-        # line runs the node is the coloring's answer, not a word on the node
-        self.assertIn(self.DEBT.tag, nodes[made]['tags'])
+        # the node's `inserted_by` cell carries the metric's method -- the dedupe identity the
+        # outside writes down to name this debt; which line runs the node is the coloring's answer,
+        # not a word on the node
+        self.assertEqual(self.DEBT.method, nodes[made].get('inserted_by'))
         self.assertIn(made, sb.cycle()['nodes'],
                       'the landed insertion was colored into the asking line\'s subgraph')
 
@@ -533,9 +537,9 @@ class ChannelCases:
         "start running" apart.
         """
         sb = self.make()
-        sb.add_node(NODE, 'Write code A', mode='auto', tags=['coding'])
-        sb.add_node(NODE2, 'Write code B', mode='auto', tags=['coding'], deps=[NODE])
-        sb.add_node(NODE3, 'Write code C', mode='auto', tags=['coding'], deps=[NODE])
+        sb.add_node(NODE, 'Write code A', mode='auto')
+        sb.add_node(NODE2, 'Write code B', mode='auto', deps=[NODE])
+        sb.add_node(NODE3, 'Write code C', mode='auto', deps=[NODE])
         sb.start_cycle(nodes=[NODE, NODE2, NODE3])
         sb.set_policy('cyc', 'parallel', 3)
         sb.set_policy('cyc', self.DEBT.line, self.DEBT.at)
@@ -683,8 +687,8 @@ class SwitchCases:
         `node`; `value=None` writes nothing at all (the never-set case).
         """
         sb = self.make()
-        sb.add_node(NODE, 'Write code A', mode='auto', tags=['coding'])
-        sb.add_node(NODE2, 'Write code B', mode='auto', tags=['coding'], deps=[NODE])
+        sb.add_node(NODE, 'Write code A', mode='auto')
+        sb.add_node(NODE2, 'Write code B', mode='auto', deps=[NODE])
         sb.start_cycle(nodes=[NODE, NODE2])
         sb.set_policy('cyc', self.DEBT.line, self.DEBT.at)
         if value is not None:
@@ -827,7 +831,7 @@ class ThresholdCases:
         """The line is written onto the cycle's `policies`, and the instructions list gains not a
         word -- the ledger is for things somebody said."""
         sb = self.make()
-        sb.add_node(NODE, 'Write code', mode='auto', tags=['coding'])
+        sb.add_node(NODE, 'Write code', mode='auto')
         sb.start_cycle()
 
         sb.set_policy('cyc', self.DEBT.line, self.DEBT.at)
@@ -841,7 +845,7 @@ class ThresholdCases:
         """A line that never configured it does not carry this key at all: it resolves to nothing,
         and the plugin is simply inert for it."""
         sb = self.make()
-        sb.add_node(NODE, 'Write code', mode='auto', tags=['coding'])
+        sb.add_node(NODE, 'Write code', mode='auto')
         sb.start_cycle()
 
         self.assertIsNone(pipeline.resolve_knob(sb.root, self.DEBT.line, cycle=sb.cycle()))
@@ -852,8 +856,8 @@ class ThresholdCases:
         one the close reads, with no line policy at all -- "in force for this close", not "in this
         line's policies"."""
         sb = self.make()
-        sb.add_node(NODE, 'Write code A', mode='auto', tags=['coding'])
-        sb.add_node(NODE2, 'Write code B', mode='auto', tags=['coding'], deps=[NODE])
+        sb.add_node(NODE, 'Write code A', mode='auto')
+        sb.add_node(NODE2, 'Write code B', mode='auto', deps=[NODE])
         sb.start_cycle(nodes=[NODE, NODE2])
         set_config(sb, self.DEBT.line, self.DEBT.at)     # the project layer, not the line's own
         sb.advance()['plan']
@@ -872,8 +876,8 @@ class ThresholdCases:
         """Narrow beats wide: the project states a much wider line, the line states its own, and the
         line's own is what judges."""
         sb = self.make()
-        sb.add_node(NODE, 'Write code A', mode='auto', tags=['coding'])
-        sb.add_node(NODE2, 'Write code B', mode='auto', tags=['coding'], deps=[NODE])
+        sb.add_node(NODE, 'Write code A', mode='auto')
+        sb.add_node(NODE2, 'Write code B', mode='auto', deps=[NODE])
         sb.start_cycle(nodes=[NODE, NODE2])
         set_config(sb, self.DEBT.line, self.DEBT.at * 3)
         sb.set_policy('cyc', self.DEBT.line, self.DEBT.at)
@@ -981,8 +985,8 @@ class TestPoolScope(ScopeCases, Base):
         line is under its line: `ctx.capture` is the one road, so the child process count says which
         half ran."""
         sb = self.make()
-        sb.add_node(NODE, 'Write code A', mode='auto', tags=['coding'])
-        sb.add_node(NODE2, 'Write code B', mode='auto', tags=['coding'], deps=[NODE])
+        sb.add_node(NODE, 'Write code A', mode='auto')
+        sb.add_node(NODE2, 'Write code B', mode='auto', deps=[NODE])
         sb.start_cycle()
         sb.advance()['plan']
         self.DEBT.report(sb, NODE, None)           # the ticket carries nothing, as always
@@ -1058,9 +1062,9 @@ class DedupCases:
         """The debt node is delivered (`completed`) with the number back under the line, and the debt
         crosses again: the next over-the-line number inserts a fresh node as usual."""
         sb = self.make()
-        sb.add_node(NODE, 'Write code A', mode='auto', tags=['coding'])
-        sb.add_node(NODE2, 'Write code B', mode='auto', tags=['coding'], deps=[NODE])
-        sb.add_node(NODE3, 'Write code C', mode='auto', tags=['coding'], deps=[NODE])
+        sb.add_node(NODE, 'Write code A', mode='auto')
+        sb.add_node(NODE2, 'Write code B', mode='auto', deps=[NODE])
+        sb.add_node(NODE3, 'Write code C', mode='auto', deps=[NODE])
         sb.start_cycle(nodes=[NODE, NODE2, NODE3])
         sb.set_policy('cyc', self.DEBT.line, self.DEBT.at)
         sb.advance()['plan']
@@ -1087,7 +1091,8 @@ class DedupCases:
         # repaid metric that crosses again inserts a fresh one rather than reusing the finished one.
         self.assertEqual(len(sb.dag()['nodes']), 5,
                          'a repaid metric that crosses again must insert a fresh node')
-        debts = [n for n in sb.dag()['nodes'].values() if self.DEBT.tag in (n.get('tags') or [])]
+        debts = [n for n in sb.dag()['nodes'].values()
+                 if n.get('inserted_by') == self.DEBT.method]
         self.assertEqual(len(debts), 2, f'the repayment did not free the metric: {debts}')
         self.assertEqual(sorted(n['status'] for n in debts), ['completed', 'todo'])
 
@@ -1103,10 +1108,10 @@ class DedupCases:
         """The dedup read is "still open", and `shelved` is not: a human who never revives one would
         leave the plugin mute forever if it counted."""
         sb = self.make()
-        sb.add_node(NODE, 'Write code A', mode='auto', tags=['coding'])
-        sb.add_node(NODE2, 'Write code B', mode='auto', tags=['coding'], deps=[NODE])
+        sb.add_node(NODE, 'Write code A', mode='auto')
+        sb.add_node(NODE2, 'Write code B', mode='auto', deps=[NODE])
         sb.add_node('dddddddd-4444-4444-8444-dddddddddddd', 'an old debt pass',
-                    status='shelved', tags=[self.DEBT.tag])
+                    status='shelved', inserted_by=self.DEBT.method)
         sb.start_cycle(nodes=[NODE, NODE2])
         sb.set_policy('cyc', self.DEBT.line, self.DEBT.at)
         sb.advance()['plan']
@@ -1198,8 +1203,8 @@ class TestTheTwoLinesInOneClose(Base):
         note, the pool's in the store the issue tool reads. `None` leaves that debt under its line.
         """
         sb = self.make()
-        sb.add_node(NODE, 'Write code A', mode='auto', tags=['coding'])
-        sb.add_node(NODE2, 'Write code B', mode='auto', tags=['coding'], deps=[NODE])
+        sb.add_node(NODE, 'Write code A', mode='auto')
+        sb.add_node(NODE2, 'Write code B', mode='auto', deps=[NODE])
         sb.start_cycle(nodes=[NODE, NODE2])
         sb.set_policy('cyc', TICKET.line, TICKET.at)
         sb.set_policy('cyc', POOL.line, POOL.at)
@@ -1232,30 +1237,34 @@ class TestTheTwoLinesInOneClose(Base):
         self.assertEqual(2, len(made), f'two crossings must land two nodes: {sorted(nodes)}')
         # each is a direct dependent of the node that was closed, so both are ready together
         self.assertEqual([[NODE], [NODE]], sorted(nodes[uid]['dependencies'] for uid in made))
-        # each node carries its OWN debt's tag and the other one's tag is not on it: two tags means
-        # two different nodes, not one node wearing both and one wearing none
+        # each node carries its OWN debt's identity (`inserted_by` == the metric's method) and not
+        # the sibling's: two identities means two different nodes, not one node wearing both and one
+        # wearing none
         debts = (TICKET, POOL)
         by_metric = {debt.reading: debt for debt in debts}
-        owner = {}                                 # metric -> the one node carrying its tag
+        owner = {}                                 # metric -> the one node carrying its identity
         for uid in made:
-            own = [debt for debt in debts if debt.tag in nodes[uid]['tags']]
+            own = [debt for debt in debts if nodes[uid].get('inserted_by') == debt.method]
             self.assertEqual(1, len(own),
-                             f'{uid} must carry exactly one debt tag, has {nodes[uid]["tags"]}')
+                             f'{uid} must carry exactly one debt identity, has '
+                             f'{nodes[uid].get("inserted_by")!r}')
             self.assertNotIn(own[0].reading, owner,
-                             f'two nodes carry the same debt tag: {uid} and '
+                             f'two nodes carry the same debt identity: {uid} and '
                              f'{owner.get(own[0].reading)}')
             owner[own[0].reading] = uid
         self.assertEqual(set(by_metric), set(owner),
-                         f'one node per debt tag, both debts here: {owner}')
-        # the action's two insertions pair with those two nodes BY THEIR TAG: the reading a plugin
-        # judged is the reading whose node it made, and its tags are that reading's tag alone. The
-        # plugin's own sentence travels beside it (`why`) and is not what the pairing reads -- the
-        # core does not interpret it, so neither does this.
+                         f'one node per debt identity, both debts here: {owner}')
+        # the action's two insertions pair with those two nodes BY THEIR NODE ID: the reading a
+        # plugin judged is the reading whose node it made. The plugin's own sentence travels beside
+        # it (`why`) and is not what the pairing reads -- the core does not interpret it, so neither
+        # does this.
         named = {}
         for item in action['insertions']:
-            own = [debt for debt in debts if debt.tag in item['tags']]
+            uid = item.get('node_id')
+            own = [debt for debt in debts
+                   if nodes.get(uid, {}).get('inserted_by') == debt.method]
             self.assertEqual(1, len(own),
-                             f'an insertion must carry exactly one debt tag: {item["tags"]}')
+                             f'an insertion must name exactly one debt\'s node: {item}')
             metric = own[0].reading
             self.assertTrue(item.get('why'), f'{metric}: the insertion carries no reason of its own')
             self.assertNotIn(metric, named, f'one insertion per metric: {action["insertions"]}')
@@ -1264,10 +1273,10 @@ class TestTheTwoLinesInOneClose(Base):
                          f'the insertions name other metrics than the nodes carry: {named}')
         for metric, item in named.items():
             debt = by_metric[metric]
-            self.assertEqual([debt.tag], [tag for tag in item['tags'] if tag in (TICKET.tag, POOL.tag)],
-                             f'{metric}: the insertion wears {item["tags"]}')
+            self.assertEqual(debt.method, nodes[item['node_id']].get('inserted_by'),
+                             f'{metric}: the node behind this insertion is not this debt\'s')
             self.assertEqual(owner[metric], item['node_id'],
-                             f'{metric}: the insertion names a node its tag does not sit on')
+                             f'{metric}: the insertion names a node it did not make')
         # and each node's own text points at its own method only: a session for one debt is never
         # handed the sibling's skill, and the two nodes do not read as the same debt
         for debt in debts:
@@ -1304,8 +1313,8 @@ class TestTheTwoLinesInOneClose(Base):
         self.assertEqual(action['action'], 'settle')
         self.assertTrue(action.get('insertions'), action)
         self.assertEqual(1, len(made), f'only one line crossed: {action}')
-        self.assertIn(TICKET.tag, nodes[made[0]]['tags'])
-        self.assertNotIn(POOL.tag, nodes[made[0]]['tags'])
+        self.assertEqual(TICKET.method, nodes[made[0]].get('inserted_by'))
+        self.assertNotEqual(POOL.method, nodes[made[0]].get('inserted_by'))
 
     @requires_plugin(TICKET.plugin, POOL.plugin)
     def test_only_the_pools_crossing_lands_one_node(self):
@@ -1320,8 +1329,8 @@ class TestTheTwoLinesInOneClose(Base):
         self.assertEqual(action['action'], 'settle')
         self.assertTrue(action.get('insertions'), action)
         self.assertEqual(1, len(made), f'only one line crossed: {action}')
-        self.assertIn(POOL.tag, nodes[made[0]]['tags'])
-        self.assertNotIn(TICKET.tag, nodes[made[0]]['tags'])
+        self.assertEqual(POOL.method, nodes[made[0]].get('inserted_by'))
+        self.assertNotEqual(TICKET.method, nodes[made[0]].get('inserted_by'))
 
     def one_folder(self, kept):
         """One plugin installed and the other gone, with BOTH debts over their lines.
@@ -1332,8 +1341,8 @@ class TestTheTwoLinesInOneClose(Base):
         case, so its debt is left standing.
         """
         sb = self.make()
-        sb.add_node(NODE, 'Write code A', mode='auto', tags=['coding'])
-        sb.add_node(NODE2, 'Write code B', mode='auto', tags=['coding'], deps=[NODE])
+        sb.add_node(NODE, 'Write code A', mode='auto')
+        sb.add_node(NODE2, 'Write code B', mode='auto', deps=[NODE])
         sb.start_cycle(nodes=[NODE, NODE2])
         sb.set_policy('cyc', kept.line, kept.at)
         sb.advance()['plan']                                  # the dispatch for NODE
@@ -1358,8 +1367,8 @@ class TestTheTwoLinesInOneClose(Base):
         made = [uid for uid in nodes if uid not in (NODE, NODE2)]
         self.assertEqual(1, len(made),
                          f'only the installed plugin may insert: {action}')
-        self.assertIn(kept.tag, nodes[made[0]]['tags'])
-        self.assertNotIn(gone.tag, nodes[made[0]]['tags'])
+        self.assertEqual(kept.method, nodes[made[0]].get('inserted_by'))
+        self.assertNotEqual(gone.method, nodes[made[0]].get('inserted_by'))
         self.assertEqual(nodes[made[0]]['dependencies'], [NODE])
         self.assertEqual(nodes[NODE2]['dependencies'], [made[0]])
         self.assertEqual([NODE], sb.path_nodes(), 'the close still settled the node it closed')

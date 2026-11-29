@@ -406,7 +406,7 @@ def _knob_line(name: str, spec: dict) -> str:
 
 def _report_plugins() -> int:
     """Say which plugins are installed and how each one works -- its own summary, the knobs it
-    declares, the tags and methods the outside writes down, the reading sources it computes itself,
+    declares, the methods the outside writes down, the reading sources it computes itself,
     the commands it contributes -- print every problem the validator found, and count those problems
     for the doctor's exit code.
 
@@ -414,7 +414,8 @@ def _report_plugins() -> int:
     plugin, and that sentence is what makes it visible.
 
     This is the door a skill points at when it has to say "go look at what is installed": the listing
-    is the declarations' own words, so no skill has to carry a plugin's name, its tags or its method.
+    is the declarations' own words, so no skill has to carry a plugin's name, its identity or its
+    method.
 
     The questions are the validator's (`plugin_registry.verify()`), which is also what the test
     suite asks: the declarations against the core's closed sets, the method skills each one names, and
@@ -444,12 +445,9 @@ def _report_plugins() -> int:
             for index, (name, spec) in enumerate(mine):
                 lead = '      knobs: ' if index == 0 else '             '
                 print(lead + _knob_line(name, spec))
-            tags = registry.tags_of(plugin)
             methods = registry.methods_of(plugin)
             claimed = registry.sources_of(plugin)
             words = registry.commands_of(plugin)
-            if tags:
-                print('      tags: ' + ', '.join(tags))
             if methods:
                 print('      methods: ' + ', '.join(methods))
             if claimed:

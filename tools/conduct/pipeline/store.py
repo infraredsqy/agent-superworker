@@ -136,6 +136,7 @@ cycle_policy = _STATE_CYCLES.cycle_policy
 cycle_nodes_of = _STATE_CYCLES.cycle_nodes_of
 cycle_unfinished = _STATE_CYCLES.cycle_unfinished
 cycle_archived = _STATE_CYCLES.cycle_archived
+cycle_drain_ready = _STATE_CYCLES.cycle_drain_ready
 cycle_paused = _STATE_CYCLES.cycle_paused
 cycle_kind_of = _STATE_CYCLES.cycle_kind_of
 cycle_schedule_block = _STATE_CYCLES.cycle_schedule_block

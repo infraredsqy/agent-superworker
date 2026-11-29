@@ -125,7 +125,8 @@ class FastStateManage:
                          '--spawner': ('spawner', True, None)}),
         'dispatch': (('id',), {'--project': ('project', True, None),
                                '--json': ('json', False, False),
-                               '--spawner': ('spawner', True, None)}),
+                               '--spawner': ('spawner', True, None),
+                               '--dry-run': ('dry_run', False, False)}),
     }
     #: Verb -> the positionals its parser declares `nargs='*'` or `nargs='+'`: such a positional
     #: swallows the contiguous run of non-flag tokens where it stands.
@@ -310,7 +311,6 @@ class InProcessDagManage:
                  '--depends-on': ('depends_on', True, None),
                  '--mode': ('mode', True, None),
                  '--weight': ('weight', True, None),
-                 '--tags': ('tags', True, None),
                  '--cycle': ('cycle', True, None),
                  '--inserted-by': ('inserted_by', True, None)}),
         'list': ((), {'--ready': ('ready', False, False),
@@ -320,8 +320,7 @@ class InProcessDagManage:
                       '--verbose': ('verbose', False, False),
                       '-v': ('verbose', False, False),
                       '--limit': ('limit', True, 0),
-                      '-n': ('limit', True, 0),
-                      '--tags': ('tags', True, None)}),
+                      '-n': ('limit', True, 0)}),
         'status': (('uuid', 'status'), {}),
         'depend': (('uuid',), {'--on': ('on', True, None)}),
         'undepend': (('uuid', 'dep'), {'--from': ('from_', True, None)}),

@@ -6,7 +6,8 @@ may touch arrives in the `ctx` it is handed (`plugin_host.Context`) --
 
     ctx.knob(name)            the effective value of one knob, from the whole resolution chain
     ctx.reading(key)          the number one declared reading answers: the ticket's
-    ctx.nodes_with_tag(tag)   the ids of the still-open nodes carrying one tag
+    ctx.nodes_inserted_by(id) the ids of the still-open nodes one identity inserted (the dedupe
+                              question, read off the node record's `inserted_by` cell)
     ctx.spec_path(node_id)    where a node's own `spec.md` lands (this tree's layout, not ours)
     ctx.project / ctx.cycle / ctx.node_id / ctx.sig / ctx.dag / ctx.target
 
@@ -15,12 +16,14 @@ comparing the number against the line, assembling the offer and writing the node
 all live here, and the sibling plugin that watches the issue pool carries its own copy of the same
 mechanism: nothing of this is shared between plugins or lifted into the core. The core merges the
 names and looks for clashes, and it is the core's `insertion.py` that turns the offer into a node.
+Whether this plugin is asked at all is the host's two gates (`enable_knob`, and the declaration's
+`applies_to` against the line's `kind`) -- no judgement of that lives here.
 
 `offer(ctx)` is the whole of its contract with the core: it answers the insertion this plugin wants
-now (a title, tags, a text builder and the sentence saying why), or `None` -- the common case.
-It never writes a file, never opens a session, and never raises for a missing number: a project that
-configured no line gets `None` here, which is what keeps a close without knobs byte-for-byte what it
-was before this plugin existed.
+now (a title, the dedupe identity, a text builder and the sentence saying why), or `None` -- the
+common case. It never writes a file, never opens a session, and never raises for a missing number: a
+project that configured no line gets `None` here, which is what keeps a close without knobs
+byte-for-byte what it was before this plugin existed.
 
 **The number is optional, and a garbled one reads as "not known this pass".** The line lives in the
 line's own policies (`policies.test_seconds_limit`) or a wider layer of the chain, and the ticket
@@ -34,10 +37,10 @@ import json
 from pathlib import Path
 
 # ── the declaration beside this file ─────────────────────────────────────────
-# The names (which reading, which line, which tag, which method) live in `plugin.json`, never a
-# second time here; this reads it. A declaration that cannot be read leaves the plugin with no
-# judgement at all -- the runtime's answer for "this plugin is broken this pass", the same as an
-# exception inside `offer`.
+# The names (which reading is taken, which line it is compared against, what the dedupe method is
+# called) live in `plugin.json` and are never copied a second time here; this is where it is read. A
+# declaration that cannot be read equals no judgement this round for this plugin (the same path as
+# blowing up inside `offer`).
 
 _HERE = Path(__file__).resolve().parent
 DECLARATION = _HERE / 'plugin.json'
@@ -61,9 +64,9 @@ def declaration() -> dict | None:
 
 
 #: What this plugin's reading measures, in the words the generated spec shows a reader. The
-#: declaration owns the mechanical half (which line, which tag, which method); this owns the prose
-#: only, and a metric the declaration names but this table does not know is simply not judged (the
-#: doctor is where a declaration that names an unknown reading is reported).
+#: declaration owns the mechanical half (which line it is compared against, which dedupe method);
+#: this owns the prose only, and a metric the declaration names but this table does not know is
+#: simply not judged (the doctor is where a declaration that names an unknown reading is reported).
 #:
 #: `where` says how the number was obtained, so a node handed one knows whether to go and measure or
 #: to go and look. `subject` / `criterion` / `remedy` are the mechanical completion rule the spec
@@ -117,16 +120,6 @@ def metrics(decl: dict) -> list:
     return out
 
 
-def _is_code_line(cycle: dict) -> bool:
-    """Only a line about code is judged: this metric is code-branch debt.
-
-    The line's own word is its `kind` (`sw cycle create --kind`, the knob the settings chain
-    carries): the default `code` is the absent key, so a line that never declared reads as a code
-    line -- the tolerance is the same on every reader of that cell.
-    """
-    return (cycle.get('kind') or 'code') == 'code'
-
-
 # ── the judgement ────────────────────────────────────────────────────────────
 
 def _wired(metric: dict, values: dict, lines: dict):
@@ -148,14 +141,14 @@ def offer(ctx):
     """The insertion this plugin wants now, or `None` (the common case).
 
     `None` covers every way the plugin stays shut: no number for the metric, no line on this line, a
-    number under its line, a line that is not about code, a plugin that was turned off, and a metric
-    that ALREADY has a node open on the graph -- one metric, one live node at a time.
+    number under its line, and this metric's node still open on the graph -- one identity has one
+    live node at a time (the dedupe reads the `inserted_by` cell the landed node carries). Whether
+    this plugin is asked at all is not one of them: the host's two gates (`enable_knob`, and the
+    declaration's `applies_to` against the line's `kind`) are answered before this door is knocked
+    on.
     """
     decl = declaration()
     if not decl:
-        return None
-    cycle = ctx.cycle or {}
-    if not _is_code_line(cycle):
         return None
     declared = metrics(decl)
     if not declared:
@@ -169,9 +162,6 @@ def offer(ctx):
         # Nothing configured: the close's answer is `None`. This is the regression floor -- a
         # project that never configured a line closes as it always did.
         return None
-    enable = decl.get('enable_knob')
-    if enable and ctx.knob(enable) == 'off':
-        return None
     values = {}
     for metric in declared:
         got = _number(ctx.reading(metric['reading']))
@@ -183,8 +173,9 @@ def offer(ctx):
         got = _wired(metric, values, lines)
         if got is None:
             continue
-        if ctx.nodes_with_tag(metric['tag']):
-            # One metric, one live node: while one of them is still in play, the next crossing waits.
+        if ctx.nodes_inserted_by(metric['method']):
+            # One identity, one live node: while this metric's node is still open, the next
+            # crossing waits.
             continue
         value, line = got
         hit = {**metric, 'value': value, 'at': line}
@@ -192,7 +183,7 @@ def offer(ctx):
         # A CALLABLE, not the text: the node's uuid decides where its spec lands, and the uuid does
         # not exist until the node has been created (`insertion.mint`).
         hit['spec_of'] = lambda node_id, _hit=hit: spec(_hit, ctx.spec_path(node_id))
-        return _offer(ctx, cycle, hit)
+        return _offer(ctx, hit)
     return None
 
 
@@ -201,11 +192,12 @@ def _shown(value: float, unit: str) -> str:
     return f'{value:g}{unit}'
 
 
-def _offer(ctx, cycle: dict, hit: dict) -> dict:
+def _offer(ctx, hit: dict) -> dict:
     """The one crossing, as the core reads it: what to insert, and the words around it."""
     target = ctx.target or {}
     target_id = target.get('id') or ''
     closed = ctx.node_id or ''
+    cycle_id = (ctx.cycle or {}).get('id')
     reading = _shown(hit['value'], hit['unit'])
     line = _shown(hit['at'], hit['unit'])
     note = (f'{hit["subject"]} read {reading}, over the line {line} in force for this close '
@@ -213,13 +205,14 @@ def _offer(ctx, cycle: dict, hit: dict) -> dict:
             f'and the {target.get("title") or target_id} it had picked. No session was opened, '
             f'and the inserted node is not claimed: the next pick takes it by the usual ranking. '
             f'After committing and pushing: '
-            f'`sw advance --cycle {cycle.get("id")} --json`.')
+            f'`sw advance --cycle {cycle_id} --json`.')
     return {
         'title': hit['title'],
-        # The dedupe tag is the only tag the node carries: which line runs it is the coloring's
-        # answer (the core colors every landed insertion into the asking line's subgraph), not a
-        # word on the node.
-        'tags': [hit['tag']],
+        # The dedupe identity: the node's `inserted_by` cell carries it once landed, and one
+        # identity has one live node at a time. The metric's method is the identity, exactly as the
+        # declaration names it. Which line runs the node is the coloring's answer (the core colors
+        # every landed insertion into the asking line's subgraph), not a word on the node.
+        'identity': hit['method'],
         'spec_of': hit['spec_of'],
         'why': f'{hit["reading"]} = {reading} (line {line})',
         'note': note,

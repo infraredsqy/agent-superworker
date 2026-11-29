@@ -9,13 +9,13 @@ from __future__ import annotations
 from pathlib import Path
 
 from . import plugin_host, seam
-from .store import (_holding_ids, cycle_nodes_of, cycle_parallel, cycle_policy,
+from .store import (_holding_ids, cycle_drain_ready, cycle_nodes_of, cycle_parallel, cycle_policy,
                     cycle_schedule_block, cycle_unfinished, cycle_paused, cycle_archived,
                     find_cycle, load_dag, load_signal, load_state, normalize_mode, running_cycles)
 from .nodes import holding_ready_nodes, mode_for, node_holders, node_row, ranked_ready_nodes
 from .prompts import started_marker
 from .actions import (_ask, _close_commands, _dispatch_many, _insertions_due,
-                      _pick_insertions_due, _retry_wait, _sessions_wait, _ticket_wait,
+                      _retry_wait, _sessions_wait, _ticket_wait,
                       _stop_action, attention_items)
 
 
@@ -248,9 +248,9 @@ def _fill_slots(project: Path, cycle: dict, scope: list, slots: int, dag: dict) 
 
     The one reading behind the fill: the ready set in the graph's order, **this line's own subgraph
     only** (the ranking is computed over the whole graph, the scope deletes rows), this line's own
-    hand and every other line's hand taken out, cut to the free slots. The dispatch gate and the
-    pick-time insertion seam are asked exactly where a first pick asks them, because this IS a
-    pick, made on a line that already holds cells.
+    hand and every other line's hand taken out, cut to the free slots. The dispatch gate is asked
+    exactly where a first pick asks it, because this IS a pick, made on a line that already holds
+    cells.
 
     A stop gate the line already reached stands here too (`line_stop_gate`, and the schedule block
     beside it): a count or a human gate, a pause bit or the derived archive -- any of them stops
@@ -268,11 +268,6 @@ def _fill_slots(project: Path, cycle: dict, scope: list, slots: int, dag: dict) 
     gated = _plugin_gate(project, cycle, [n['id'] for n in ready], dag)
     if gated is not None:
         return gated
-    offers = _plugin_pick_insertions(project, cycle, dag, ready[0])
-    if offers:
-        action = _pick_insertions_due(project, cycle, offers, ready[0])
-        if action is not None:
-            return action
     return _open(project, cycle, ready)
 
 
@@ -348,17 +343,6 @@ def _pick_next(project: Path, cycle: dict, scope: list, nodes: dict, dag: dict) 
         gated = _plugin_gate(project, cycle, [n['id'] for n in ready], dag)
         if gated is not None:
             return gated
-        # The other timing an insertion is allowed at: asked here, after the ready set is known and
-        # before anything is pinned, so the nodes a plugin wants enter the graph ahead of the pick
-        # instead of behind it. What comes back pins nobody -- the next step picks by ranking, and
-        # the inserted node is in that ranking.
-        offers = _plugin_pick_insertions(project, cycle, dag, ready[0])
-        if offers:
-            # `None` = every offer was skipped (a plugin whose text builder raises): the pick is
-            # then the ordinary one, exactly as if nothing had asked.
-            action = _pick_insertions_due(project, cycle, offers, ready[0])
-            if action is not None:
-                return action
         return _open(project, cycle, ready)
     holding = holding_ready_nodes(project, scope=scope, dag=dag)
     if holding:
@@ -460,11 +444,70 @@ def _settle_plan(project: Path, cycle: dict, node_id: str, sig: dict) -> dict:
     # do not mix them.)
     shelved = [] if delivered else [node_id]
 
+    # The settle's own commands, built once: every seam below rides on them (they go first, ahead of
+    # any insertion's `add`, so the dedupe judgement reads the graph as the settle leaves it).
+    settled_cmds = _close_commands(project, cycle, node_id, outcome)
+    target = filled[0] if filled else None
+
+    # ── the close-time seam: what the plugins want into the graph at this close ──
+    # Asked on every settle round, like the settle's own gates: the settle that closes a node is the
+    # only place a reading and the node this close would run next are both in hand. With nothing
+    # configured no plugin offers anything and this whole pass costs one dict lookup. An inserted
+    # node is wired in front of `filled[0]` -- the next node this line would pick -- so the ordinary
+    # ranking takes it first; with nothing ready to fill there is no edge to re-hang, and the node
+    # enters behind the one just closed. An insertion pins nothing and opens nothing, exactly like
+    # the settle it rides on.
+    offers = _plugin_insertions(project, cycle, node_id, sig, dag, target)
+    if offers:
+        inserted = _insertions_due(project, cycle, node_id, offers, target or {},
+                                   close_commands=settled_cmds)
+        if inserted is not None:
+            titles = ', '.join(item.get('title') or '(untitled)'
+                               for item in inserted.get('insertions') or [])
+            where = (f'inserted in front of the next pick ({titles})' if target else
+                     f'inserted behind the node just closed ({titles})')
+            reason = (f'{node_id[:8]} settled; {len(inserted.get("insertions") or [])} node(s) '
+                      f'{where} -- commit and push, then '
+                      f'run `sw advance --cycle {cycle["id"]} --json`')
+            return _settle_action(project, cycle, node_id, outcome, delivered,
+                                  list(inserted.get('commands') or []),
+                                  reason=reason, shelved=shelved, dag=dag, inserted=inserted)
+        # `None` = every offer was skipped (a plugin whose text builder raises): this close goes on
+        # below. One broken folder must not freeze the line at its close.
+
+    # ── the drain seam: only a finished subgraph with an empty hand reaches it, and only when the
+    # close seam inserted nothing -- ANY insertion ends the round here, and the drain is not asked.
+    # The plugins are asked on the state the settle leaves: the line's hand without this node, the
+    # graph with this node's verdict marked -- the same scene the gate reads.
+    cycle_after = {**cycle, 'holding': list(others)}
+    nodes_after = dict(dag.get('nodes') or {})
+    row = dict(nodes_after.get(node_id) or {})
+    if delivered:
+        row['status'] = 'completed'
+    nodes_after[node_id] = row
+    if cycle_drain_ready(cycle_after, nodes_after):
+        drain_offers = _plugin_drain_insertions(project, cycle_after, nodes_after)
+        if drain_offers:
+            inserted = _insertions_due(project, cycle, None, drain_offers, {},
+                                       close_commands=settled_cmds)
+            if inserted is not None:
+                titles = ', '.join(item.get('title') or '(untitled)'
+                                   for item in inserted.get('insertions') or [])
+                reason = (f'{node_id[:8]} settled and this line\'s subgraph is drained; '
+                          f'{len(inserted.get("insertions") or [])} node(s) entered the graph at '
+                          f'the drain ({titles}) -- commit and push, then '
+                          f'run `sw advance --cycle {cycle["id"]} --json`')
+                return _settle_action(project, cycle, node_id, outcome, delivered,
+                                      list(inserted.get('commands') or []),
+                                      reason=reason, shelved=shelved, dag=dag, inserted=inserted)
+            # `None` = every drain offer was skipped: the drained line goes on as the ordinary
+            # settle below, and reads as archived from here (the derived reading).
+
     if decision == 'stop' or not filled:
         # With other nodes still in flight this line is not done: those nodes are still held, so
         # the derived state stays `running` and the baton is on their own closes -- the note says
         # so, and no word on the line's own record marks any of it.
-        cmds = _close_commands(project, cycle, node_id, outcome)
+        cmds = settled_cmds
         open_notes = (f' (still holding {", ".join(x[:8] for x in others)}, their notes are '
                       f'collected as they arrive)' if decision == 'stop' and others else '')
         if not delivered and not policy_carries:
@@ -518,36 +561,10 @@ def _settle_plan(project: Path, cycle: dict, node_id: str, sig: dict) -> dict:
         return _settle_action(project, cycle, node_id, outcome, delivered, cmds,
                               reason=reason, shelved=shelved, dag=dag)
 
-    # ── the close-time seam: what the plugins want in front of the next node ──
-    # The plugins' one judgement, at the one moment it can be made: the settle that closes a node is
-    # the only place a reading and the node this close would run next are both in hand. With nothing
-    # configured no plugin offers anything and this whole pass costs one dict lookup. An inserted
-    # node is wired in front of `filled[0]` -- the next node this line would pick -- so the ordinary
-    # ranking takes it first. An insertion pins nothing and opens nothing, exactly like the settle
-    # it rides on.
-    offers = _plugin_insertions(project, cycle, node_id, sig, dag, filled[0])
-    if offers:
-        settled_cmds = _close_commands(project, cycle, node_id, outcome)
-        inserted = _insertions_due(project, cycle, node_id, offers, filled[0],
-                                   close_commands=settled_cmds)
-        if inserted is not None:
-            titles = ', '.join(item.get('title') or '(untitled)'
-                               for item in inserted.get('insertions') or [])
-            reason = (f'{node_id[:8]} settled; {len(inserted.get("insertions") or [])} node(s) '
-                      f'inserted in front of the next pick ({titles}) -- commit and push, then '
-                      f'run `sw advance --cycle {cycle["id"]} --json`')
-            action = _settle_action(project, cycle, node_id, outcome, delivered,
-                                    list(inserted.get('commands') or []),
-                                    reason=reason, shelved=shelved, dag=dag, inserted=inserted)
-            return action
-        # `None` = every offer was skipped (a plugin whose text builder raises): this close goes on
-        # as the ordinary one below. One broken folder must not freeze the line at its close.
-
-    cmds = _close_commands(project, cycle, node_id, outcome)
     following = filled[0].get('title') or filled[0]['id']
     reason = (f'{node_id[:8]} settled; {following} ({filled[0]["id"]}) is what this line would run '
               f'next -- commit and push, then run `sw advance --cycle {cycle["id"]} --json`')
-    return _settle_action(project, cycle, node_id, outcome, delivered, cmds,
+    return _settle_action(project, cycle, node_id, outcome, delivered, settled_cmds,
                           reason=reason, shelved=shelved, dag=dag)
 
 
@@ -585,19 +602,18 @@ def _settle_action(project: Path, cycle: dict, node_id: str, outcome: str, deliv
     return action
 
 
-def _plugin_pick_insertions(project: Path, cycle: dict, dag: dict,
-                             target: dict | None = None) -> list:
-    """The insertions the plugins want at a PICK, in registry order (empty is the common case).
+def _plugin_drain_insertions(project: Path, cycle: dict, nodes: dict) -> list:
+    """The insertions the plugins want at the DRAIN: the line's subgraph finished, nothing held.
 
-    The second of the two timings an insert action may occupy (`plugin_registry.TIMINGS` has three
-    cells for three timings; a plugin declares exactly one). A pick has no node being closed and no
-    ticket to read, so what a plugin is handed here is the line, the graph read for the pick and the
-    node the ranking chose -- nothing else. That is also why `node_id` / `sig` are left out: a
-    plugin that ran at a close and one that runs at a pick are different folders with different
-    declarations, and this one has no ticket to be handed.
+    The second timing an insertion may occupy (`plugin_registry.CELLS` has three cells; a plugin
+    declares exactly one). No node was closed and none was picked, so what a plugin is handed here
+    is the line as the settle leaves it, the graph as the settle leaves it, and nothing else -- no
+    node id and no ticket. That is also why `node_id` / `sig` are left out: a plugin that ran at a
+    close and one that runs at a drain are different folders with different declarations, and this
+    one has no ticket to be handed.
     """
-    ctx = plugin_host.Context(project, cycle=cycle, dag=dag, target=target)
-    return plugin_host.insertions('pick', ctx)
+    ctx = plugin_host.Context(project, cycle=cycle, dag={'nodes': nodes})
+    return plugin_host.insertions('cycle_drain', ctx)
 
 
 def _plugin_insertions(project: Path, cycle: dict, node_id: str, sig: dict | None, dag: dict,

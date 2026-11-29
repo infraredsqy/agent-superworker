@@ -27,11 +27,11 @@ NODE3 = 'cccccccc-3333-4333-8333-cccccccccccc'
 
 # No `pause`: nothing produces one. The vocabulary lives in `conduct_pipeline.ACTIONS`; these names are
 # the ones a caller must be ready to handle, and `test_actions_are_the_whole_vocabulary` keeps the
-# two in step. `open_node` is the planner's own step (it carries the `hold` command), and
-# `insert_node` is an insertion source's step (the graph grew a node; nothing was opened and the new
-# node is not pinned). No caller ever receives `open_node`, and `settle` is the closing reading a
-# worker's own `sw settle` writes down -- never returned by a forward plan.
-ACTION_VOCABULARY = {'dispatch', 'open_node', 'insert_node', 'stop_pipeline', 'wait', 'ask_user',
+# two in step. `open_node` is the planner's own step (it carries the `hold` command). No caller ever
+# receives `open_node`, and `settle` is the closing reading a worker's own `sw settle` writes down --
+# never returned by a forward plan. An insertion is never an action of its own: it rides the settle
+# that ran at it (`insertions`, one entry per source that asked).
+ACTION_VOCABULARY = {'dispatch', 'open_node', 'stop_pipeline', 'wait', 'ask_user',
                      'no_cycle', 'settle'}
 
 

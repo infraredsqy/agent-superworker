@@ -225,6 +225,12 @@ def cmd_advance(args) -> None:
 
 # ── dispatch ─────────────────────────────────────────────────────────────────
 
+#: The rehearsal's refusal when a plugin gate would refuse the real dispatch: one sentence on
+#: stderr, beside the per-reason lines on stdout. The exit code is the refused dispatch's own (2).
+DRY_RUN_BLOCKED = ('dispatch would be blocked by plugin gate(s); nothing was opened, '
+                   'nothing was written')
+
+
 def cmd_dispatch(args) -> None:
     """Open the sessions of the cells this line holds, and nothing else.
 
@@ -251,6 +257,11 @@ def cmd_dispatch(args) -> None:
     plugins installed at that timing say whether a session may open now, and this verb is a dispatch
     -- skipping it here would leave `sw dispatch` as the way around a gate. A refused gate writes
     nothing, opens nothing and leaves the line's hand exactly as it is, like `advance`'s refusal.
+
+    `--dry-run` is the rehearsal of that one question and nothing else: the same gate reads the same
+    cells, then the answer names what would be opened -- and no session starts and no byte is
+    written. It is a reading of THIS word (the plugin gate and the open list), deliberately distinct
+    from the spawn drill (`DSH_CONDUCT_SPAWN_DRY_RUN`), which shapes the real call's session half.
     """
     pipeline = _load_pipeline()
     cycle_id, as_json, spawner, named_project = args.id, args.json, args.spawner, args.project
@@ -271,13 +282,29 @@ def cmd_dispatch(args) -> None:
               f'`sw advance --cycle {cycle_id} --json` claims the next one and lands its prompt.',
               file=sys.stderr)
         sys.exit(2)
+    # The three disk facts every branch below reads (read-only): which cells' sessions are out
+    # already (the `started` stamp), which have a prompt to start, and which wait for the step that
+    # prepares them.
+    started = [n for n in holding if pipeline.started_marker(root, cycle_id, n).is_file()]
+    pending = [n for n in holding if n not in started]
+    unprompted = [n for n in pending
+                  if not pipeline.launch_prompt_path(root, cycle_id, n).is_file()]
+    ready = [n for n in pending if n not in unprompted]
+    titles = {uid: (pipeline.load_dag(root).get('nodes') or {}).get(uid, {}).get('title', '')
+              for uid in pending}
     # The dispatch gate belongs HERE as much as on `advance`'s path: "may a session open now?" is
     # the dispatch moment's own question, and this verb is a dispatch. Asked before any spawn, so a
     # refused dispatch writes nothing, opens nothing and leaves the line's hand exactly as it is
     # (`advance` asks the same gate again on the next step). Read-only: one plugin folder scan,
-    # no writes.
+    # no writes. The rehearsal asks the very same question with the very same shape -- refusing is
+    # the thing being rehearsed.
     blocked = pipeline.gates(
-        'dispatch', pipeline.Context(root, cycle=cycle, node_id=holding[0]))
+        'dispatch', pipeline.Context(root, cycle=cycle,
+                                     node_id=(pending or holding)[0]))
+    if args.dry_run:
+        _dispatch_dry_run(pipeline, root, cycle_id, ready, pending, unprompted,
+                          started, titles, blocked, as_json)
+        return
     if blocked:
         print('Error: a plugin gate blocked this dispatch: ' + '; '.join(blocked), file=sys.stderr)
         sys.exit(2)
@@ -311,3 +338,39 @@ def cmd_dispatch(args) -> None:
                          ensure_ascii=False, indent=2))
     else:
         print('\n'.join(receipt['spawned']))
+
+
+def _dispatch_dry_run(pipeline, root, cycle_id: str, ready: list, pending: list,
+                      unprompted: list, started: list, titles: dict, blocked: list,
+                      as_json: bool) -> None:
+    """The rehearsal's answer: what would open, what the gate says, and not one written byte.
+
+    `ready` are the cells the real call would hand to the opener; `pending` adds the ones whose
+    prompt has not landed yet (the real dispatch reports those as errors); `blocked` carries the
+    gate's reason sentences, printed as they came. A refusal leaves with the refused dispatch's own
+    exit code -- the rehearsal answers the question "would this open?", and the answer is no.
+    """
+    lines = ['dry run: nothing was opened, nothing was written']
+    for node_id in ready + unprompted:
+        lines.append(f'would open {node_id[:8]}  "{titles.get(node_id, "")}"')
+        if node_id in unprompted:
+            lines.append(f'  prompt   {pipeline.launch_prompt_path(root, cycle_id, node_id)}  '
+                         f'(not on disk yet: the step that prepares the cell lands it -- '
+                         f'sw advance --cycle {cycle_id} --json)')
+        else:
+            lines.append(f'  prompt   {pipeline.launch_prompt_path(root, cycle_id, node_id)}  '
+                         f'(already on disk)')
+    for node_id in started:
+        lines.append(f'skipped (already started): {node_id[:8]}')
+    for reason in blocked:
+        lines.append(f'  blocked  {reason}')
+    if as_json:
+        print(json.dumps({'action': 'dispatch', 'dry_run': True, 'cycle': cycle_id,
+                          'nodes': pending, 'would_open': ready, 'skipped': started,
+                          'unprompted': unprompted, 'blocked': blocked},
+                         ensure_ascii=False, indent=2))
+    else:
+        print('\n'.join(lines))
+    if blocked:
+        print(f'Error: {DRY_RUN_BLOCKED}', file=sys.stderr)
+        sys.exit(2)

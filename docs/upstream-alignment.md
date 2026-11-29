@@ -59,7 +59,9 @@
 一个操作一个词，词的样子两边一致：
 
 - `dag add` 的标题恰好一个词，整批登记走 `--from-file`（一份行文件，整批一次图写，坏行、悬空依赖、
-  成环在写之前拒掉）；`dag search` 默认只比标题，`--verbose` 才读 `spec.md` 正文
+  成环在写之前拒掉）；`dag split <节点> --from-file` 用同一份行文件把一个未开始的节点整体换成
+  子图，`--cycle <线>` 让单个新节点出生即染进那条线；`dag search` 默认只比标题，`--verbose` 才读
+  `spec.md` 正文
 - `dag validate` 判三条会坏图的：成环、悬空依赖、同一条边写两遍。孤立节点是一条读数，报出来，不判失败
 - `instruction add` 只记「说给人听的话」；**跑多远、何时停不在这份清单里**
 - 这条线自己的旋钮（`when_shelved` / `parallel` / `stop_after_nodes` / `model` / `spawner`）走

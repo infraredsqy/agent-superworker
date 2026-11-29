@@ -104,7 +104,7 @@ disable-model-invocation: true
 1. **标题自描述**：脱离文档也能看懂，禁用「方向 X」「第 X 部分」等内部编号。
 2. **携带属性**：写入已确认的 `mode`、`weight`、`tags`。
 3. **连齐上下游**：既连前置依赖，也检查已有节点是否应依赖它；核对拓扑，避免意外孤点。同批节点间的依赖写入行文件的 `depends_on`（用 `ref` 引用）；给已有节点补边用 `sw dag depend <node> --on <dep>`（每次传一个依赖 UUID，多条依赖分次调用；新建单节点时 `sw dag add --depends-on a,b,c` 支持逗号分隔）。
-4. **批量创建并落盘**：用行文件执行一次 `sw dag add --from-file` 获取各节点 id 与路径，再直接写入各节点的 `intention.md` 和 `spec.md`（新文件无需先 read；互不依赖的写入可放同一条消息）。
+4. **批量创建并落盘**：用行文件执行一次 `sw dag add --from-file` 获取各节点 id 与节点目录，再直接写入各节点的 `intention.md` 和 `spec.md`（新文件无需先 read；互不依赖的写入可放同一条消息）。
 5. **出生会话自动记录**：工具在创建时自动写入 `sessions.discussion`（可通过 `sw session show <node>` 溯源，仅本机有效），无需手写。
 6. **汇报拓扑**：向用户说明新节点及其上下游位置。
 

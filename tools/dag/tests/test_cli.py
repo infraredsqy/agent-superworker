@@ -394,7 +394,7 @@ class TestTheSpecLanding(ProjectCase):
                                          package_dir=mod.CONDUCT_IMPL, register=True, reuse=True)
         return pkg.nodes
 
-    def test_add_and_open_print_one_path(self):
+    def test_add_reports_the_node_directory_open_prints_the_spec(self):
         code, out, err = run(self.root, 'add', 'one slot')
         self.assertEqual(0, code, err or out)
         uid = out.split(':', 1)[1].split()[0]
@@ -403,8 +403,11 @@ class TestTheSpecLanding(ProjectCase):
         code, opened, err = run(self.root, 'open', uid)
 
         self.assertEqual(0, code, err or opened)
-        self.assertEqual(reported, opened)
         self.assertTrue(opened.replace('\\', '/').endswith(f'.superworker/nodes/{uid}/spec.md'), opened)
+        # The receipt names the node's directory -- where the requirements go; `open` still prints
+        # the file itself.
+        self.assertEqual(Path(reported), Path(opened).parent,
+                         'the receipt must be the spec path\'s own directory')
 
     def test_both_verbs_take_the_path_from_the_pipeline(self):
         """Swap the pipeline's place for a sentinel: whatever `add` and `open` print must be the
@@ -427,9 +430,11 @@ class TestTheSpecLanding(ProjectCase):
             with contextlib.redirect_stdout(out):
                 mod.cmd_add(mod.argparse.Namespace(
                     title='one slot', from_file=None, depends_on=None,
-                    mode=None, weight=None, tags=None))
+                    mode=None, weight=None, tags=None, cycle=None, inserted_by=None))
         printed = out.getvalue()
-        self.assertIn(sentinel, printed,
+        # The receipt names the landing place's directory: the sentinel's parent is the pipeline's
+        # answer passing through, so a receipt pieced together by hand cannot pass.
+        self.assertIn(Path(sentinel).parent.as_posix(), printed,
                       f'`add` never asked the pipeline for the landing place: {printed!r}')
         uid = printed.split(':', 1)[1].split()[0]
 
@@ -567,6 +572,7 @@ class TestTheModuleBindsNothingAtImport(ProjectCase):
 
         self.assertIsNone(mod.LEDGER_DIR)
         self.assertIsNone(mod.IDEAS_JSON)
+        self.assertIsNone(mod.STATE_JSON)
 
     def test_a_command_without_a_project_says_so(self):
         mod = load_module()
@@ -634,7 +640,8 @@ class TestTheSessionNoteIsBestEffort(ProjectCase):
         mod.configure(self.root)
         mod._session_note = self.boom
         args = mod.argparse.Namespace(title='one slot', from_file=None, depends_on=None,
-                                      mode=None, weight=None, tags=None)
+                                      mode=None, weight=None, tags=None, cycle=None,
+                                      inserted_by=None)
         err = io.StringIO()
 
         with mock.patch.dict(os.environ, {'DSH_SESSION_ID': 'session-x'}):

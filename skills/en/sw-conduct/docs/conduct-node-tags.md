@@ -26,6 +26,7 @@ A node enters a line's subgraph only through these doors, and every one of them 
 - **`sw cycle create <slug>`**: creates the line and colors nothing in—the first step of the two-step, with `cycle add` taking the work in afterwards.
 - **`sw cycle add <line> <node…>`**: colors nodes into the line without claiming them—how an `unassigned` node is taken in. The whole batch is one write: every id is judged first, and one refusal colors nothing. Coloring unfinished work into an archived line is itself the un-archive.
 - **`sw hold <node…> --cycle <line>`**: colors and claims in one write. A claim is a claim on work, so the claimed node joins the subgraph right here—held and owned never come apart.
+- **`sw dag add <title> --cycle <line>`**: birth coloring on the graph—a fresh node joins the line's subgraph the moment it lands. Two serial writes: the graph first, then the coloring; a refused coloring (an unknown line, or the gate refusing) leaves the node on the graph reading `unassigned`, waiting for `cycle add`. A node added without the flag lands `unassigned` too.
 - **Nodes a plugin inserts** land colored into the asking line's subgraph at the moment they land (the close's insertion path; half-landed insertions included).
 
 ## 3. The Exclusivity Gate
@@ -42,7 +43,7 @@ Re-claiming an id the line already holds is the restart reading, and the gate le
 
 ## 5. `unassigned`
 
-A node is `unassigned` while it is unfinished, no line colors it in, and no line holds it. This is a derived reading—no such word lands on disk. The engine never auto-schedules `unassigned` work—there is no background collector line. Taking it in is a human decision with one road: `cycle add`.
+A node is `unassigned` while it is unfinished, no line colors it in, and no line holds it. This is a derived reading—no such word lands on disk, and `dag list` / `dag info` name it. The engine never auto-schedules `unassigned` work—there is no background collector line. Taking it in is a human decision with one road: `cycle add` (birth coloring is the other door, `sw dag add --cycle`).
 
 ## 6. The Three Stops When the Subgraph Has Nothing Ready
 
@@ -61,4 +62,4 @@ The read side is tolerant of every old shape, and the write side has exactly one
 - A legacy line record without a `nodes` key reads as an empty subgraph; an empty hand with every walked node delivered reads as archived (the smooth reading of a pre-coloring record), and a line that never colored or walked anything does not.
 - Old keys `tags` / `status` are skipped as unknown—never migrated, never refused.
 - A legacy bare-string `holding` shape reads as `since: null`.
-- The node record's `inserted_by` cell is where an insertion's identity will land; the write path has the position reserved, and the cell itself arrives with the graph writer's next step.
+- The node record's `inserted_by` cell is where an insertion's identity lands: the graph writer puts it there when a plugin's node is born (a person-added node carries no such cell).

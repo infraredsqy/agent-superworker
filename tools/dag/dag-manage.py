@@ -38,6 +38,14 @@ Approval:
 
         approve <uuid> [--at <moment>]   record the approval; the moment defaults to now, and
                                          repeating the call moves it to the new one
+
+Ownership:
+    Which line owns which node lives in the cycle book (`state.json`): a line's `nodes` subgraph is
+    the set it schedules from, and only work colored into some line ever runs. This tool reads that
+    record for `list` / `info` (marking what no line owns as `unassigned`) and writes it for
+    `add --cycle` (a node colored in at birth) and `split` (a replaced node's slot passes to the
+    whole batch). The readings are the conduct side's own (`conduct/state/cycles.py`), borrowed, so
+    the two tools cannot disagree about who owns what.
 """
 
 import argparse
@@ -47,6 +55,7 @@ import json
 import os
 import shutil
 import sys
+import types
 import uuid as uuid_mod
 from datetime import datetime
 from pathlib import Path
@@ -103,19 +112,22 @@ LEDGER_DIR = None
 DATA_DIR = None
 NODES_DIR = None
 IDEAS_JSON = None
+STATE_JSON = None
 
 
 def configure(project_root) -> None:
-    """Pin the ledger to one project: `<root>/.superworker/`, with its `nodes/` and `ideas.json` under it.
+    """Pin the ledger to one project: `<root>/.superworker/`, with its `nodes/`, `ideas.json` and
+    `state.json` under it.
 
     This is the door paths enter this module through: the CLI calls it once from cwd inside `main()`,
     and in-process callers name the project themselves.
     """
-    global LEDGER_DIR, DATA_DIR, NODES_DIR, IDEAS_JSON
+    global LEDGER_DIR, DATA_DIR, NODES_DIR, IDEAS_JSON, STATE_JSON
     LEDGER_DIR = _ledger().ledger_dir_for(project_root)
     DATA_DIR = LEDGER_DIR
     NODES_DIR = _ledger().nodes_dir_of(DATA_DIR)
     IDEAS_JSON = DATA_DIR / 'ideas.json'
+    STATE_JSON = DATA_DIR / 'state.json'
 
 
 def _project_root() -> Path:
@@ -189,6 +201,156 @@ def _forget_session(node_id: str) -> None:
         _session_note().drop(_project_root(), node_id)
     except (OSError, ValueError) as e:
         print(f'Warning: the session note for {node_id} was not removed: {e}', file=sys.stderr)
+
+
+# ── the line account (`state.json`): borrowed readings, one write ────────────
+# Ownership of a node lives in the cycle book: a line's `nodes` set (its subgraph) and its
+# `holding` claims are what "this work belongs to that line" means, so three verbs of this tool
+# read that record (`list` / `info` mark what no line owns; `add --cycle` and `split` write it).
+# The readings are never re-spelled here: `conduct/state/cycles.py` owns them (`cycle_nodes_of`,
+# `color_conflict`, `assigned_node_ids`, `_set_nodes`) and is borrowed the way
+# `pipeline/store.py` borrows it -- by path, under a package name of this tool's own, so
+# `cycles.py`'s own `from .store import ...` resolves. The write is this tool's one hand on the
+# record: it lands as `jsonio` writes every record (the state side's own format, unsorted), with
+# the seconds-shape moment the state records carry.
+
+_STATE_DIR = HERE.parent / 'conduct' / 'state'
+_STATE_PKG = 'sw_dag_state_source'
+_STATE_SIDE = {}
+
+
+def _state_side() -> tuple:
+    """(`conduct/state/store.py`, `conduct/state/cycles.py`), loaded by path, one copy per process.
+
+    The store file has to be in place first: `cycles.py` opens with `from .store import ...`, and
+    a registered package with its own `__path__` is what makes that resolve (the same dance
+    `pipeline/store.py` does for the same reason).
+    """
+    if not _STATE_SIDE:
+        loader = _loader()
+        if _STATE_PKG not in sys.modules:
+            package = types.ModuleType(_STATE_PKG)
+            package.__path__ = [str(_STATE_DIR)]
+            sys.modules[_STATE_PKG] = package
+        _STATE_SIDE['store'] = loader.load_by_path(f'{_STATE_PKG}.store', _STATE_DIR / 'store.py',
+                                                   register=True, reuse=True)
+        _STATE_SIDE['cycles'] = loader.load_by_path(f'{_STATE_PKG}.cycles', _STATE_DIR / 'cycles.py',
+                                                    register=True, reuse=True)
+    return _STATE_SIDE['store'], _STATE_SIDE['cycles']
+
+
+def _read_state() -> dict:
+    """The line account, read the one way the whole tree reads it: the whole document, its `cycles`
+    table normalized in place; an absent file is an empty account.
+
+    The reading is `state/store.py`'s `_normalize_state`, borrowed -- a record that cannot be read
+    ends the command, never silently as "no lines".
+    """
+    jsonio = _loader().load_shared('jsonio')
+    _require_configured()
+    store, _cycles = _state_side()
+    try:
+        data = jsonio.read_json_strict(STATE_JSON, 'state.json')
+        return store._normalize_state(data, refuse=False)
+    except jsonio.JsonReadError as e:
+        print(f'Error: {e}', file=sys.stderr)
+        sys.exit(1)
+    except ValueError as e:
+        print(f'Error: {e}', file=sys.stderr)
+        sys.exit(1)
+
+
+def _write_state(data: dict) -> None:
+    """Land the line account: the state side's own write (`jsonio`, no key sorting), one call."""
+    _loader().load_shared('jsonio').atomic_write_json(STATE_JSON, data)
+
+
+def _state_now() -> str:
+    """The moment a state record is written with: the seconds shape the state side uses."""
+    return _loader().load_shared('clock').now_seconds()
+
+
+def _assigned_ids(state: dict) -> set:
+    """Every node id some line has a claim on -- colored into a subgraph or held right now.
+
+    The one membership reading (`state/cycles.py`'s `assigned_node_ids`): a node outside this set
+    and not delivered is `unassigned`.
+    """
+    _store, cycles = _state_side()
+    return cycles.assigned_node_ids(state.get('cycles', []))
+
+
+def _split_coloring_of(state: dict, node_id: str) -> tuple:
+    """One node's standing in the line account, as a replacement reads it before changing anything:
+    the lines holding it right now, and the lines whose `path` already walked it. The two readings
+    come off the same readers every other consumer uses, so a split refuses exactly what the rest
+    of the engine reads as "started"."""
+    _store, cycles = _state_side()
+    cycles_list = state.get('cycles', [])
+    holding = [c.get('id') or '' for c in cycles_list
+               if node_id in cycles._holding_ids(c)]
+    walked = [c.get('id') or '' for c in cycles_list
+              if any((step or {}).get('node') == node_id for step in (c.get('path') or []))]
+    return holding, walked
+
+
+def _swap_colored_node(state: dict, old_id: str, new_ids: list) -> list:
+    """Swap one node id for the batch that replaced it, in the subgraph of every line that colored
+    it in: the batch lands where the old id stood (the order the line already had is kept), and
+    nothing else about the line moves. Hands back the ids of the lines it changed -- the caller
+    writes the record when that list is not empty, so the swap and its own change are one landing."""
+    _store, cycles = _state_side()
+    changed = []
+    for record in state.get('cycles', []):
+        colored = cycles.cycle_nodes_of(record)
+        if old_id not in colored:
+            continue
+        replacement = []
+        for colored_id in colored:
+            if colored_id == old_id:
+                replacement.extend(new_ids)
+            else:
+                replacement.append(colored_id)
+        cycles._set_nodes(record, replacement)
+        record['updated_at'] = _state_now()
+        changed.append(record.get('id') or '')
+    return changed
+
+
+def _color_into(cycle_id: str, node_id: str, row: dict) -> None:
+    """The birth coloring behind `add --cycle`: color one fresh node into a line's subgraph.
+
+    The same gates every coloring passes (`color_conflict`; a delivered node refuses every door),
+    read off the same borrowed readings. The graph write has already landed by the time this runs,
+    so a refused coloring leaves the node on the graph, plainly `unassigned`, to be taken in later
+    with `cycle add`.
+    """
+    _store, cycles = _state_side()
+    state = _read_state()
+    record = next((c for c in state.get('cycles', []) if c.get('id') == cycle_id), None)
+    if record is None:
+        print(f'Error: cycle "{cycle_id}" not found in state.json', file=sys.stderr)
+        sys.exit(2)
+    if (row.get('status') or 'todo') == 'completed':
+        print(f'Error: node "{node_id[:8]}" is already delivered; coloring is for work, and a '
+              f'delivered node cannot enter cycle "{cycle_id}"\'s subgraph.', file=sys.stderr)
+        sys.exit(1)
+    hit = cycles.color_conflict(state['cycles'], cycle_id, node_id)
+    if hit is not None:
+        how, other = hit
+        if how == 'colored':
+            print(f'Error: node "{node_id[:8]}" is already colored into cycle "{other}" -- '
+                  f'one unfinished node belongs to one cycle at a time. '
+                  f'Run it there, or take it in there first.', file=sys.stderr)
+        else:
+            print(f'Error: node "{node_id[:8]}" is already held by cycle "{other}" -- '
+                  f'one node belongs to one cycle at a time. '
+                  f'Close it there first, or pick another node.', file=sys.stderr)
+        sys.exit(1)
+    cycles._set_nodes(record, cycles.cycle_nodes_of(record) + [node_id])
+    record['updated_at'] = _state_now()
+    _write_state(state)
+
 
 #: A node's status has only three words, and these three are what goes out: `todo` in play and not
 #: delivered, `shelved` out of play waiting for a human, `completed` delivered. A word outside the
@@ -557,6 +719,11 @@ def cmd_add(args):
         # shape on the graph, not one byte more.
         if args.weight == 'light':
             data['nodes'][uid]['weight'] = 'light'
+        # The plugin signature lands when the caller carries one: a person-added node has no
+        # `inserted_by` -- that cell is a plugin's alone (the insertion package hands the identity
+        # over as `--inserted-by`).
+        if args.inserted_by:
+            data['nodes'][uid]['inserted_by'] = args.inserted_by
         # The session a node was born in does not land in the record: `ideas.json` is shared, and a
         # session only means anything on this machine -- elsewhere it is a dead value that can never
         # be opened, and it does not even tell "that was another machine" from "this run was
@@ -570,7 +737,6 @@ def cmd_add(args):
 
         node_dir = NODES_DIR / uid
         node_dir.mkdir(parents=True, exist_ok=True)
-        spec_path = _spec_path(uid)
 
         # Process --depends-on
         if args.depends_on:
@@ -584,11 +750,19 @@ def cmd_add(args):
 
         _write(data)
         # The note is written here: a failed dependency check calls `_rollback_add`, and a slot that
-        # never landed on the graph should leave no note behind.
+        # never landed on the graph should leave no note behind. It lands before the birth coloring:
+        # a coloring that is refused does not undo the node, and the node was born in this session.
         if session:
             _note_session(uid, session)
-    print(f'Node created: {uid}')
-    print(f'Spec path (nonexistent): {spec_path}')
+        # `--cycle` colors the fresh node into a line's subgraph right at birth: explicit ownership
+        # from the first byte. The two writes are the graph's and then the line account's -- a
+        # coloring that is refused (an unknown cycle id, or the node already belonging to another
+        # line) leaves the node on the graph, plainly `unassigned`, to be taken in later with
+        # `cycle add`.
+        if args.cycle:
+            _color_into(args.cycle, uid, data['nodes'][uid])
+    print(f'Node created: {uid}' + (f'  (cycle {args.cycle})' if args.cycle else ''))
+    print(f'Node dir: {Path(_spec_path(uid)).parent.as_posix()}')
 
 
 def _rollback_add(data: dict, uid: str) -> None:
@@ -645,12 +819,14 @@ def _string_list_cell(value, field: str, row: int) -> list:
     return value
 
 
-def _batch_node(row: dict, at: int, now: str) -> dict:
+def _batch_node(row: dict, at: int, now: str, status: str = 'todo') -> tuple:
     """One validated row as the record's own shape: the cells the row carries, and nothing else.
 
     Everything here is checked before any node lands, so a batch that fails leaves no partial graph.
     The optional cells follow the single-node path's habit: `tags` lands only when the row wrote
-    some, `weight` only for light -- a standard node keeps the shape it has always had.
+    some, `weight` only for light -- a standard node keeps the shape it has always had. `status` is
+    what every row lands as: `todo` for a batch of new work, and the replaced node's own word when
+    the batch is a split's subgraph.
     """
     if not isinstance(row, dict):
         print(f'Error: row {at}: expected an object with a title', file=sys.stderr)
@@ -682,7 +858,7 @@ def _batch_node(row: dict, at: int, now: str) -> dict:
                                                                        'depends_on', at)
     node = {
         'title': title,
-        'status': 'todo',
+        'status': status,
         'mode': mode if mode is not None else DEFAULT_MODE,
         'dependencies': [],
         'created_at': now,
@@ -693,6 +869,36 @@ def _batch_node(row: dict, at: int, now: str) -> dict:
     if weight == 'light':
         node['weight'] = 'light'
     return node, wanted
+
+
+def _shape_rows(rows: list, now: str, data: dict, status: str = 'todo') -> tuple:
+    """Shape and validate a whole batch in memory: the planned rows (uuid, record, wanted
+    dependencies, ref) and the batch's own ref table.
+
+    The one reading of a batch row: `add --from-file` and `split --from-file` both come through
+    here, so the two words take the same cells, refuse the same rows with the same sentences and
+    write the same node shape -- the only difference is the `status` every row lands as (a split
+    hands the replaced node's own status down). Nothing is inserted into the graph here: the
+    caller decides when the batch becomes part of it, and every row is judged before any of it
+    lands.
+    """
+    planned = []            # (uid, record, wanted dependencies, ref)
+    by_ref = {}
+    for at, row in enumerate(rows, start=1):
+        node, wanted = _batch_node(row, at, now, status)
+        ref = row.get('ref')
+        if ref is not None:
+            if ref in by_ref:
+                print(f'Error: row {at}: ref {ref!r} is carried by an earlier row',
+                      file=sys.stderr)
+                sys.exit(2)
+            if ref in data['nodes']:
+                print(f'Error: row {at}: ref {ref!r} is already a node id on the graph',
+                      file=sys.stderr)
+                sys.exit(2)
+            by_ref[ref] = str(uuid_mod.uuid4())
+        planned.append((by_ref.get(ref) or str(uuid_mod.uuid4()), node, wanted, ref))
+    return planned, by_ref
 
 
 def cmd_add_many(args):
@@ -710,22 +916,7 @@ def cmd_add_many(args):
     with _ledger_lock():
         data = _read()
         now = _now()
-        planned = []            # (uid, record, wanted dependencies, ref)
-        by_ref = {}
-        for at, row in enumerate(rows, start=1):
-            node, wanted = _batch_node(row, at, now)
-            ref = row.get('ref')
-            if ref is not None:
-                if ref in by_ref:
-                    print(f'Error: row {at}: ref {ref!r} is carried by an earlier row',
-                          file=sys.stderr)
-                    sys.exit(2)
-                if ref in data['nodes']:
-                    print(f'Error: row {at}: ref {ref!r} is already a node id on the graph',
-                          file=sys.stderr)
-                    sys.exit(2)
-                by_ref[ref] = str(uuid_mod.uuid4())
-            planned.append((by_ref.get(ref) or str(uuid_mod.uuid4()), node, wanted, ref))
+        planned, by_ref = _shape_rows(rows, now, data)
 
         # Edges resolve against the refs of this batch first, then the graph: a row may name a
         # sibling by its ref or an existing node by its id (or a prefix of one, the same verdict the
@@ -772,7 +963,185 @@ def cmd_add_many(args):
         if ref is not None:
             line += f'  (ref {ref})'
         print(line)
-        print(f'Spec path (nonexistent): {_spec_path(uid)}')
+        print(f'Node dir: {Path(_spec_path(uid)).parent.as_posix()}')
+
+
+def _link_once(nodes: dict, uid: str, dep: str) -> None:
+    """Push one edge in memory if it is not there yet, and refuse a self-edge.
+
+    This is the seam-wiring spelling of a batch: `split` decides the whole seam before anything
+    lands, and the edge-level cycle check of `_try_add_dep` cannot judge a graph that is
+    only half rewired -- the whole-graph check (`_detect_cycle`) does that once, after the seam is
+    complete.
+    """
+    if dep == uid:
+        print('Error: self-dependency is not allowed', file=sys.stderr)
+        sys.exit(2)
+    deps = nodes[uid].setdefault('dependencies', [])
+    if dep not in deps:
+        deps.append(dep)
+
+
+def _prefix_resolves_to(uid: str, dep: str, data: dict) -> bool:
+    """Does this dependency spelling name exactly this node? A full id counts, and so does a
+    prefix that matches one node and only that one -- the same verdict `_resolve_uuid` gives,
+    asked without stopping the command (the caller spells its own refusal)."""
+    if dep == uid:
+        return True
+    matches = [k for k in data['nodes'] if k.startswith(dep)]
+    return matches == [uid]
+
+
+def cmd_split(args):
+    """`split --from-file`: replace one not-yet-started node with a whole subgraph.
+
+    The rows are `add --from-file`'s -- one reading of a batch row (`_shape_rows`), the same
+    `ref` / `depends_on` grammar and the same bad-row refusals -- and the seam is decided from the
+    old node's own record: the rows that wait on no other row of the batch (the entries) inherit
+    the old node's upstream dependencies, the rows nothing in the batch waits on (the exits) take
+    over its downstream dependents, and the old node leaves the table in the same write. The batch
+    lands with the old node's status (todo or shelved); a node that has already started --
+    delivered, held by a line, or walked in a line's `path` -- is refused before a byte moves.
+    The whole seam is wired in memory and checked for cycles as a whole, because the edge-level
+    check cannot judge a half-rewired graph; then both records land under this one lock: the
+    graph first, then the line account (the lines that colored the old node in color the batch in
+    instead), and the old node's directory and session note go with it, the way `rm` takes them.
+    """
+    graph = _graph()
+    rows = _batch_rows(args.from_file)
+    if not rows:
+        print('Error: a batch needs a non-empty array of rows (one object per node)',
+              file=sys.stderr)
+        sys.exit(2)
+    with _ledger_lock():
+        data = _read()
+        uid = _resolve_uuid(args.uuid, data)
+        old = data['nodes'][uid]
+        title = old.get('title') or ''
+        # The line account is read under this same lock: whether the node has started is a fact of
+        # the lines (a claim, a walked step), and the subgraph it is colored into is rewritten below.
+        state = _read_state()
+        holding, walked = _split_coloring_of(state, uid)
+        status_now = old.get('status') or 'todo'
+        if status_now == 'completed':
+            print(f'Error: node {uid}'
+                  f'{f" ({title})" if title else ""} is already delivered (status=completed); '
+                  f'dag split replaces a node that has not started yet. Nothing was changed.',
+                  file=sys.stderr)
+            sys.exit(2)
+        if holding:
+            print(f'Error: node {uid}{f" ({title})" if title else ""} is held by cycle '
+                  f'{json.dumps(holding)} right now: it is work in hand, and dag split replaces a '
+                  f'node that has not started yet. Nothing was changed.', file=sys.stderr)
+            sys.exit(2)
+        if walked:
+            print(f'Error: node {uid}{f" ({title})" if title else ""} has already been walked in '
+                  f'cycle {json.dumps(walked)}\'s path; dag split replaces a node that has not '
+                  f'started yet. Nothing was changed.', file=sys.stderr)
+            sys.exit(2)
+
+        # The batch is shaped and every row judged before anything is inserted: a bad row refuses
+        # the call with the graph and the line account untouched. The batch lands with the old
+        # node's status handed down (todo or shelved).
+        now = _now()
+        batch_status = 'shelved' if status_now == 'shelved' else 'todo'
+        planned, by_ref = _shape_rows(rows, now, data, status=batch_status)
+        # A row may name the graph's own ids as dependencies, but not the node that is leaving:
+        # that node's upstreams are the entries' inheritance, not a dependency anybody may write.
+        for at, (_row_uid, _node, wanted, _ref) in enumerate(planned, start=1):
+            for dep in wanted:
+                if dep in by_ref:
+                    continue
+                if _prefix_resolves_to(uid, dep, data):
+                    print(f'Error: row {at}: depends_on names the node being split ({uid}); '
+                          f'its upstream dependencies pass to the subgraph\'s entry nodes',
+                          file=sys.stderr)
+                    sys.exit(2)
+
+        # The seam, read off the old record before it leaves the table: what it waited on and who
+        # waits on it. A dangling upstream is not inherited (an edge to nothing was no edge).
+        upstream = [dep for dep in old.get('dependencies', []) if dep in data['nodes']]
+        downstream = [nid for nid, node in data['nodes'].items()
+                      if uid in node.get('dependencies', [])]
+
+        # The batch's two ends: a row no other row names is an exit (a row without a `ref` can be
+        # named by nobody, so it is an exit too), and a row waiting on no other row is an entry.
+        named_by_other = set()
+        for _u, _node, wanted, _ref in planned:
+            for dep in wanted:
+                named = by_ref.get(dep)
+                if named is not None:
+                    named_by_other.add(named)
+        entries = [p for p in planned if all(dep not in by_ref for dep in p[2])]
+        exits = [p for p in planned if p[0] not in named_by_other]
+
+        # The replacement, wired entirely in memory: the old node leaves, the batch arrives, every
+        # dependent waits on every exit instead, every entry takes the upstreams over, and the
+        # batch's own edges are wired last (a ref of this batch first, then the graph's ids, as
+        # `add --from-file` reads).
+        del data['nodes'][uid]
+        for row_uid, node, _wanted, _ref in planned:
+            data['nodes'][row_uid] = node
+        for dependent in downstream:
+            deps = data['nodes'][dependent].get('dependencies', [])
+            if uid in deps:
+                deps.remove(uid)
+            for exit_row in exits:
+                _link_once(data['nodes'], dependent, exit_row[0])
+        for entry_row in entries:
+            for dep in upstream:
+                _link_once(data['nodes'], entry_row[0], dep)
+        for row_uid, _node, wanted, _ref in planned:
+            for dep in wanted:
+                target = by_ref.get(dep)
+                if target is None:
+                    target = _resolve_uuid(dep, data)
+                _link_once(data['nodes'], row_uid, target)
+        # One whole-graph check, now that the seam is complete: an edge-level one would judge a
+        # graph that is half rewired, and a cycle that only the whole seam makes visible is exactly
+        # the one this check is here for.
+        found, cycle_path = graph._detect_cycle(graph._adjacency(data['nodes']))
+        if found:
+            print(f'Error: cycle detected: {" → ".join(cycle_path)}', file=sys.stderr)
+            sys.exit(2)
+
+        # Only now does anything land: the batch's directories, one write of the graph, then the
+        # old node's directory and session note taken with it -- the same departure `rm` gives a
+        # node.
+        for row_uid, _node, _wanted, _ref in planned:
+            (NODES_DIR / row_uid).mkdir(parents=True, exist_ok=True)
+        _write(data)
+        old_dir = NODES_DIR / uid
+        if old_dir.exists():
+            shutil.rmtree(old_dir)
+        _forget_session(uid)
+        # The second record's write, under this same lock: the lines that colored the old node in
+        # color the batch in instead (in place, keeping the order they had). The graph landed
+        # first, so nobody is ever pointed at a node that is not on the table.
+        changed = _swap_colored_node(state, uid, [row[0] for row in planned])
+        if changed:
+            _write_state(state)
+        # The session this batch was born in is noted per node, best effort (as `add --from-file`
+        # does).
+        session = os.environ.get('DSH_SESSION_ID')
+        if session:
+            for row_uid, _n, _w, _r in planned:
+                _note_session(row_uid, session)
+
+    lines = [f'Replaced: {uid}  ({title})  →  {len(planned)} node(s)']
+    for row_uid, _node, _wanted, ref in planned:
+        line = f'Node created: {row_uid}'
+        if ref is not None:
+            line += f'  (ref {ref})'
+        lines.append(line)
+        lines.append(f'Node dir: {Path(_spec_path(row_uid)).parent.as_posix()}')
+    lines.append('Inherited upstream: none' if not upstream
+                 else f'Inherited upstream: {len(upstream)} node(s) → {len(entries)} entry node(s)')
+    lines.append('Took over downstream: none' if not downstream
+                 else f'Took over downstream: {len(downstream)} node(s) → {len(exits)} exit node(s)')
+    for cycle_id in changed:
+        lines.append(f'Cycle {cycle_id} colors the batch in instead')
+    print('\n'.join(lines))
 
 
 def cmd_rm(args):
@@ -1017,6 +1386,7 @@ def cmd_revive(args):
 def cmd_list(args):
     graph = _graph()
     data = _read()
+    assigned = _assigned_ids(_read_state())
 
     # The listing opens on the unfinished graph: `completed` nodes are history, they only pile up,
     # and a bare listing of a graph holding hundreds of them pours all of it into the caller's
@@ -1065,6 +1435,11 @@ def cmd_list(args):
         # weight is echoed like tags: a graph with no light node prints byte-for-byte today's output.
         if _node_weight(node) == 'light':
             entry['weight'] = 'light'
+        # The ownership reading: an unfinished node no line colors in and no line holds is
+        # `unassigned` -- named so a listing says it as plainly as `info` does. Pure derivation:
+        # nothing lands on disk, and the engine never schedules it on its own.
+        if status != 'completed' and uid not in assigned:
+            entry['unassigned'] = True
 
         # Only runnable nodes get urgency/importance scores
         if status != 'completed' and not is_blocked:
@@ -1162,6 +1537,12 @@ def cmd_info(args):
 
     if _node_weight(node) == 'light':
         result['weight'] = 'light'
+
+    # The ownership reading, next to the graph's own: an unfinished node no line colors in and no
+    # line holds waits to be taken in -- a query says it as plainly as the listing does.
+    if ((node.get('status') or 'todo') != 'completed'
+            and uid not in _assigned_ids(_read_state())):
+        result['unassigned'] = True
 
     if args.verbose:
         result['created_at'] = node.get('created_at', '')
@@ -1426,7 +1807,39 @@ def _build_parser() -> argparse.ArgumentParser:
     p.add_argument('--tags', default=None,
                    help='Comma-separated tags: '
                         'writing / coding / art. Untagged = never filtered')
+    p.add_argument('--cycle', default=None, metavar='CYCLE',
+                   help='Color the fresh node into this cycle\'s subgraph right at birth (its '
+                        '`nodes` set). Two serial writes: the graph first, then the coloring -- a '
+                        'refused coloring (an unknown cycle id, or the node already belonging to '
+                        'another line) leaves the node on the graph, reading `unassigned`, taken '
+                        'in later with `cycle add`. A node added without the flag stays '
+                        '`unassigned` too: visible in `list`, scheduled by nothing')
+    p.add_argument('--inserted-by', dest='inserted_by', default=None, metavar='IDENTITY',
+                   help='The dedupe identity a plugin-inserted node carries (its `inserted_by` '
+                        'cell): the insertion package hands it over; a person-added node lands '
+                        'no such cell')
     p.set_defaults(func=cmd_add)
+
+    # split
+    p = subs.add_parser('split', help='Replace one not-yet-started node with a subgraph')
+    p.add_argument('uuid', help='Node UUID (the node being replaced)')
+    p.add_argument('--from-file', required=True, metavar='FILE',
+                   help='The replacement subgraph as a JSON file: one row per node in the same '
+                        'shape `add --from-file` takes (a row may carry a `ref` this file\'s own '
+                        '`depends_on` can name, and ids already on the graph for anything else). '
+                        'Only a node that has not started yet can be replaced (todo or shelved, '
+                        'held by no line, walked in no line\'s path): the rows that wait on no '
+                        'other row of the file inherit the old node\'s upstreams, the rows nothing '
+                        'in the file waits on take over its downstreams, the rows land with the '
+                        'old node\'s status, and a line that colored the old node in colors the '
+                        'batch in instead. The node being replaced leaves the graph the way `rm` '
+                        'takes a node: its node directory and its `spec.md` (when one was written) '
+                        'are removed with it, and no spec.md is written for the new nodes. One '
+                        'graph write and one line-account write under the one lock; any bad row, '
+                        'unknown dependency or cycle refuses the whole call with not one byte '
+                        'written. Store temporary subgraph files under `.superworker/meta/batch/` '
+                        'and delete them after running')
+    p.set_defaults(func=cmd_split)
 
     # rm
     p = subs.add_parser('rm', help='Remove an idea node')
@@ -1581,7 +1994,9 @@ def main():
         if args.from_file is not None:
             alongside = [flag for flag, value in (
                 ('--depends-on', args.depends_on), ('--mode', args.mode),
-                ('--weight', args.weight), ('--tags', args.tags)) if value is not None]
+                ('--weight', args.weight), ('--tags', args.tags),
+                ('--cycle', args.cycle), ('--inserted-by', args.inserted_by))
+                if value is not None]
             if alongside:
                 p = parser._subparsers._group_actions[0].choices['add']
                 p.error(f'--from-file takes the rows\' own fields; drop {", ".join(alongside)}')

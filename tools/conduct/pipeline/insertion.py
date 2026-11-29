@@ -89,9 +89,8 @@ def insert(project, *, title: str, tags=(), spec_of, after: str | None = None,
     node this close settles has to be marked before the new node is created.
 
     `inserted_by` is the landing node's dedupe identity (who asked for it -- the plugin's name
-    today, the plugin's method once the graph writer grows the cell): the package carries it so
-    the write path already has the position reserved, and the node record grows its `inserted_by`
-    cell without another change here.
+    today): the package carries it and the `add` argv hands it to the graph writer, so the node
+    record grows its `inserted_by` cell -- the identity's one landing place on the record.
 
     The `add` command is ALSO handed back on its own, as `add_command`: its stdout is the only place
     its uuid appears, so `writer.apply` runs it separately (`mint`). `commands` keeps the marker
@@ -101,7 +100,7 @@ def insert(project, *, title: str, tags=(), spec_of, after: str | None = None,
     spec = spec_of(NEW_NODE)
     if not isinstance(spec, str):
         raise TypeError(f'`spec_of` must return the node\'s text as a string, got {type(spec).__name__}')
-    add = ['add', *_add_argv(title, tags)]
+    add = ['add', *_add_argv(title, tags, inserted_by)]
     commands = [*(close_commands or []), [ADD_MARKER]]
     if after and before:
         commands.append(seam.dag('undepend', before, after))
@@ -116,15 +115,20 @@ def insert(project, *, title: str, tags=(), spec_of, after: str | None = None,
     }
 
 
-def _add_argv(title: str, tags) -> list:
-    """`add`'s own arguments: the title, the tags when there are any, and nothing else.
+def _add_argv(title: str, tags, inserted_by: str | None = None) -> list:
+    """`add`'s own arguments: the title, the tags when there are any, the dedupe identity when the
+    package carries one, and nothing else.
 
     The generated text does not travel through `add` at all: the node's record carries no cell for
-    it, so `write_spec` puts it in `spec.md` and nowhere else.
+    it, so `write_spec` puts it in `spec.md` and nowhere else. The identity is the one exception --
+    the record's `inserted_by` cell IS its landing place, and `add --inserted-by` is the graph
+    writer's door for it.
     """
     argv = [title]
     if tags:
         argv += ['--tags', ','.join(tags)]
+    if inserted_by:
+        argv += ['--inserted-by', inserted_by]
     return argv
 
 

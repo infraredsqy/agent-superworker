@@ -310,7 +310,9 @@ class InProcessDagManage:
                  '--depends-on': ('depends_on', True, None),
                  '--mode': ('mode', True, None),
                  '--weight': ('weight', True, None),
-                 '--tags': ('tags', True, None)}),
+                 '--tags': ('tags', True, None),
+                 '--cycle': ('cycle', True, None),
+                 '--inserted-by': ('inserted_by', True, None)}),
         'list': ((), {'--ready': ('ready', False, False),
                       '--status': ('status', True, None),
                       '--all': ('all', False, False),
@@ -345,6 +347,7 @@ class InProcessDagManage:
         mod.DATA_DIR = mod.LEDGER_DIR
         mod.NODES_DIR = mod.DATA_DIR / 'nodes'
         mod.IDEAS_JSON = mod.DATA_DIR / 'ideas.json'
+        mod.STATE_JSON = mod.DATA_DIR / 'state.json'
         return mod
 
     @classmethod

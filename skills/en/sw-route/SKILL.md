@@ -104,7 +104,7 @@ Check the concurrency cap in [`../shared/superworker/subagents.md`](../shared/su
 1. **Self-describing titles**: clear without external context; avoid internal numbering like "Direction X" or "Part X."
 2. **Set attributes**: include the confirmed `mode`, `weight`, and `tags`.
 3. **Connect edges**: check both upstream prerequisites and downstream dependents; verify topology to avoid unintended orphans. Intra-batch edges go in `depends_on` via `ref` (and `sw dag add --depends-on a,b,c` accepts comma-separated UUIDs); adding edges to existing nodes uses `sw dag depend <node> --on <dep>` with **one `--on` UUID per call**.
-4. **Batch create and write files**: create the batch with one `sw dag add --from-file` call to get node IDs and paths, then directly write `intention.md` and `spec.md` for each ID (do not read nonexistent files first; batch independent writes).
+4. **Batch create and write files**: create the batch with one `sw dag add --from-file` call to get node IDs and their node directories, then directly write `intention.md` and `spec.md` for each ID (do not read nonexistent files first; batch independent writes).
 5. **Origin session**: recorded automatically (`sessions.discussion` / `sw session show <node>`, meaningful on this machine only); do not write it manually.
 6. **Report topology**: report the new nodes and their upstream/downstream links to the user.
 

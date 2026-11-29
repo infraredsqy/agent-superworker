@@ -65,7 +65,7 @@ sw advance
 | `sw-conduct` | 完成单个节点：准备、执行、独立复审、修复、收尾 |
 | `sw-instruct` | 记录一条约束，供后续会话遵循 |
 
-插件还自带四张技能：`sw-issue-scan`、`sw-issue-discuss`、`sw-issue-repair`、`sw-test-audit`。插件的技能放在该插件自己的文件夹里（`plugins/<name>/skills/`），随插件一起装、卸，所以本仓库装了哪些，以 `sw doctor` 列出来的为准。别的插件带的技能不点名——要提它，说「跑 `sw doctor`」。
+插件还自带六张技能：`sw-issue-scan`、`sw-issue-discuss`、`sw-issue-repair`、`sw-test-audit`、`sw-review`、`sw-split`。插件的技能放在该插件自己的文件夹里（`plugins/<name>/skills/`），随插件一起装、卸，所以本仓库装了哪些，以 `sw doctor` 列出来的为准。别的插件带的技能不点名——要提它，说「跑 `sw doctor`」。
 
 ## 与 DSH 的关系
 

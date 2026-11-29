@@ -80,10 +80,11 @@ Worker sessions are skills, linked into `~/.zcode/skills`:
 | `sw-conduct` | run one node: prepare, execute, independent review, fix, close |
 | `sw-instruct` | record a standing instruction that later sessions follow |
 
-Four more skills come with the plugins — `sw-issue-scan`, `sw-issue-discuss`, `sw-issue-repair` and
-`sw-test-audit`. A plugin's skills live in that plugin's folder (`plugins/<name>/skills/`) and are
-linked and removed with the plugin, so `sw doctor` is where a checkout's own set is listed. A skill
-names no skill from another plugin — it says "run `sw doctor`" instead.
+Six more skills come with the plugins — `sw-issue-scan`, `sw-issue-discuss`, `sw-issue-repair`,
+`sw-test-audit`, `sw-review` and `sw-split`. A plugin's skills live in that plugin's folder
+(`plugins/<name>/skills/`) and are linked and removed with the plugin, so `sw doctor` is where a
+checkout's own set is listed. A skill names no skill from another plugin — it says "run
+`sw doctor`" instead.
 
 ## Relationship to DSH
 

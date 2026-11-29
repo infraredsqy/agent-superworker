@@ -2,7 +2,7 @@
 
 > Architectural design reference for `conduct`: the execution line model, the single state writer, and intentional design trade-offs.
 > Command syntax, field schemas, and output formats are not duplicated here—refer to `sw --help`, `sw plan --help`, and `tools/conduct/`.
-> For conductor operations, see [`../SKILL.md`](../SKILL.md); for dispatch, see [`conduct-dsh-dispatch.md`](conduct-dsh-dispatch.md); for node tags and cycle routing, see [`conduct-node-tags.md`](conduct-node-tags.md).
+> For conductor operations, see [`../SKILL.md`](../SKILL.md); for dispatch, see [`conduct-dsh-dispatch.md`](conduct-dsh-dispatch.md); for explicit subgraph coloring, see [`conduct-node-tags.md`](conduct-node-tags.md).
 >
 > Agents do not read this file at runtime—conductors read and write state exclusively through the `sw` CLI and never edit JSON directly.
 
@@ -78,7 +78,7 @@ Aligning the target cycle during `sw-route` ensures `/sw-conduct` starts against
 - **Stop points follow node `mode` first**: `auto` has no human gate; `manual` confirms within the session; `checkpoint` pauses immediately after close-out for the user to approve. Cycle `stop_after_nodes` can only add stricter stop points on top of `mode`, never relax it.
 - **Human approval is persisted per delivery on the node**: `checkpoint` gates are evaluated live from `approved_at >= completed_at` on the node itself; `sw dag approve <node>` is the sole write entry point. Approval is **per delivery, not per node**: a subsequent re-delivery moves the delivery timestamp past the old approval, invalidating it automatically with no manual revocation or secondary ledger.
 - **Derived 3-state view, never stored**: A cycle reads as `running` (holding nodes), `waiting` (stopped at a human gate), or `idle` (everything else)—derived on read since the DAG can grow at any time.
-- **One canonical ranking**: The engine pulls full rankings from the DAG layer and filters rows by readiness and cycle tags without re-implementing scoring, preventing ranking drift.
+- **One canonical ranking**: The engine pulls full rankings from the DAG layer and filters rows by readiness and by the line's own subgraph without re-implementing scoring, preventing ranking drift.
 
 ## 6. Core Invariants
 
@@ -146,6 +146,6 @@ The folder name is the plugin's identity: delete it to uninstall (and re-run `in
 - **Zero-config regression floor**: Unconfigured thresholds stay inactive with byte-identical close output; plugins switched `off` neither insert nodes nor request readings.
 - **Priority via graph edges, not ranking hacks**: Inserted nodes add one edge (`maintenance node → next scheduled node`), letting standard DAG scoring promote them to the front without changing ranking code.
 - **Sibling insertions**: Multiple maintenance nodes inserted during the same close all point to the same successor node with no ordering between them.
-- **Inherited cycle tags**: Inserted nodes receive the current cycle's tags so they remain visible within that cycle's selection filter.
+- **Colored into the line**: An inserted node joins the current cycle's `nodes` subgraph at the moment it lands (half-landed insertions included), so the line schedules it like its own work.
 - **Deduplication**: Dedupe tags ensure at most one open maintenance node per metric exists in the graph at a time; subsequent breaches wait until it closes.
 - **Standardized generated specs**: Generated specs follow normal node conventions—a one-sentence scope (bring this metric back within threshold), a runnable done criterion, the trigger context (metric name, reading, and threshold), and the method skill directive. Templates never guess implementation details (no function names, file paths, or line numbers); work that cannot be expressed as a runnable criterion stays out of the maintenance channel.

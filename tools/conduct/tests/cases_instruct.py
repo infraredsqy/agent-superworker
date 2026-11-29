@@ -80,7 +80,7 @@ class TestInstructionScope(Base):
         sb = self.make()
         sb.add_node(NODE, 'UI design', mode='checkpoint')
         sb.add_node(NODE2, 'what comes next', mode='auto', deps=[NODE])
-        sb.start_cycle()
+        sb.start_cycle(nodes=[NODE, NODE2])
         sb.instruct('a constraint for this line', scope='cycle')
 
         sb.write_signal('cyc', NODE, 'completed', 'done')
@@ -186,8 +186,8 @@ class TestInstructionScope(Base):
         sb = self.make()
         sb.add_node(NODE, 'UI design', mode='auto')
         sb.add_node(NODE2, 'another line', mode='auto')
-        sb.start_cycle('one')
-        sb.start_cycle('two')
+        sb.start_cycle('one', nodes=[NODE])
+        sb.start_cycle('two', nodes=[NODE2])
         sb.instruct('constraint of one', scope='cycle', cycle='one')
 
         self.assertEqual([i['text'] for i in sb.instruct_visible_cli()], ['constraint of one'])
@@ -219,8 +219,8 @@ class TestInstructionScope(Base):
         sb = self.make()
         sb.add_node(NODE, 'UI design', mode='auto')
         sb.add_node(NODE2, 'another line', mode='auto')
-        sb.start_cycle('one')
-        sb.start_cycle('two')
+        sb.start_cycle('one', nodes=[NODE])
+        sb.start_cycle('two', nodes=[NODE2])
         sb.instruct('only two has this constraint', scope='cycle', cycle='two')
 
         entry = sb.instruct_list()[0]
@@ -238,8 +238,8 @@ class TestInstructionScope(Base):
         sb = self.make()
         sb.add_node(NODE, 'UI design', mode='auto')
         sb.add_node(NODE2, 'another line', mode='auto')
-        sb.start_cycle('one')
-        sb.start_cycle('two')
+        sb.start_cycle('one', nodes=[NODE])
+        sb.start_cycle('two', nodes=[NODE2])
         sb.instruct('constraint of one', scope='cycle', cycle='one')
         sb.instruct('a constraint everyone reads')
 

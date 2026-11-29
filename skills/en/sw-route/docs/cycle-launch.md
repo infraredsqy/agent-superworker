@@ -6,19 +6,20 @@ Landing and launching are two distinct steps: **landing writes records without o
 
 ## 1. Land the Cycle
 
-- **Reuse an existing cycle**: no reactivation command is needed—keep the cycle id and advance or hold directly in Step 4 (`sw advance --cycle <line>` or `sw hold <node> --cycle <line>` + `sw dispatch <line>`; if the line is stopped behind a gate—a checkpoint delivery, a shelved node, or its own stop count—clear it first: `sw dag approve <node>` / `sw dag revive <node>` / `sw config unset stop_after_nodes --cycle <line>`).
-- **Open a new cycle (standard, auto-picking by rank)**:
+- **Reuse an existing cycle**: color the new work into its subgraph first (`sw cycle add <line> <node…>`; `sw hold <node> --cycle <line>` colors and claims in one step), keep the cycle id, and advance or hold directly in Step 4 (`sw advance --cycle <line>`; if the line is stopped behind a gate—a checkpoint delivery, a shelved node, its own stop count, the pause bit, or the derived archive—clear it first: `sw dag approve <node>` / `sw dag revive <node>` / `sw config unset stop_after_nodes --cycle <line>` / `sw cycle resume <line>`; coloring unfinished work into an archived line is itself the un-archive).
+- **Open a new cycle (standard, one step: create, color, pin the ready ones)**:
   ```pwsh
-  sw cycle start <slug> --title "<user's exact words>" --tags <tags>
+  sw cycle start <slug> --title "<user's exact words>" --nodes <id1,id2,…>
   ```
-  Creates the cycle and pins the top-ranked ready node(s) (`--parallel` defaults to 1).
-- **Open a new cycle (user explicitly named one node to start)**:
+  The ready nodes among `--nodes` become the opening cells, pinned in ranking order up to the line's width (`--parallel` reads the chain when left out). The call also writes the default-line pointer, so later calls without `--cycle` land on this line.
+- **Open a new cycle (no pinning yet, the two-step)**:
   ```pwsh
-  sw cycle create <slug> --title "<user's exact words>" --tags <tags>
+  sw cycle create <slug> --title "<user's exact words>" --kind <code|art|doc|none>
+  sw cycle add <slug> <node…>
   ```
-  Creates the cycle without pinning any node, leaving Step 4's `sw hold` to pin the named node.
+  Then Step 4's `sw hold` pins the named node.
 
-`--tags` is required and must match the new nodes' tags. The `Node:` lines in `sw cycle current` and `STARTED:` from `sw cycle start` record which nodes the cycle holds; sessions do not open until Step 4.
+`--nodes` is required on `cycle start`: it is the line's first subgraph, and only nodes in that set are ever scheduled (`--kind` defaults to `code`; `none` is pure execution—type-scoped plugins are never asked on such a line). A start that cannot pin one ready node refuses and no line stands; a delivered node refuses every door. The `Node:` lines in `sw cycle current` and `STARTED:` from `sw cycle start` record which nodes the cycle holds; sessions do not open until Step 4.
 
 ## 2. Commit Records
 
@@ -30,10 +31,10 @@ Run:
 ```pwsh
 sw plan --cycle <line> --json
 ```
-(Omit `--cycle` when only one cycle is currently running.)
+(Omit `--cycle` when the default line is the one you mean—`cycle start` wrote the pointer.)
 
 - The output must point to a dispatchable node.
-- If no node is ready, go back and fix the graph; if blocked by tags or a gate, report the `reason` verbatim—**never hand over a command that cannot run**.
+- If the line has nothing ready, go back and fix the graph; if blocked by a gate, the pause bit, or the derived archive, report the `reason` verbatim—**never hand over a command that cannot run**.
 - If the user named a specific node, also check `sw dag info <node_id>`: it must be `todo` with every dependency `completed`. Otherwise report its current state and wait until it is ready.
 
 ## 4. Launch

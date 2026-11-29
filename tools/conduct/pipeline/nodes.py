@@ -1,7 +1,7 @@
-"""The DAG ready set, the tag filter, and the pick.
+"""The DAG ready set, the line's own subgraph, and the pick.
 
-What a cycle may pick next: the ranked ready set, who another cycle is
-holding, what a filter set hides, and the reason nothing can be picked.
+What a cycle may pick next: the ranked ready set, who another cycle is holding, what stays outside
+the line's own subgraph, and the reason nothing can be picked.
 """
 
 from __future__ import annotations
@@ -34,8 +34,8 @@ def dag_ready_nodes(project: Path, assume_completed=(), dag: dict | None = None)
     `dag` is the already-read graph when the caller has one: the close reads the graph once and hands
     the same copy to everything it asks on that path.
 
-    **Being blocked by a tag is not an unmet dependency**: a cycle's filter set
-    (`node_in_tag_scope`) only drops rows, and the DAG does not move for it.
+    **Being outside a line's subgraph is not an unmet dependency**: the line's own scope
+    (`ranked_ready_nodes`) only drops rows, and the DAG does not move for it.
     """
     nodes = (dag if dag is not None else load_dag(project)).get('nodes', {})
     assumed = {n for n in assume_completed if n}
@@ -45,73 +45,22 @@ def dag_ready_nodes(project: Path, assume_completed=(), dag: dict | None = None)
             continue
         deps = n.get('dependencies', []) or []
         if all((nodes.get(d) or {}).get('status') == 'completed'
-               or d in assumed or d not in nodes for d in deps):
+                or d in assumed or d not in nodes for d in deps):
             out.append({'id': uid, 'title': n.get('title', ''), 'mode': normalize_mode(n.get('mode')),
                         'tags': [t for t in (n.get('tags') or []) if isinstance(t, str)]})
     return out
 
 
-# ── Node tags and cycle routing ──────────────────────────────────────────────
-# A cycle's `tags` are its **selection range**: they draw the line around which nodes it picks
-# people from. There is one rule -- a node with no tag at all, or one whose tag intersects the
-# filter set, is in range.
+# ── the line's own subgraph ──────────────────────────────────────────────────
+# A cycle's `nodes` set is its **subgraph**: the work it owns, colored in explicitly (`cycle start
+# --nodes`, `cycle add`, or the claim itself). One rule -- a node outside the set is never picked,
+# whatever its readiness; coloring is the one path to scheduling, so an uncolored node waits for a
+# line to take it in.
 #
-# The conservative direction is to **rather let one through**: picking one node too many costs one
-# node's time, while blocking by mistake leaves a line's work with nobody to do it forever.
-#
-# The filter only lands on "pick the next node": a node already running runs to the end, and the
-# DAG's dependencies are not changed by a word -- an `art` node can still wait for a `writing` node
-# to finish before it is ready, and what should wait still waits. Blocking only affects "who is
+# The scope only lands on "pick the next node": a node already running runs to the end, and the
+# DAG's dependencies are not changed by ownership -- an uncolored node can still wait for a colored
+# one to finish before it is ready, and what should wait still waits. Scoping only affects "who is
 # picked": no status moves, nothing is marked shelved, no dependency edge moves.
-
-def node_in_tag_scope(node: dict, cycle_tags=None) -> bool:
-    """Is this node inside this cycle's selection range?
-
-    No filter set means the whole graph is in range, byte-for-byte as it was before the plugin
-    existed; a node with no tag is visible everywhere.
-    """
-    if not cycle_tags:
-        return True
-    tags = [t for t in (node.get('tags') or []) if isinstance(t, str)]
-    if not tags:
-        return True
-    return bool(set(tags) & set(cycle_tags))
-
-
-def tag_blocked_lines(blocked: list) -> list:
-    """The ready nodes the filter set hides, one per line: title, id, and the tags on it.
-
-    This text is read out to a human as it stands, so it is written the way a human reads: title,
-    id, tags, one node per line.
-    """
-    lines = []
-    for n in blocked:
-        tags = [t for t in (n.get('tags') or []) if isinstance(t, str)]
-        lines.append(f'  - {n.get("title") or "(untitled)"} ({n["id"]}) tags={tags}')
-    return lines
-
-
-def cross_line_reason(tags, blocked: list) -> str:
-    """The sentence a human gets when another line is ready and this one has nobody to pick.
-
-    This reason is read to the user as it stands, so it does exactly three things: name which nodes
-    are ready, say which tags are hiding them, and give a command that can be copied straight to
-    take that line. Stopping here is **handing the choice back to the human**: one line's work is
-    done, and whether and when another line starts is his to say.
-    """
-    need = []
-    for n in blocked:
-        for t in (n.get('tags') or []):
-            if t not in need:
-                need.append(t)
-    head = (f'This cycle has no ready node left in its filter set {list(tags)}, but the graph still '
-            f'has {len(blocked)} ready node(s), only hidden outside by their tags:')
-    tail = ('One line has finished its work; whether and when another line starts is yours to '
-            'decide.\n'
-            f'Open another cycle to take it: sw '
-            f'cycle start <slug> --tags {",".join(need)}')
-    return '\n'.join([head, *tag_blocked_lines(blocked), tail])
-
 
 def _rank_ready_nodes(project: Path, exclude=None, exclude_many=(), assume_completed=(),
                       dag: dict | None = None) -> list:
@@ -127,8 +76,9 @@ def _rank_ready_nodes(project: Path, exclude=None, exclude_many=(), assume_compl
       are different questions and only the second one is the right one.
     * The ranking is a single implementation detail this module must NOT duplicate, so the ready
       set is filtered out of the tool's full (already sorted) listing.
-    * A tag filter is applied to this list by `ranked_ready_nodes`/`tag_blocked_ready_nodes`, i.e.
-      AFTER the DAG has ranked it: a filter set removes rows, it never re-ranks them.
+    * The line's own subgraph is applied to this list by `ranked_ready_nodes`, i.e. AFTER the DAG
+      has ranked the whole graph: scoping removes rows, it never re-ranks them -- "the subgraph's
+      top row" and "the whole graph's top row" stay one and the same ordering.
 
     `exclude` / `exclude_many` drop ids outright (the nodes a line holds, the node being closed).
     """
@@ -172,14 +122,14 @@ def node_holders(project: Path) -> dict:
 
     A node belongs to one cycle at a time: once a cycle takes hold of it, the other lines cannot
     pick it at this step. This holding table is the one reading shared by "pick the next node" and
-    "who can pick whom" -- both halves of the pick (this line's ready set, the ready set the filter
-    set hides) have to be deducted against the same table, or one node is counted as pickable on
-    one side and as not-its-turn on the other, two sentences contradicting each other.
+    "who can pick whom" -- both halves of the pick (this line's ready set, the ready set another
+    line is holding) have to be deducted against the same table, or one node is counted as pickable
+    on one side and as not-its-turn on the other, two sentences contradicting each other.
 
     Only what is still held counts: the moment a node closes out, the cycle puts it down (the DAG's
-    own status takes it out of the ready set). The cycle's own status is not part of the judgement
-    -- a cycle parked half way still occupies the node it did not finish, until somebody closes it
-    out.
+    own status takes it out of the ready set). The line's derived state is not part of the
+    judgement -- a line paused mid-round still occupies the node it did not finish, until somebody
+    closes it out.
     """
     state = load_state(project)
     holders = {}
@@ -201,48 +151,38 @@ def _free_ready(project: Path, ranked: list, mine=None) -> list:
 
 
 def ranked_ready_nodes(project: Path, limit: int | None = None, exclude=None, exclude_many=(),
-                       assume_completed=(), tags=None, dag: dict | None = None) -> list:
+                       assume_completed=(), scope=None, dag: dict | None = None) -> list:
     """The ready set a cycle may pick from, in the DAG's own priority order.
 
-    `tags` is the cycle's filter set. It only drops rows off the DAG's ranking; the ranking itself
-    stays `dag-manage`'s. `None`/empty means the whole graph is in range, exactly as before tags
-    existed. Nodes another cycle is holding are not in the set at all: the DAG calls them ready
-    (their dependencies are met) and they are not available.
+    `scope` is the line's own subgraph (its `nodes` set): rows outside it are dropped, and nothing
+    else -- the ranking itself is `dag-manage`'s, computed over the whole graph, so the subgraph's
+    top row follows the exact same ordering the full graph would. `None` hands over the whole
+    ranking (a reader that asks "what is ready anywhere"); nodes another cycle is holding are not
+    in the set at all: the DAG calls them ready (their dependencies are met) and they are not
+    available.
 
-    `limit` left out hands over the whole ranking: how many slots a line takes at once is the
-    caller's business (the `parallel` policy, and the slots `cycle start` pins itself). A reader
-    that truncates with a number of its own answers both "is the node I named there" and "is there
-    any work left in the graph" wrong.
+    `limit` left out hands over the whole (scoped) ranking: how many slots a line takes at once is
+    the caller's business (the width the chain answers for, and the slots `cycle start` pins
+    itself). A reader that truncates with a number of its own answers both "is the node I named
+    there" and "is there any work left" wrong.
     """
     ranked = _rank_ready_nodes(project, exclude=exclude, exclude_many=exclude_many,
                                assume_completed=assume_completed, dag=dag)
     ranked = _free_ready(project, ranked, [x for x in (exclude, *exclude_many) if x])
-    visible = [n for n in ranked if node_in_tag_scope(n, tags)]
-    return visible if limit is None else visible[:limit]
-
-
-def tag_blocked_ready_nodes(project: Path, tags, exclude=None, exclude_many=(),
-                            assume_completed=(), dag: dict | None = None) -> list:
-    """The ready nodes this cycle's filter set hides -- the other half of the same ranking.
-
-    They are what turns "no node to pick" into a sentence a human can act on: the work is right
-    there, it belongs to another line, and starting that line is his call (see `cross_line_reason`).
-    Empty when there is no filter set, and that early exit is also what keeps an unfiltered close
-    from paying for a second `dag-manage` call.
-    """
-    if not tags:
-        return []
-    ranked = _rank_ready_nodes(project, exclude=exclude, exclude_many=exclude_many,
-                               assume_completed=assume_completed, dag=dag)
-    return [n for n in ranked if not node_in_tag_scope(n, tags)]
+    if scope is not None:
+        keep = set(scope)
+        ranked = [n for n in ranked if n.get('id') in keep]
+    return ranked if limit is None else ranked[:limit]
 
 
 def holding_ready_nodes(project: Path, exclude=None, exclude_many=(), assume_completed=(),
-                        dag: dict | None = None) -> list:
+                        scope=None, dag: dict | None = None) -> list:
     """Ready nodes another cycle is holding right now: work this cycle cannot pick.
 
-    A line holds them, a tag never blocked them -- the two read differently to a human, and
-    `blocked_reason` is where that difference is spelled out.
+    A line holds them, an unmet dependency never blocked them -- the two read differently to a
+    human, and the planner's stop reasons spell that difference. `scope` names this line's own
+    subgraph: only the held rows INSIDE it are this line's stolen work; a held row outside the
+    subgraph was never this line's to run.
     """
     holders = node_holders(project)
     drop = set(exclude_many or ())
@@ -250,54 +190,31 @@ def holding_ready_nodes(project: Path, exclude=None, exclude_many=(), assume_com
         drop.add(exclude)
     ranked = _rank_ready_nodes(project, exclude=exclude, exclude_many=exclude_many,
                                assume_completed=assume_completed, dag=dag)
-    return [n for n in ranked if n.get('id') not in drop and n.get('id') in holders]
-
-
-def blocked_reason(project: Path, tags, tagged: list, holding: list) -> str:
-    """Why this cycle has nothing to pick, in the terms of whoever is reading it.
-
-    Two reasons look alike from inside the pipeline (no node in hand) and nothing alike to a human:
-    the filter set hides a node, or another cycle is running it. Reporting the second as the first
-    sends the reader looking at tags that are not in the way.
-    """
-    lines = []
-    if tagged:
-        lines.append(cross_line_reason(tags, tagged))
-    if holding:
-        holders = node_holders(project)
-        holding_lines = []
-        for n in holding:
-            owner = holders.get(n.get('id')) or '?'
-            holding_lines.append(f'  - {n.get("title") or "(untitled)"} ({n["id"]}): cycle '
-                                 f'{owner} is holding it')
-        lines.append('These nodes in the graph are ready, but another cycle already occupies '
-                     'them, so this line cannot pick them:\n'
-                     + '\n'.join(holding_lines)
-                     + '\nTo get them, wait for that line to run them out (another line being '
-                       'busy is not a fault of this line).')
-    return '\n'.join(lines)
+    keep = set(scope) if scope is not None else None
+    return [n for n in ranked if n.get('id') not in drop and n.get('id') in holders
+            and (keep is None or n.get('id') in keep)]
 
 
 def pick_node(project: Path, override: str | None = None, exclude=None, exclude_many=(),
-              assume_completed=(), tags=None, dag: dict | None = None) -> dict | None:
+              assume_completed=(), scope=None, dag: dict | None = None) -> dict | None:
     """The next node: an explicit instruction wins, otherwise the top of the ready ranking.
 
-    `--node <id>` is the owner naming a node by hand, so the filter set has no say over it: a node
-    that is ready is picked whether or not it is in range, and the caller says out loud that it
-    came from outside the filter (the alternative -- letting a filter silently swallow a node
+    `override` is the owner naming a node by hand, so the subgraph has no say over it: a node that
+    is ready is picked whether or not the line colors it in, and the caller says out loud that it
+    came from outside the scope (the alternative -- letting the scope silently swallow a node
     somebody typed out in full -- hides the one decision a human just made). What still refuses is
     a name that is not ready at all, which is the meaning this flag already had.
     """
     ranked = ranked_ready_nodes(project, exclude=exclude, exclude_many=exclude_many,
-                                assume_completed=assume_completed, tags=tags, dag=dag)
+                                assume_completed=assume_completed, scope=scope, dag=dag)
     if override:
         for n in ranked:
             # Exact match only: a prefix (`--node ab` hitting `abc...`) would aim a round at a
             # node nobody named -- and node ids are uuids, so full ids are always at hand.
             if n['id'] == override:
                 return n
-        if tags:
-            # Named and ready, but outside the filter set: look again in the unfiltered ranking
+        if scope is not None:
+            # Named and ready, but outside the line's subgraph: look again in the unscoped ranking
             # rather than reading "no such ready node".
             for n in ranked_ready_nodes(project, exclude=exclude, exclude_many=exclude_many,
                                         assume_completed=assume_completed, dag=dag):

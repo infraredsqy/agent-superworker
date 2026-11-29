@@ -6,7 +6,7 @@
 >
 > 1. **一个轴一套词。** 同一个词形不许出现在两个轴上。
 > 2. **异义必分，同义可留。** 跨轴复用只在两处说的是**同一件事**时才允许：`completed`（交付了），以及 `running`（活在跑 —— 一个节点在某条线手里、一条线手里有活，同一件事的两个粗细）。
-> 3. **派生词带 `-ing`，盘上的词不带。** 看到 `running` / `ready` / `waiting` 就知道它是算出来的，不在档案里。
+> 3. **派生词带 `-ing`，盘上的词不带。** 看到 `running` / `ready` / `waiting` 就知道它是算出来的，不在档案里。（线上的 `paused` / `archived` 同为推导，词形是这一条的两个例外：一个是显式位的读法，一个是里程碑的读法。）
 
 ## 一、轴 ① 节点的状态
 
@@ -23,25 +23,37 @@
 > 「被某条线做着的节点还是 `todo`」是这个轴唯一容易反直觉的地方，也是它必须如此的原因：
 > 「谁在做它」记在**持有关系**（轴 ②）里，节点自己的档案只回答「交付了没有」。两件事各占一个字段。
 
-## 二、轴 ② cycle 的持有与旋钮
+## 二、轴 ② cycle 的持有、子图与旋钮
 
-写在 cycle 自己的记录里。**这个轴没有状态词**：一条线在不在跑，不是档案里的一个字段 —— 手里有活就是在跑，停下来为什么，写在停下那一刻的 `note` / `reason` 里。
+写在 cycle 自己的记录里。**这个轴没有状态格**：一条线在不在跑，读的是手里的活、走过的路与
+图上的判读 —— 记录上唯一的显式位是 `cycle pause` 写下的暂停标记。
 
 | 词 | 中文 | 含义 |
 |---|---|---|
 | `holding` | 持有 | 这条线认领了谁。一条线可以同时持有几个节点（宽度是 `parallel`） |
+| `nodes` | 子图 | 这条线拥有的活的名单：只有名单里的节点会被排到。染色（把节点写进名单）与认领一次写入，判据见 [`./conduct-node-tags.md`](./conduct-node-tags.md) |
+| `kind` | 线的类型 | `code`（缺省，缺省时不落盘）/ `art` / `doc` / `none`；按类型订阅的插件只在对得上的线上被问 |
 | `policies.when_shelved` | 搁置时怎么办 | 自己的节点没交付（于是被搁置）时：`stop`（缺省，停下等人）还是 `continue`（接着挑下一个）。**两种取值下节点都标 `shelved`** |
-| `policies.parallel` | 同时持有几个节点 | 正整数 |
+| `policies.parallel` | 同时持有几个节点 | 正整数；线不写就沿链继承（项目层 → 机器层 → 出厂 1） |
 | `policies.stop_after_nodes` | 跑够几个节点就停 | 正整数；不写就没有这个停点，也放宽不了节点自己的 mode |
 | `policies.model` | 会话用什么模型 | `provider/model`，原样交给 opener；不写就由调用当场定 |
 | `policies.spawner` | 会话由谁开 | `dsh` / `zcode` |
 
-这五个名字**只收 cycle 层**：`policies.` 是它们唯一的落点，写它们的门是 `sw config set <键> <值> --cycle <线>`（`off` 取消数值/词条）。宽层（项目、全局）写它们会被当场拒绝，`config get` 不点名线也拒读 —— 宽层里的一个值没有读者，这正是这张表不许出现的东西。（链本身、以及哪些旋钮落在哪些层，见 [`./conduct-state.md`](./conduct-state.md) 的「设置」一节。）
+这些名字收 `cycle` 层（`parallel` 连项目与全局两层一起收）：`policies.` 是策略的落点，`kind`
+在记录自己的格子上，写它们的门是 `sw config set <键> <值> --cycle <线>`（数值/词条用 `off`
+取消）。`when_shelved` / `stop_after_nodes` / `model` / `spawner` 这几个宽层写它们会被当场
+拒绝，`config get` 不点名线也拒读 —— 宽层里的一个值没有读者，这正是这张表不许出现的东西。
+（链本身、以及哪些旋钮落在哪些层，见 [`./conduct-state.md`](./conduct-state.md) 的「设置」一节。）
 
-这条线的派生词（读的时候算出来，**从不落盘**；`sw cycle list` / `sw cycle current` 印的就是它）：
+`state.json` 顶层还有一个 `current`：默认线指针，`cycle start` 写下，缺 `--cycle` 的调用先走它。
+
+这条线的派生词（读的时候算出来，**从不落盘**；`sw cycle list` / `sw cycle current` 印的就是它；
+顺序就是含义——上面的词压着下面的词）：
 
 | 词 | 中文 | 判定 |
 |---|---|---|
+| `paused` | 暂停 | 显式暂停位在；不再认领、不再开会话，在手的照常结算 |
+| `archived` | 归档 | 子图全交付且手里空着 —— 一个里程碑。染色是显式的继续 |
 | `running` | 在跑 | 手里持有节点 |
 | `waiting` | 等人 | 手里没活，但门前有一道停闸：`checkpoint` 未批、节点被搁置未救、或跑够 `stop_after_nodes` |
 | `idle` | 空转 | 手里没活，门前也没有闸 |
@@ -101,6 +113,11 @@
 | 本地档 / 提交档 | local / commit | `.superworker/` 这个记录目录自己的档：项目仓库 track 它就是提交档，没 track 就是本地档 |
 | 判决 | the status | 轴 ③ 那个字段 |
 | 持有 | hold / holding | 轴 ② |
+| 拥有 / 子图 | own / the subgraph | 轴 ② 的 `nodes` 名单；「染色」（color / coloring）是把节点写进名单的那个动作 |
+| 暂停（线的显式位） | pause / paused | 轴 ② 的派生词排最前：在手的照常结算，往前一步不动 |
+| 归档（线的里程碑） | archive / archived | 轴 ② 的派生词：子图全交付且手空；染色是显式的继续 |
+| 默认线指针 | the default-line pointer | `state.json` 顶层的 `current`，`cycle start` 写下 |
+| 线的类型 | the line's kind | `code` / `art` / `doc` / `none`，落在线记录自己的 `kind` 格子上 |
 | 搁置 | shelve / shelved | 轴 ① |
 | 交付 | completed | 轴 ① |
 | 就绪 | ready | 轴 ④ |

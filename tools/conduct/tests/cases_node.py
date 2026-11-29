@@ -195,7 +195,8 @@ class TestSettleAndClose(Base):
         the note says it, the gate reading says it again, and clearing the approval clears it."""
         sb = self.make()
         sb.add_node(NODE, 'UI design', mode='checkpoint')
-        sb.start_cycle()
+        sb.add_node(NODE2, 'carry on', mode='auto', deps=[NODE])
+        sb.start_cycle(nodes=[NODE, NODE2])
         sb.write_signal('cyc', NODE, 'completed', 'done')
         action = sb.settle(NODE)
 
@@ -313,11 +314,12 @@ class TestStopRule(Base):
         sb = self.make()
         sb.add_node(NODE, 'UI design', mode='auto')
         sb.add_node(NODE2, 'carry on', mode='auto', deps=[NODE])
-        sb.start_cycle()
+        sb.start_cycle(nodes=[NODE, NODE2])
         final, driver = self.run_to_stop(sb)
 
         self.assertEqual(final['action'], 'stop_pipeline')
-        self.assertEqual('the DAG has no ready node left', final['reason'])
+        self.assertIn('archived', final['reason'],
+                      'a fully delivered subgraph with an empty hand is the milestone reading')
         self.assertEqual(len(driver.dispatched), 2, 'both nodes were dispatched')
         self.assertEqual(sb.path_nodes(), [NODE, NODE2])
 
@@ -328,7 +330,7 @@ class TestStopRule(Base):
         sb = self.make()
         sb.add_node(NODE, 'UI design', mode='manual', deps=())
         sb.add_node(NODE2, 'the next one', mode='auto', deps=[NODE])
-        sb.start_cycle()
+        sb.start_cycle(nodes=[NODE, NODE2])
         final, driver = self.run_to_stop(sb)
 
         self.assertEqual(final['action'], 'stop_pipeline')
@@ -345,7 +347,7 @@ class TestStopRule(Base):
         sb = self.make()
         sb.add_node(NODE, 'UI design', mode='checkpoint')
         sb.add_node(NODE2, 'carry on', mode='auto', deps=[NODE])
-        sb.start_cycle()
+        sb.start_cycle(nodes=[NODE, NODE2])
         final, driver = self.run_to_stop(sb)
 
         self.assertEqual(final['action'], 'stop_pipeline')
@@ -381,7 +383,7 @@ class TestStopRule(Base):
     def test_the_lines_own_count_can_tighten_it(self):
         sb = self.make()
         ids = sb.add_chain(3)
-        sb.start_cycle()
+        sb.start_cycle(nodes=ids)
         sb.set_policy('cyc', 'stop_after_nodes', 2)
         final, _ = self.run_to_stop(sb)
 
@@ -395,7 +397,7 @@ class TestStopRule(Base):
         """Stop after N: at the N-th settle every one of them has already been delivered."""
         sb = self.make()
         ids = sb.add_chain(3)
-        sb.start_cycle()
+        sb.start_cycle(nodes=ids)
         sb.set_policy('cyc', 'stop_after_nodes', 2)
         final, driver = self.run_to_stop(sb)
 
@@ -407,7 +409,7 @@ class TestStopRule(Base):
         """The v1 defect this pins: an off-by-one in the cap ran one node too many."""
         sb = self.make()
         ids = sb.add_chain(3)
-        sb.start_cycle()
+        sb.start_cycle(nodes=ids)
         sb.set_policy('cyc', 'stop_after_nodes', 1)
         driver = Driver(sb, worker=WorkerSession(sb))
         final = driver.run()
@@ -427,11 +429,12 @@ class TestTheGatesStandUntilAnswered(Base):
     """
 
     def at_the_checkpoint_gate(self, behind='auto'):
-        """One checkpoint node with a node behind it, the line stopped at the gate."""
+        """One checkpoint node with a node behind it -- both colored in at the start, the line
+        stopped at the gate."""
         sb = self.make()
         sb.add_node(NODE, 'UI design', mode='checkpoint')
         sb.add_node(NODE2, 'carry on', mode=behind, deps=[NODE])
-        sb.start_cycle()
+        sb.start_cycle(nodes=[NODE, NODE2])
         final, _ = self.run_to_stop(sb)
         return sb, final
 
@@ -471,7 +474,7 @@ class TestTheGatesStandUntilAnswered(Base):
         sb = self.make()
         sb.add_node(NODE, 'UI design', mode='checkpoint')
         sb.add_node(NODE2, 'carry on', mode='auto', deps=[NODE])
-        sb.start_cycle()
+        sb.start_cycle(nodes=[NODE, NODE2])
         sb.advance()
         sb.write_signal('cyc', NODE, 'failed', 'produced nothing')
         sb.settle(NODE)
@@ -494,7 +497,7 @@ class TestTheGatesStandUntilAnswered(Base):
     def test_the_count_gate_is_cleared_by_unsetting_the_policy(self):
         sb = self.make()
         ids = sb.add_chain(2)
-        sb.start_cycle()
+        sb.start_cycle(nodes=ids)
         sb.set_policy('cyc', 'stop_after_nodes', 1)
         final, _ = self.run_to_stop(sb)
 
@@ -510,9 +513,10 @@ class TestTheGatesStandUntilAnswered(Base):
         receipt = sb.advance('cyc')
         self.assertEqual(receipt['pinned'], [ids[1]], 'the unset let the pick through')
 
-    def test_an_end_that_is_no_gate_names_the_empty_graph_instead(self):
-        """A run that ends because the graph has nothing left stands behind no gate at all: the
-        stop names the graph, and nothing writes an approval that was never asked for."""
+    def test_an_end_that_is_no_gate_names_the_milestone_instead(self):
+        """A run that ends with its subgraph fully delivered stands behind no gate at all: the stop
+        names the milestone -- the derived archive -- and nothing writes an approval that was never
+        asked for."""
         sb = self.ready_sandbox()
         sb.write_signal('cyc', NODE, 'completed', 'done')
         action = sb.settle(NODE)
@@ -523,7 +527,8 @@ class TestTheGatesStandUntilAnswered(Base):
         stop = sb.plan('cyc')
 
         self.assertEqual(stop['action'], 'stop_pipeline')
-        self.assertEqual(stop['reason'], 'the DAG has no ready node left')
+        self.assertIn('archived', stop['reason'])
+        self.assertIn('cycle add cyc', stop['reason'])
         self.assertEqual(before, sb.node(NODE),
                          'an end with no gate touched the node anyway')
 
@@ -533,7 +538,7 @@ class TestTheGatesStandUntilAnswered(Base):
         sb = self.make()
         sb.add_node(NODE, 'UI design', mode='checkpoint')
         sb.add_node(NODE2, 'in flight', mode='auto')
-        sb.start_cycle(tags=['coding'], parallel=2)
+        sb.start_cycle(parallel=2)
         self.assertEqual(sorted(sb.holding_ids()), sorted([NODE, NODE2]))
         sb.write_signal('cyc', NODE, 'completed', 'done')
 
@@ -553,7 +558,7 @@ class TestTheGatesStandUntilAnswered(Base):
     def test_a_gate_reading_tolerates_a_node_taken_off_the_graph(self):
         """The gate's node can be gone by the time the plan reads again (`rm` took it off, or a
         merge did): the gate reads an absent node as no gate, and the plan says what is true of
-        the graph now."""
+        the records now."""
         sb, _ = self.at_the_checkpoint_gate()
         self.assertEqual(sb.plan('cyc')['action'], 'stop_pipeline')
         sb.write_dag({})
@@ -561,8 +566,9 @@ class TestTheGatesStandUntilAnswered(Base):
         stop = sb.plan('cyc')
 
         self.assertEqual(stop['action'], 'stop_pipeline')
-        self.assertEqual(stop['reason'], 'the DAG has no ready node left',
-                         'with the node gone there is no delivery for the gate to be about')
+        self.assertIn('archived', stop['reason'],
+                     'with the node gone there is no delivery for the gate to be about -- and a '
+                     'subgraph whose every node reads as finished is the milestone')
 
     def test_the_gate_reads_the_last_step_the_line_walked(self):
         """The gate is a reading off the path's LAST step: both closes of a wide line land their
@@ -571,7 +577,7 @@ class TestTheGatesStandUntilAnswered(Base):
         sb = self.make()
         sb.add_node(NODE, 'UI design', mode='checkpoint')
         sb.add_node(NODE2, 'in flight', mode='auto')
-        sb.start_cycle(tags=['coding'], parallel=2)
+        sb.start_cycle(parallel=2)
         sb.write_signal('cyc', NODE, 'completed', 'done')
         first = sb.settle(NODE)
         sb.write_signal('cyc', NODE2, 'completed', 'done')
@@ -586,8 +592,10 @@ class TestTheGatesStandUntilAnswered(Base):
 
         stop = sb.plan('cyc')
         self.assertEqual(stop['action'], 'stop_pipeline')
-        self.assertEqual(stop['reason'], 'the DAG has no ready node left',
-                         'the last step was an auto close, so no gate stands')
+        self.assertIn('archived', stop['reason'],
+                      'the last step was an auto close, so no gate stands -- and the subgraph '
+                      'is fully delivered: the milestone reading answers')
+        self.assertNotIn('mode=checkpoint', stop['reason'])
 
 
 class TestAttention(Base):
@@ -618,7 +626,8 @@ class TestAttention(Base):
         now, and nothing else."""
         sb = self.make()
         sb.add_node(NODE, 'UI design', mode='checkpoint')
-        sb.start_cycle()
+        sb.add_node(NODE2, 'carry on', mode='auto', deps=[NODE])
+        sb.start_cycle(nodes=[NODE, NODE2])
         final, _ = self.run_to_stop(sb)
 
         self.assertEqual(final['action'], 'stop_pipeline')
@@ -867,11 +876,13 @@ class TestShelvedPolicy(Base):
 
     def test_current_shows_a_line_waiting_at_its_gate(self):
         """A line stopped at a human gate is exactly the state a human must see: `waiting`, with
-        the gate's own sentence one `sw plan --cycle` away."""
+        the gate's own sentence one `sw plan --cycle` away. (The subgraph must still hold
+        unfinished work: a fully delivered one reads as the milestone, and this reading is about
+        the lines that carry something.)"""
         sb = self.make()
         sb.add_node(NODE, 'UI design', mode='checkpoint')
         sb.add_node(NODE2, 'carry on', mode='auto', deps=[NODE])
-        sb.start_cycle()
+        sb.start_cycle(nodes=[NODE, NODE2])
         final, _ = self.run_to_stop(sb)
 
         self.assertEqual(final['action'], 'stop_pipeline')
@@ -879,7 +890,7 @@ class TestShelvedPolicy(Base):
         self.assertIn('cyc', waiting_view, 'a line stopped at a gate may not go unseen')
         self.assertIn('[waiting]', waiting_view)
         self.assertIn('○', waiting_view)
-        self.assertIn('a stop gate is standing', waiting_view)
+        self.assertIn('(none in hand)', waiting_view)
 
         list_view = sb._tool('cycle', 'list', cli=True).stdout
         self.assertIn('waiting', list_view, '`cycle list` answers with the same derived word')
@@ -1087,7 +1098,7 @@ class TestTheCloseReadsTheGraphOnce(Base):
         sb = self.make()
         sb.add_node(NODE, 'UI design')
         sb.add_node(NODE2, 'shelved, waiting for a human', status='shelved')
-        sb.start_cycle(tags=['coding'])
+        sb.start_cycle()
         sb.write_signal('cyc', NODE, 'completed', 'done')
 
         callers = self.graph_readers()
@@ -1142,7 +1153,7 @@ class TestTheCloseReadsTheGraphOnce(Base):
         sb.add_node(NODE, 'first')
         sb.add_node(NODE2, 'second')
         sb.add_node(NODE3, 'third')
-        sb.start_cycle()
+        sb.start_cycle(nodes=[NODE, NODE2, NODE3])
         sb.set_policy('cyc', 'parallel', 2)
         sb.hold(NODE2)
         # Both slots' sessions are open, so the freed one is the only thing the next round may fill.
@@ -1164,18 +1175,21 @@ class TestTheCloseReadsTheGraphOnce(Base):
 
     def test_the_pick_path_reads_the_graph_once_too(self):
         """The path with no node in hand (the gate reading, then the opening pick) is one entry
-        with the planner as its only reader: when the filter set blocks the ready nodes it takes
-        the blocked reason and attention, and nothing outside the planner reads the graph."""
+        with the planner as its only reader: when the line's own subgraph holds nothing ready it
+        takes the stop reason, and nothing outside the planner reads the graph."""
         sb = self.make()
-        sb.add_node(NODE, 'Write copy', tags=['writing'])
-        sb.create_cycle('cyc', tags=['coding'])
+        sb.add_node(NODE, 'Write copy')
+        sb.create_cycle('cyc')
 
         callers = self.graph_readers()
         action = sb.plan('cyc')
 
         self.assertEqual('stop_pipeline', action['action'], action)
-        self.assertIn('writing', action['reason'])
-        self.assertEqual({'plan', '_pick_next'}, set(callers), f'the graph readers: {callers}')
+        self.assertEqual('the DAG has no ready node left', action['reason'],
+                         'an empty subgraph has nothing of its own to pick')
+        self.assertEqual({'plan'}, set(callers),
+                         f'the graph readers: {callers} -- the entry is now literally the one '
+                         f'reader: the pick reads the graph handed down to it')
 
 
 # ═══════════════════════════════════════════════════════════════════════════════
@@ -1248,7 +1262,7 @@ class TestTheCloseHasOneEntry(Base):
         def open_next(sb):
             sb.add_node(NODE, 'UI design')
             sb.add_node(NODE2, 'the next one')
-            sb.start_cycle()
+            sb.start_cycle(nodes=[NODE, NODE2])
             sb.write_signal('cyc', NODE, 'completed', 'done')
             return {'node': NODE}
 
@@ -1268,8 +1282,9 @@ class TestTheCloseHasOneEntry(Base):
 
         def unreachable_behind_it(sb):
             sb.add_node(NODE, 'UI design')
-            sb.add_node(NODE2, 'still waiting on it', deps=[NODE])
-            sb.start_cycle()
+            blocker = sb.add_node(NODE3, 'the blocker, itself blocked', status='shelved')
+            sb.add_node(NODE2, 'still waiting on it', deps=[NODE, blocker])
+            sb.start_cycle(nodes=[NODE, NODE2])
             sb.write_signal('cyc', NODE, 'completed', 'done')
             return {'node': NODE}
 
@@ -1285,7 +1300,7 @@ class TestTheCloseHasOneEntry(Base):
         def fill_one(sb):
             sb.add_node(NODE, 'UI design')
             sb.add_node(NODE2, 'the next one')
-            sb.start_cycle()
+            sb.start_cycle(nodes=[NODE, NODE2])
             sb.set_policy('cyc', 'parallel', 2)
             sb.write_signal('cyc', NODE, 'completed', 'done')
             return {'node': NODE}
@@ -1304,7 +1319,7 @@ class TestTheCloseHasOneEntry(Base):
             only walked when the judgement hands something back."""
             sb.add_node(NODE, 'UI design', tags=['coding'])
             sb.add_node(NODE2, 'the next one', tags=['coding'], deps=[NODE])
-            sb.start_cycle(tags=['coding'])
+            sb.start_cycle(nodes=[NODE, NODE2])
             sb.set_policy('cyc', 'parallel', 2)
             sb.set_policy('cyc', TICKET.line, TICKET.at)
             sb.write_signal('cyc', NODE, 'completed', 'done',
@@ -1316,7 +1331,7 @@ class TestTheCloseHasOneEntry(Base):
             the fixture lays it out in the store the issue tool reads instead."""
             sb.add_node(NODE, 'UI design', tags=['coding'])
             sb.add_node(NODE2, 'the next one', tags=['coding'], deps=[NODE])
-            sb.start_cycle(tags=['coding'])
+            sb.start_cycle(nodes=[NODE, NODE2])
             sb.set_policy('cyc', 'parallel', 2)
             sb.set_policy('cyc', POOL.line, POOL.at)
             POOL.repay(sb, POOL.over)
@@ -1377,11 +1392,12 @@ class TestTheReadySetIsWhole(Base):
 
         with _dag_hook(sb.root):
             whole = pipeline.ranked_ready_nodes(sb.root)
-            same = pipeline.ranked_ready_nodes(sb.root, tags=[])
+            same = pipeline.ranked_ready_nodes(sb.root, scope=[])
             three = pipeline.ranked_ready_nodes(sb.root, limit=3)
 
         self.assertEqual(9, len(whole))
-        self.assertEqual(9, len(same))
+        self.assertEqual(0, len(same),
+                         'an empty scope is a line that owns nothing: no row is its to pick')
         self.assertEqual(3, len(three))
 
     def test_a_named_node_beyond_the_head_is_still_picked(self):

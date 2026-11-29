@@ -1,59 +1,64 @@
-# Conduct: Node Tags and Cycle Routing
+# Conduct: Explicit Subgraph Coloring
 
-> Design reference for **node tags and cycle routing**: vocabulary, filter criterion, and why filtering applies exclusively to node selection.
+> Design reference for **how a line owns its work**: the `nodes` subgraph, the exclusivity gate, `unassigned`, and the line's `kind`.
 > For state and advancement contracts, see [`./conduct-state.md`](./conduct-state.md); for dispatch, see [`./conduct-dsh-dispatch.md`](./conduct-dsh-dispatch.md); for instruction scope visibility across concurrent cycles, see the session launch and instruction reading section in [`./conduct-state.md`](./conduct-state.md) (instructions exist at two levels only: `global` and `cycle`).
 >
-> Core rule in one sentence: **A node may have no tags; a cycle's `tags` define its permanent selection scope for its entire lifetime; filtering applies only when picking the next node.**
+> Core rule in one sentence: **Only nodes a line colors into its `nodes` subgraph are ever scheduled; one unfinished node belongs to one line at a time; work no line owns reads as `unassigned` and never runs by itself.**
 
 ## 0. Motivation
 
-When a single DAG holds copywriting, code, and art tasks together, there is no way without filtering to express "run a line for copy only" or "restrict this line to code changes."
+When a single DAG holds copywriting, code, and art tasks together, a pick-time filter cannot answer the questions that matter: which line owns which work, what remains unclaimed, and whether two lines might grab the same node.
 
-Tags express that boundary: nodes declare their work category via tags, and cycles declare their selection scope via a filter set. A cycle started with `--tags coding` uses that same filter set from its first node to its last, selecting code work exclusively.
+Explicit coloring answers all three: each cycle carries a `nodes` set (its subgraph), and only nodes in that set are ever picked, by DAG dependency order. A node outside every line's subgraph is `unassigned`—visible on the graph, scheduled by nothing, waiting for a line to take it in.
 
-## 1. Recommended Vocabulary
+## 1. The Line's `kind`
 
-Three standard tags are defined: `writing`, `coding`, and `art`.
+Each line declares one work kind: `code` (the default), `art`, `doc`, or `none`. `sw cycle start --kind` and `sw config set kind <value> --cycle <line>` write it; the value rides on the line record's own `kind` cell (never inside `policies`), and the default `code` is simply the absent key.
 
-This vocabulary is a **human convention**, not a hard engine restriction. Tags outside the list emit a one-line warning and are accepted as-is—if a project needs a fourth category, it works immediately while the warning flags the non-standard name. Filtering always performs exact string matching.
+- `none` is pure execution: type-scoped plugins are never asked on such a line.
+- The word lives on the settings chain: the read criterion and the write door are the same place (see the settings section of [`./conduct-state.md`](./conduct-state.md)).
 
-## 2. Storage and Intentional Asymmetry
+## 2. The Doors of Ownership
 
-- **Node tags live in the DAG**: work category is a graph property alongside dependencies and node status.
-- **Cycle filter sets live on the cycle record**: scope is a durable property of the execution line, not of an individual pick. The start command passes the filter set to both the initial pick and the cycle record simultaneously—picking occurs before the cycle exists, so writing only to the record would let the first pick grab unrelated work. Every subsequent pick reuses the stored filter set, preventing mid-cycle drift.
-- **Asymmetry is intentional**: Node tags are optional; when omitted, the key is absent from the graph (preserving backward compatibility). **Cycle `tags` are required**: beyond filtering picks, they also define which maintenance channel domains apply to the cycle—omitting them would leave maintenance routing ambiguous.
-- **Weights are computed once**: Scores are still computed over the entire unfinished subgraph; filtering only drops non-matching rows without altering scores. The top node within a filter set therefore follows the exact same ranking as the full graph.
+A node enters a line's subgraph only through these doors, and every one of them passes the same exclusivity gate (next section):
 
-## 3. Filter Criterion
+- **`sw cycle start <slug> --title "…" --nodes <id1,id2,…>`**: creates the line, colors the named nodes in, and pins the ready ones (ready = `todo`, every dependency delivered, held by no other line), in ranking order up to the line's width. `--nodes` is required: ownership is explicit from birth. A start that cannot pin one ready node refuses—no line stands and no pointer is written; a delivered node is refused the same way. The call also writes the default-line pointer (`current`).
+- **`sw cycle create <slug>`**: creates the line and colors nothing in—the first step of the two-step, with `cycle add` taking the work in afterwards.
+- **`sw cycle add <line> <node…>`**: colors nodes into the line without claiming them—how an `unassigned` node is taken in. The whole batch is one write: every id is judged first, and one refusal colors nothing. Coloring unfinished work into an archived line is itself the un-archive.
+- **`sw hold <node…> --cycle <line>`**: colors and claims in one write. A claim is a claim on work, so the claimed node joins the subgraph right here—held and owned never come apart.
+- **Nodes a plugin inserts** land colored into the asking line's subgraph at the moment they land (the close's insertion path; half-landed insertions included).
 
-> A node is within a cycle's selection scope ⇔ it has **no tags**, or its tags **intersect** the cycle's filter set.
+## 3. The Exclusivity Gate
 
-- A node may carry multiple tags (e.g., `art,writing`), making it eligible for both lines; whichever picks it first claims it.
-- **Untagged nodes match every filter set**: This is the conservative default. Failing to filter out a node costs at most one extra run, whereas wrongly hiding a node can strand work indefinitely until someone notices. "No tag" therefore always means "unrestricted."
-- If a legacy cycle record has no filter set, the entire graph is in scope.
+One **unfinished** node belongs to one line at a time—counted by subgraph and by claim alike. `cycle add` and `hold` refuse a node another line colors or holds, naming that line; `cycle start` passes the same gate before the line exists. A delivered node is refused at every door: it is history, and coloring or claiming it would strand a cell no session may run.
 
-## 4. Why Filtering Applies Only to "Pick the Next Node"
+Re-claiming an id the line already holds is the restart reading, and the gate lets it through; coloring unfinished work into an archived line is the explicit un-archive, and the gate lets that through too.
 
-Filtering is strictly a **selection rule**; extending it elsewhere creates state conflicts:
+## 4. What Coloring Touches, and What It Leaves Alone
 
-- **In-flight nodes are unaffected**: Once a cycle claims a node, it tracks that claim directly. Even if the filter set no longer matches, the held node finishes and closes normally—overturning a claim mid-flight would break state consistency.
-- **Dependencies are untouched**: Being filtered out is distinct from having unmet dependencies. Filtered nodes do not change status, are not marked `shelved`, and retain all dependency edges—they are simply not selected in this round.
+- **In-flight nodes are unaffected**: once a line claims a node, it finishes and closes normally, whatever else changes.
+- **Dependencies and statuses are untouched**: being outside a subgraph is its own reading. An `unassigned` node stays `todo`, keeps its edges, and its readiness still computes—only no line will pick it. "Not picked this round" and "something is wrong with it" are several steps apart.
+- **Ranking is computed once**: scores are still computed over the entire graph (the ranking has exactly one implementation, the graph's); the subgraph only drops rows. The top node within a subgraph follows the exact same ranking as the full graph.
 
-## 5. Pausing When Only Other Lines Have Ready Work
+## 5. `unassigned`
 
-If the current cycle's filter set has ready nodes, it picks the top-ranked one; if the entire graph has no ready nodes, it stops. **If this cycle has no ready nodes, while other ready nodes exist in the graph but are excluded by tags—it also stops.**
+A node is `unassigned` while it is unfinished, no line colors it in, and no line holds it. This is a derived reading—no such word lands on disk. The engine never auto-schedules `unassigned` work—there is no background collector line. Taking it in is a human decision with one road: `cycle add`.
 
-Stopping returns the decision to the user: this line's work is done, and whether or when to launch another line is a human decision. The engine can determine that work exists elsewhere, not whether starting a second line right now is appropriate.
+## 6. The Three Stops When the Subgraph Has Nothing Ready
 
-On pause, the engine emits a human-readable `reason` naming which ready nodes were excluded by which tags, along with a ready-to-copy command to start a new cycle; excluded nodes remain untouched in the graph with no locks or error flags.
+If the line's own subgraph has ready nodes, it picks the top-ranked one. When it has none, the stop `reason` says which of the three cases this is:
 
-## 6. Explicit `--node` Selection
+- **Waiting on dependencies**: the subgraph still holds unfinished nodes whose dependencies have not delivered—the reason names them.
+- **Held elsewhere**: a ready node of this subgraph is in another line's hand (a hand-built or legacy state; live coloring gates prevent it)—the reason names that line.
+- **Archived (milestone)**: the whole subgraph is delivered and the hand is empty. Archived lines refuse new work until nodes are colored back in; coloring is the explicit un-archive.
 
-A node explicitly named via `--node` follows existing semantics: if ready, it runs; if not ready, it is rejected with an explanation. The filter set governs automatic selection and must not silently discard an ID the user explicitly typed. In either outcome, if the node falls outside the cycle's filter set, the message must state so explicitly rather than only saying "cannot start now" (which suggests unmet dependencies).
+Stopping returns the decision to the user: this line's work is done, and whether or when to feed it more is a human decision.
 
-## 7. Empty Filter Set (Backward-Compatibility Floor)
+## 7. Legacy Records (the Compatibility Floor)
 
-All write paths require `--tags`, so the empty-filter branch exists solely for **legacy cycle records** created without tags:
+The read side is tolerant of every old shape, and the write side has exactly one:
 
-- Empty filter set ⇒ the entire graph is in scope; selection, recorded paths, and record structure remain byte-for-byte identical to pre-tag behavior.
-- Untagged node ⇒ eligible under any filter set, with no extra key added to the graph.
+- A legacy line record without a `nodes` key reads as an empty subgraph; an empty hand with every walked node delivered reads as archived (the smooth reading of a pre-coloring record), and a line that never colored or walked anything does not.
+- Old keys `tags` / `status` are skipped as unknown—never migrated, never refused.
+- A legacy bare-string `holding` shape reads as `since: null`.
+- The node record's `inserted_by` cell is where an insertion's identity will land; the write path has the position reserved, and the cell itself arrives with the graph writer's next step.

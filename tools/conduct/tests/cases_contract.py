@@ -87,14 +87,30 @@ class TestNodeOwnershipAcrossCycles(Base):
         self.assertEqual(sb.path_nodes('other'), [])
         self.assertEqual(sb.current_node('other'), tail)
 
+    def overlap(self):
+        """Two lines whose subgraphs name the same ready node.
+
+        Live coloring refuses exactly this -- one unfinished node belongs to one line at a time --
+        so the overlap is forged onto disk, the way a hand-edited or pre-gate record would look.
+        What the cases around this fixture pin is the reading: the line says who holds the work,
+        and nothing is marked by the mere read.
+        """
+        sb, a, bridge, tail = two_lines(self.make())
+        state = sb.state()
+        for c in state['cycles']:
+            if c['id'] == 'other':
+                c['nodes'] = [tail, a]
+        sb.rewrite_state(state)
+        return sb, a, bridge, tail
+
     def test_the_next_pick_does_not_take_a_node_another_cycle_is_holding(self):
         """A node another line is pinned on is work this one cannot pick, even though the DAG calls
-        it ready (its dependencies are met).
+        it ready (its dependencies are met) and this line's subgraph names it.
 
         The stop is a reading, and it writes nothing: this line simply cannot pick while `one`
         holds the node, and the same plan asked again after `one` runs it out picks normally.
         """
-        sb, a, bridge, tail = self.two_lines()
+        sb, a, bridge, tail = self.overlap()
         self.assertEqual(sb.current_node('other'), tail)
 
         # The second line finishes its own node; the row behind the held one is still held there.
@@ -111,16 +127,17 @@ class TestNodeOwnershipAcrossCycles(Base):
         self.assertNotIn(a, [n['id'] for n in pipeline.ranked_ready_nodes(sb.root)])
         self.assertEqual(pipeline.node_holders(sb.root).get(a), 'one')
 
-    def test_the_held_node_is_named_as_held_not_as_tag_blocked(self):
-        """Another line being busy is not a fault of this line, so the two reasons must not read
-        alike: a reader who cannot tell them apart goes hunting for a tag that is not there."""
-        sb, a, bridge, tail = self.two_lines()
+    def test_the_held_node_is_named_as_held_not_as_dependency_blocked(self):
+        """Another line being busy is not the same read as work waiting on its dependencies, so the
+        two reasons must not read alike: a reader who cannot tell them apart goes hunting for a
+        blocker that is not there."""
+        sb, a, bridge, tail = self.overlap()
         self.settle_node(sb, 'other', tail)
         action = sb.plan('other')
 
         self.assertEqual(action['action'], 'stop_pipeline')
         self.assertIn('another cycle already occupies', action['reason'])
-        self.assertNotIn('filter set', action['reason'])
+        self.assertNotIn('waiting on their dependencies', action['reason'])
 
 
 class TestTheStopGateTakesTheStatusWordsPlace(Base):
@@ -134,11 +151,12 @@ class TestTheStopGateTakesTheStatusWordsPlace(Base):
     """
 
     def gated_line(self):
-        """One checkpoint node, delivered and settled: the line stands behind its approval gate."""
+        """One checkpoint node and its follower, both colored in at the start; the start pins the
+        ready one only, and the line stands behind its approval gate."""
         sb = self.make()
         a = sb.add_node(NODE, 'UI design', mode='checkpoint')
         bridge = sb.add_node(NODE2, 'middle', mode='auto', deps=[a])
-        sb.start_cycle()
+        sb.start_cycle(nodes=[a, bridge])
         sb.write_signal('cyc', a, 'completed', 'done')
         settled = sb.settle(a)
         return sb, a, bridge, settled
@@ -166,10 +184,11 @@ class TestTheStopGateTakesTheStatusWordsPlace(Base):
         self.assertIn('dag approve', named['reason'])
         self.assertNotIn('commands', named, 'a preview hands the caller a runbook')
 
+        # the pointer `cycle start` wrote makes this line the default even with an empty hand: a
+        # bare plan lands on it and the gate answers -- the ask is for the pointerless shape only
         bare = sb.plan()
-        self.assertEqual(bare['action'], 'ask_user')
-        self.assertIn('no cycle is running', bare['question'])
-        self.assertIn('sw advance --cycle cyc', bare['hint'])
+        self.assertEqual(bare['action'], 'stop_pipeline')
+        self.assertEqual(bare['reason'], named['reason'])
 
     def test_an_approval_clears_the_gate_and_the_line_picks_again(self):
         """`sw dag approve` is the whole of the human's answer at a checkpoint gate: after it, the
@@ -213,8 +232,13 @@ class TestTheStopGateTakesTheStatusWordsPlace(Base):
         self.assertEqual('running', pipeline.cycle_derived_state(sb.cycle(), sb.dag()['nodes']))
 
     def test_a_bare_plan_with_two_lines_running_asks_which_one(self):
-        """Several lines holding nodes: a bare call cannot pick one, and the ask names them."""
+        """Several lines holding nodes, and no default line written: a bare call cannot pick one,
+        and the ask names them. (The last `cycle start` writes the pointer, so the fixture clears
+        it to make the ambiguity real.)"""
         sb, a, bridge, tail = two_lines(self.make())
+        state = sb.state()
+        state.pop('current', None)
+        sb.rewrite_state(state)
 
         action = sb.plan()
 
@@ -223,14 +247,18 @@ class TestTheStopGateTakesTheStatusWordsPlace(Base):
         self.assertIn('several cycles are running', action['question'])
 
     def test_an_idle_line_is_asked_bare_and_answers_when_named(self):
-        """A line holding nothing and standing behind no gate is idle: a bare plan says no line is
-        running and names it; the same line, named, answers with the ready-set stop."""
+        """A line holding nothing and no pointer written is asked about by a bare plan, which names
+        it; the same line, named, answers with its own stop. (A pointed line answers a bare call by
+        itself -- the pointer is what makes the default -- so the ask is the pointerless shape.)"""
         sb = self.make()
         sb.add_node(NODE, 'UI design', mode='auto')
         sb.start_cycle()
         sb.write_signal('cyc', NODE, 'completed', 'done')
         sb.settle(NODE)
         self.assertNotIn('status', sb.cycle())
+        state = sb.state()
+        state.pop('current', None)
+        sb.rewrite_state(state)
 
         bare = sb.plan()
         self.assertEqual('ask_user', bare['action'])
@@ -238,7 +266,8 @@ class TestTheStopGateTakesTheStatusWordsPlace(Base):
 
         named = sb.plan('cyc')
         self.assertEqual('stop_pipeline', named['action'])
-        self.assertEqual('the DAG has no ready node left', named['reason'])
+        self.assertIn('archived', named['reason'],
+                      'a fully delivered subgraph with an empty hand is the milestone')
         self.assertNotIn('commands', named, 'a preview hands the caller a runbook')
 
 
@@ -626,6 +655,7 @@ class TestOneChildProcessPath(Base):
         sb = self.make()
         sb.add_node(NODE, 'UI design', mode='auto')
         sb.create_cycle('cyc')            # nothing in hand: a pick asks the ready set, which asks the ranking
+        sb.cycle_add('cyc', NODE)         # coloring is the one path to scheduling: give the pick a row
         seen = []
         real = pipeline._capture
 
@@ -747,7 +777,7 @@ class TestTheInsertionActionShape(Base):
         sb = self.make()
         sb.add_node(NODE, 'Write code A', mode='auto', tags=['coding'])
         sb.add_node(NODE2, 'Write code B', mode='auto', tags=['coding'], deps=[NODE])
-        sb.start_cycle(tags=['coding'])
+        sb.start_cycle(nodes=[NODE, NODE2])
         sb.advance()
         sb.write_signal('cyc', NODE, 'completed', 'done', {'deliverable': 'x'})
         self.fixture(sb)
@@ -778,7 +808,7 @@ class TestTheInsertionActionShape(Base):
         sb = self.make()
         sb.add_node(NODE, 'Write code A', mode='auto', tags=['coding'])
         sb.add_node(NODE2, 'Write code B', mode='auto', tags=['coding'], deps=[NODE])
-        sb.start_cycle(tags=['coding'])
+        sb.start_cycle(nodes=[NODE, NODE2])
         sb.advance()
         sb.write_signal('cyc', NODE, 'completed', 'done', {'deliverable': 'x'})
         self.fixture(sb)
@@ -816,7 +846,8 @@ class TestTheInsertionActionShape(Base):
         """
         sb = self.make()
         sb.add_node(NODE, 'Write code A', mode='auto', tags=['coding'])
-        sb.create_cycle('cyc', tags=['coding'])
+        sb.create_cycle('cyc')
+        sb.cycle_add('cyc', NODE)         # the pick reads only the line's own subgraph
         self.fixture(sb, timing='pick')
 
         planned = sb.plan('cyc')

@@ -20,18 +20,22 @@ path it has walked:
     {"id": ..., "title": ...,
      "holding": [{"id": "<uuid>", "since": "..."}],
      "path": [{"node": "<uuid>", "started_at": "...", "ended_at": "...", "result": "completed"}],
-     "tags": [...], "policies": {"when_shelved": "stop", "parallel": 2}}
+     "nodes": ["<uuid>", ...], "kind": "art",
+     "policies": {"when_shelved": "stop", "parallel": 2}}
 
-`holding` is how many nodes this line carries at once: the claim goes in there and `parallel`
-decides how many fit (`_holding_of` / `_holding_ids`, borrowed from `state/store.py`, are the
-one reading of it).
+`holding` is how many nodes this line carries at once: the claim goes in there and the line's
+`parallel` decides how many fit (`_holding_of` / `_holding_ids`, borrowed from `state/store.py`, are
+the one reading of it). `nodes` is the line's **subgraph** -- the work it owns, colored in
+explicitly (`cycle start --nodes` / `cycle add` / `hold`); only nodes in the set are ever picked.
+`kind` is the line's declared work kind (`code` is the default and writes no key). A line carries no
+status: it runs while it holds nodes, and waits while a stop gate stands -- the five-state reading
+(`cycle_derived_state`) is derived, and the record's only stored flag is the explicit `paused` bit.
 
 How a node's own work is split never was the pipeline's business, and neither is how many sessions a
 node took.
 
-A cycle has exactly two statuses, `active` (this line should push forward) and `inactive` (do not
-push); the graph has three, `todo` / `shelved` / `completed`. Two labels are DERIVED and never stored:
-`ready` (a `todo` node whose dependencies are all `completed` and which no cycle holds) and
+The graph has three statuses, `todo` / `shelved` / `completed`. Two labels are DERIVED and never
+stored: `ready` (a `todo` node whose dependencies are all `completed` and which no cycle holds) and
 `running` (a `todo` node a cycle holds). The graph tool stays single-table, so the join that turns
 "a node some cycle holds" into `running` lives here, in the readers that know both records.
 """
@@ -120,7 +124,8 @@ _STATE_STORE = _state_module('store')
 _STATE_KNOBS = _state_module('knobs')
 
 #: The policy tables and algorithms: `state/cycles.py`'s one source, of which this is only another
-#: door.
+#: door. The folded tables answer for the folded knobs; the subgraph, the kind, the pause bit, the
+#: derived archive and the default-line pointer are that file's readings too.
 POLICY_DEFAULTS = _STATE_CYCLES.POLICY_DEFAULTS
 POLICY_VALUES = _STATE_CYCLES.POLICY_VALUES
 POLICY_COUNTS = _STATE_CYCLES.POLICY_COUNTS
@@ -128,6 +133,14 @@ POLICY_NUMBERS = _STATE_CYCLES.POLICY_NUMBERS
 POLICY_WORDS = _STATE_CYCLES.POLICY_WORDS
 POLICY_WORD_CHOICES = _STATE_CYCLES.POLICY_WORD_CHOICES
 cycle_policy = _STATE_CYCLES.cycle_policy
+cycle_nodes_of = _STATE_CYCLES.cycle_nodes_of
+cycle_unfinished = _STATE_CYCLES.cycle_unfinished
+cycle_archived = _STATE_CYCLES.cycle_archived
+cycle_paused = _STATE_CYCLES.cycle_paused
+cycle_kind_of = _STATE_CYCLES.cycle_kind_of
+cycle_schedule_block = _STATE_CYCLES.cycle_schedule_block
+default_cycle_id = _STATE_CYCLES.default_cycle_id
+resolve_default_cycle = _STATE_CYCLES.resolve_default_cycle
 
 #: Which line a node is held by right now: holding's canonical reading, whose one source is
 #: `state/store.py`.
@@ -298,10 +311,20 @@ def note_session(project: Path, node_id: str, role: str, session: str, host: str
 
 def load_state(project: Path) -> dict:
     data = _jsonio().read_json_strict(ledger_dir(project) / 'state.json', 'state.json')
-    if not data:
-        return {'cycles': []}
-    data.setdefault('cycles', [])
-    return data
+    # The one reading of state.json's shape (`state/store.py`'s): a document that is not an object
+    # raises (this side's callers catch and report), table cells that are not line records drop.
+    return _STATE_STORE._normalize_state(data, refuse=False)
+
+
+def cycle_parallel(project, cycle=None) -> int:
+    """The width one line claims at, read off the chain's one reading (`knobs.resolve`): the line's
+    own slot when the record states one, then the project layer, the machine layer, and the factory
+    default underneath. The knob's own gate has already judged every value the chain lays on, so
+    the answer is always a number of at least one -- the callers read it and none of them guards
+    the kind a second time. The readings that plan a line's moves (`cycle start`'s opening pin,
+    the planner's slot count) read the width here, and nowhere else."""
+    value = resolve_knob(project, 'parallel', cycle=cycle)
+    return value if isinstance(value, int) and value >= 1 else 1
 
 
 def load_signal(project: Path, cycle_id: str, node_id: str) -> dict | None:
@@ -332,20 +355,20 @@ def running_cycles(state: dict) -> list:
 
 
 def find_cycle(state: dict, cycle_id: str | None) -> dict | None:
-    """The line this call is about: the one named, or the single line holding nodes.
+    """The line this call is about: the one named, or the default line.
 
-    The unnamed reading is stateless on purpose: exactly one line currently holding nodes is taken;
-    none reads as "no default", and several is `None` here -- the plan folds that absence into its
-    ask_user answer, naming the candidates.
-    """
+    The named reading is exact: an id that is not on the record answers `None`. The unnamed reading
+    is the default line (`state/cycles.py`'s one derivation, borrowed here): the explicit pointer
+    first (`state.json`'s top-level `current`, what `cycle start` wrote), the single line holding
+    nodes underneath it; none reads as "no default", and several is `None` here -- the plan folds
+    that absence into its ask_user answer, naming the candidates."""
     cycles = state.get('cycles', [])
     if cycle_id:
         for c in cycles:
             if c['id'] == cycle_id:
                 return c
         return None
-    running = running_cycles(state)
-    return running[0] if len(running) == 1 else None
+    return resolve_default_cycle(state)
 
 
 def cycle_path(cycle: dict) -> list:

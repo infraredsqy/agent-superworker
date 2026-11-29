@@ -183,39 +183,64 @@ class Sandbox:
             return subprocess.CompletedProcess(args, 1, self._fast.stdout, str(e))
         return subprocess.CompletedProcess(args, 0, self._fast.stdout, self._fast.stderr)
 
-    def create_cycle(self, cycle_id='cyc', title='test cycle', tags='coding'):
-        """`cycle create`: a new line, with the filter set every new line must carry.
+    def ready_nodes(self):
+        """The graph's ready rows no line owns yet, read fixture-side: `todo`, every dependency
+        delivered, colored or held by nobody. This is the input a start names (`--nodes`), not a
+        pipeline step -- a case whose subject is the scope names its own ids, and a case that just
+        wants a running line lets the helper name whatever is still unowned."""
+        nodes = self.dag().get('nodes') or {}
+        owned = set()
+        for c in (self.state() or {'cycles': []}).get('cycles', []):
+            owned.update(c.get('nodes') or [])
+            owned.update(self._holding_ids_of(c))
+        out = []
+        for uid, n in nodes.items():
+            if uid in owned or n.get('status') in ('completed', 'shelved'):
+                continue
+            deps = n.get('dependencies') or []
+            if all((nodes.get(d) or {}).get('status') == 'completed' or d not in nodes
+                   for d in deps):
+                out.append(uid)
+        return out
 
-        `tags` defaults to `coding` here because `cycle create` / `cycle start` now REFUSE a call
-        without `--tags` (a line's range is also the set the pick filters by). A case whose subject is
-        that refusal calls `_tool('cycle', 'create', …)` itself, with no `--tags`, so the helper's
-        default can never hide it.
+    def create_cycle(self, cycle_id='cyc', title='test cycle', kind=None, check=True):
+        """`cycle create`: a new line, coloring nothing in yet.
+
+        `cycle create` colors no node: `cycle add` is how work enters the subgraph afterwards, and
+        a case whose subject is that two-step drives both words itself.
         """
         args = ['cycle', 'create', cycle_id, '--title', title]
-        if tags:
-            args += ['--tags', ','.join(tags) if not isinstance(tags, str) else tags]
-        self._tool(*args)
+        if kind:
+            args += ['--kind', kind]
+        self._tool(*args, check=check)
         return cycle_id
 
-    def start_cycle(self, cycle_id='cyc', title='test cycle', tags='coding',
+    def start_cycle(self, cycle_id='cyc', title='test cycle', nodes=None, kind=None,
                     parallel=None, check=True):
-        """`cycle start`: create the cycle AND point it at the node the rule picks.
+        """`cycle start`: create the line AND color and pin its opening nodes.
 
-        `tags` is the cycle's filter set, and it reaches the pick as well as the cycle record. It
-        is required by the tool now (see `create_cycle`), so the helper supplies it unless a case
-        names its own. The launcher refuses when nothing is ready, so `check=False` returns a
-        `CompletedProcess` with the refusal instead of raising.
+        `nodes` is the line's first subgraph (`--nodes`, comma-joined) and the tool REQUIRES it:
+        ownership is explicit from birth. Left out, the fixture names every ready node the graph
+        holds at this moment (`ready_nodes`) -- so a plain case still gets a running line, and the
+        refusal a case is about is reached by naming its own ids or an empty list (`nodes=[]`).
 
         `parallel` is how many slots this line starts with: it lands in the cycle's policies and
-        decides how many nodes the start pins, exactly like `config set parallel <n> --cycle <cycle>`
-        does for every close after it.
+        decides how many nodes the start pins, exactly like `config set parallel <n> --cycle
+        <cycle>` does for every close after it. Left out, the width is read off the chain (the
+        project layer, then the machine layer, then 1).
+
+        The launcher refuses when nothing among the named nodes can be pinned, so `check=False`
+        returns a `CompletedProcess` with the refusal instead of raising.
         """
-        if tags and not isinstance(tags, str):
-            tags = ','.join(tags)
-        return self._tool('cycle', 'start', cycle_id, '--title', title,
-                          *(['--tags', tags] if tags else []),
-                          *(['--parallel', str(parallel)] if parallel is not None else []),
-                          check=check)
+        if nodes is None:
+            nodes = self.ready_nodes()
+        args = ['cycle', 'start', cycle_id, '--title', title,
+                '--nodes', ','.join(str(n) for n in nodes)]
+        if kind:
+            args += ['--kind', kind]
+        if parallel is not None:
+            args += ['--parallel', str(parallel)]
+        return self._tool(*args, check=check)
 
     def set_policy(self, cycle_id, key, value, cli=None, check=True):
         """`config set <key> <value> --cycle <cycle>`: one of the line's own knobs."""
@@ -240,12 +265,17 @@ class Sandbox:
     def hold(self, node, *more, cycle_id='cyc', check=True):
         """`hold <node…> [--cycle <id>]`: claim nodes for a line -- the one way work is taken.
 
-        Several ids in one line are one write, all or none.
+        Several ids in one line are one write, all or none. The claim colors too: a claimed node
+        joins the line's subgraph in the same write.
         """
         args = ['hold', node, *more]
         if cycle_id:
             args += ['--cycle', cycle_id]
         return self._tool(*args, check=check)
+
+    def cycle_add(self, cycle_id, node, *more, check=True):
+        """`cycle add <line> <node…>`: color nodes into a line's subgraph, claiming nobody."""
+        return self._tool('cycle', 'add', cycle_id, node, *more, check=check)
 
     def clean_temp(self, node=None, yes=False, project=None, check=True):
         args = ['clean-temp', '--project', str(project or self.root)]

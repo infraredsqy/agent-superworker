@@ -141,8 +141,11 @@ _ROUTES = {
     ('advance', None): cmd_advance,
     ('dispatch', None): cmd_dispatch,
 
-    ('cycle', 'create'): lambda a: cmd_cycle_create(a.id, a.title, a.tags),
-    ('cycle', 'start'): lambda a: cmd_cycle_start(a.id, a.title, a.tags, a.parallel),
+    ('cycle', 'create'): lambda a: cmd_cycle_create(a.id, a.title, a.kind),
+    ('cycle', 'start'): lambda a: cmd_cycle_start(a.id, a.title, a.nodes, a.kind, a.parallel),
+    ('cycle', 'add'): lambda a: cmd_cycle_add(a.id, a.node),
+    ('cycle', 'pause'): lambda a: cmd_cycle_pause(a.id),
+    ('cycle', 'resume'): lambda a: cmd_cycle_resume(a.id),
     ('cycle', 'rename'): lambda a: cmd_cycle_rename(a.id, a.title),
     ('cycle', 'list'): lambda a: cmd_cycle_list(),
     ('cycle', 'current'): lambda a: cmd_cycle_current(),
@@ -206,51 +209,77 @@ def main(argv=None) -> None:
 
     p_cyc = sub.add_parser(
         'cycle',
-        help='One line of work: create / start / rename / list / current / show / close / retry',
-        description='A cycle is one line of work: it picks ONE DAG node at a time, hands it to a '
-                    'session, and records the step when that session reports back. This group owns '
-                    'the line itself -- its identity, which nodes it is holding, and the path it '
-                    'has walked; a line runs while it holds nodes and waits while a stop gate '
-                    'stands, so there is no status word on it. Claiming a node is not here: '
-                    '`sw hold` is its own word.',
+        help='One line of work: create / start / add / pause / resume / rename / list / current '
+             '/ show / close / retry',
+        description='A cycle is one line of work over an explicitly colored subgraph: the nodes it '
+                    'owns live in its `nodes` set, it schedules only inside that set by DAG '
+                    'dependency order, and it records each step it walks. This group owns the line '
+                    'itself -- its identity, its kind (which type-scoped plugins subscribe), its '
+                    'policies, and the path it has walked. Which nodes it holds is the `hold` '
+                    'word\'s business; which nodes it owns is `cycle add` (and, on one line at a '
+                    'time, the claim itself). A line runs while it holds nodes and waits while a '
+                    'stop gate stands -- `cycle pause` / `cycle resume` is the one stored state '
+                    'word, everything else is derived. Claiming a node is not here: `sw hold` is '
+                    'its own word.',
         formatter_class=argparse.RawDescriptionHelpFormatter)
     cyc_sub = p_cyc.add_subparsers(dest='cycle_command')
 
-    p_cc = cyc_sub.add_parser('create', help='Create a new cycle')
+    kind_help = ('The line\'s work kind (default: code; a code line writes no kind key). '
+                 'Type-scoped plugins declare the kinds they apply to and are asked only on a '
+                 'matching line; `none` is pure execution -- no type-scoped plugin is asked at all')
+
+    p_cc = cyc_sub.add_parser('create', help='Create a line, coloring nothing in yet')
     p_cc.add_argument('id')
     p_cc.add_argument('--title', help='Cycle title (auto-generated if omitted)')
-    p_cc.add_argument('--tags', default=None,
-                      help='Comma-separated filter set for what this cycle picks from: '
-                           'writing / coding / art. Required -- a '
-                           'call without it is refused: an empty scope leaves this line '
-                           'nothing to pick from')
+    p_cc.add_argument('--kind', default=None, choices=POLICY_SPECS['kind']['values'],
+                      help=kind_help)
 
-    p_cst_ = cyc_sub.add_parser('start',
-                                help='Create a cycle AND pin it on the node the rule picks '
-                                     '(one command for the launcher). Refuses on an empty graph')
+    p_cst_ = cyc_sub.add_parser(
+        'start',
+        help='Create a line, color its opening nodes in, pin the ready ones (one command for the '
+             'launcher). Refuses when nothing among --nodes can be pinned')
     p_cst_.add_argument('id')
     p_cst_.add_argument('--title', default=None, help='The user\'s words, verbatim')
-    p_cst_.add_argument('--tags', default=None,
-                        help='Comma-separated filter set for this cycle: it decides which nodes '
-                             'the first pick and every later pick may take '
-                             '(writing / coding / art). Required -- a '
-                             'call without it is refused: an empty scope leaves this line '
-                             'nothing to pick from')
+    p_cst_.add_argument('--nodes', required=True, metavar='ID1,ID2,…',
+                        help='The nodes to color into this line -- its first subgraph, and the '
+                             'only nodes it will ever schedule. Required: ownership is explicit '
+                             'from birth. The ready ones among them are pinned (todo, every '
+                             'dependency delivered, held by no other line), up to the line\'s '
+                             'width; a start that cannot pin one refuses, and no line stands')
+    p_cst_.add_argument('--kind', default=None, choices=POLICY_SPECS['kind']['values'],
+                        help=kind_help)
     p_cst_.add_argument('--parallel', default=None,
                         help='How many nodes this line holds and runs at once: pin that many of '
                              'the ready set right here, and write it down as the line\'s '
                              '`parallel` knob (same slot `sw config set parallel <n> --cycle <id>` '
-                             'writes). A positive integer, or `off` for the default '
-                             + str(POLICY_DEFAULTS['parallel']))
+                             'writes). A positive integer, or `off` to read the width off the '
+                             'chain (the project layer, then the machine layer, then 1)')
+
+    p_cad = cyc_sub.add_parser(
+        'add',
+        help='Color nodes into one line\'s subgraph -- the way an unassigned node is taken in')
+    p_cad.add_argument('id')
+    p_cad.add_argument('node', nargs='+', metavar='NODE',
+                       help='The node (or nodes) to color in; a delivered node is refused, and '
+                            'one unfinished node belongs to one line at a time')
+
+    p_cpa = cyc_sub.add_parser('pause',
+                               help='Put one line on pause: it claims and opens nothing new (what '
+                                    'it holds keeps settling). Idempotent')
+    p_cpa.add_argument('id')
+    p_cre = cyc_sub.add_parser('resume', help='Take one line off pause. Idempotent')
+    p_cre.add_argument('id')
 
     p_crn = cyc_sub.add_parser('rename', help='Rename an existing cycle')
     p_crn.add_argument('id')
     p_crn.add_argument('--title', required=True, help='New title')
 
-    cyc_sub.add_parser('list', help='Show every line with its derived state (running / waiting / idle)')
+    cyc_sub.add_parser('list',
+                       help='Show every line with its derived state (running / waiting / paused / '
+                            'archived / idle) and its kind')
     cyc_sub.add_parser('current',
-                       help='Show the lines running or waiting on a human, each with the nodes in '
-                            'its hand (idle lines are left out)')
+                       help='Show the lines running, paused, or waiting on a human, each with the '
+                            'nodes in its hand (idle and archived lines are left out)')
 
     p_csh = cyc_sub.add_parser('show', help="One node's standing in a cycle: signal + path step")
     p_csh.add_argument('id')
@@ -506,12 +535,16 @@ def main(argv=None) -> None:
                              'writing half is `settle`')
 
     p_hld = sub.add_parser(
-        'hold', help='Claim nodes for a line: this is how work is taken',
+        'hold', help='Claim nodes for a line, coloring them into its subgraph in the same write',
         description='The claim step of the standard flow: `plan` names the head of the ranking, '
                     '`hold <node>` puts it in the line\'s hand, `dispatch <cycle>` lands its '
                     'material and opens its session. Several ids in one line are one write, all or '
-                    'none. An id already in that hand is not an error (nothing is written twice); '
-                    'an id another line holds is refused with nothing written.',
+                    'none. The claim is a claim on work: the node has to be on the graph and not '
+                    'delivered, and one unfinished node belongs to one line at a time -- a node '
+                    'another line colors or holds refuses the whole batch. Coloring on the claim '
+                    'is what keeps the line\'s subgraph the one path to scheduling: a claimed node '
+                    'joins the line\'s `nodes` right here. An id already in that hand is not an '
+                    'error (nothing is written twice; re-claiming is the restart reading).',
         formatter_class=argparse.RawDescriptionHelpFormatter)
     p_hld.add_argument('node', nargs='+', metavar='NODE',
                        help='The node (or nodes) to claim; a prefix of the id is enough')

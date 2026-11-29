@@ -66,15 +66,22 @@ def _project(named_project) -> Path:
 
 
 def _several(project: Path, pipeline) -> bool:
-    """Whether a bare call is ambiguous: more than one line running (holding nodes).
+    """Whether a bare call is ambiguous: no default line, with more than one line running (holding
+    nodes).
 
-    Prints the refusal (the candidates, and the flag that names one) and answers True, so a caller
-    stops there instead of guessing.
+    The default line is the explicit pointer (`cycle start` wrote it) first, the single line
+    holding nodes underneath it -- so a pointed line answers even with an empty hand, and only the
+    pointerless several-holding case cannot pick one. Prints the refusal (the candidates, and the
+    flag that names one) and answers True, so a caller stops there instead of guessing.
     """
-    running = [c['id'] for c in pipeline.running_cycles(pipeline.load_state(project))]
+    state = pipeline.load_state(project)
+    if pipeline.find_cycle(state, None) is not None:
+        return False
+    running = [c['id'] for c in pipeline.running_cycles(state)]
     if len(running) > 1:
         print('Error: several cycles are running (' + ', '.join(running)
-              + '); a bare call cannot pick one. Name the line: --cycle <id>', file=sys.stderr)
+              + ') and no default line is written; a bare call cannot pick one. '
+                'Name the line: --cycle <id>', file=sys.stderr)
         return True
     return False
 
@@ -118,15 +125,16 @@ def cmd_hold(args) -> None:
     state = pipeline.load_state(project)
     cycle_id = args.cycle
     if cycle_id is None:
-        # A bare claim takes the one line running (holding nodes); the node itself names no line
-        # (it may be waiting for a line to take it), so the hand is the only thing to read.
-        service = [c['id'] for c in pipeline.running_cycles(state)]
-        if len(service) != 1:
-            print(f'Error: a bare `hold` needs exactly one line holding nodes, and there are '
-                  f'{len(service)} ({", ".join(service) or "none"}). Name the line: --cycle <id>. '
-                  f'Nothing was claimed.', file=sys.stderr)
+        # A bare claim takes the default line: the explicit pointer (`cycle start` wrote it) first,
+        # the single line holding nodes underneath it -- a pointed line answers even with an empty
+        # hand, because the pointer is what makes the default explicit.
+        line = pipeline.find_cycle(state, None)
+        if line is None:
+            print('Error: `hold` needs a line to claim into, and none is the default here '
+                  '(no line holds a node and no pointer is written). Name the line: '
+                  '--cycle <id>. Nothing was claimed.', file=sys.stderr)
             sys.exit(2)
-        cycle_id = service[0]
+        cycle_id = line['id']
     elif pipeline.find_cycle(state, cycle_id) is None:
         print(f'Error: no cycle named {cycle_id!r}; nothing was claimed.', file=sys.stderr)
         sys.exit(2)

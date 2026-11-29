@@ -9,9 +9,10 @@ parser and nothing else; the machinery is here:
     pipeline_loader.py   how `conduct_pipeline.py` is loaded by path
     knobs.py             the settings table: the four kinds, the one chain (node -> cycle -> project
                          -> global -> factory default), and what came from which layer
-    cycles.py            the `cycle` group: one line of work -- create / start / rename / list /
-                         current / show / close / retry -- and the claim write (`claim_nodes`) the
-                         `hold` word lands
+    cycles.py            the `cycle` group: one line of work -- create / start / add / pause /
+                         resume / rename / list / current / show / close / retry -- the line's own
+                         subgraph readings, the coloring gates, the default-line pointer, and the
+                         claim write (`claim_nodes`) the `hold` word lands
     instruct.py          the `instruction` group: the standing-instructions account, and what is
                          visible from where
     plancmd.py           the pipeline's front door: `plan` (read), `hold` (claim), `settle` (one
@@ -65,6 +66,7 @@ __all__ = [
     'VALID_NODE_RESULTS', 'ISO_FMT', 'LEDGER_NAME', 'INIT_MARKERS',
     'ledger_dir_for', 'meta_dir_for', 'nodes_dir_for', 'require_initialized',
     '_now', '_atomic_write', '_read_json', '_read_state', '_read_dag', '_write_state',
+    '_normalize_state',
     '_find_cycle', '_instructions_path', '_read_instructions', '_write_instructions',
     '_signal_path', '_read_signal', '_write_signal', 'bind_paths', '_cycles_holding_node',
     '_closed_steps_of_node', '_holding_of', '_holding_ids', '_set_holding',
@@ -78,14 +80,17 @@ __all__ = [
     'write_layer', 'write_node_layer', 'global_config_path', 'project_config_path',
     'node_config_path', 'layer_path', 'read_layer',
 
-    # cycles: the `cycle` group, the tag vocabulary, and the policies a line carries
-    'VALID_TAGS', '_parse_cycle_tags',
+    # cycles: the `cycle` group, the line's own subgraph readings, and the policies a line carries
     'POLICY_SPECS', 'POLICY_DEFAULTS', 'POLICY_VALUES', 'POLICY_NUMBERS', 'POLICY_COUNTS',
     'POLICY_WORDS', 'POLICY_WORD_CHOICES', 'POLICY_KEYS', 'cycle_policy',
-    'cmd_cycle_create', 'cmd_cycle_start', 'cmd_cycle_rename',
+    'cycle_nodes_of', 'cycle_unfinished', 'cycle_archived', 'cycle_paused', 'cycle_kind_of',
+    'cycle_schedule_block', 'color_conflict', 'assigned_node_ids',
+    'default_cycle_id', 'resolve_default_cycle', '_set_nodes', '_split_nodes',
+    'cmd_cycle_create', 'cmd_cycle_start', 'cmd_cycle_add', 'cmd_cycle_pause', 'cmd_cycle_resume',
+    'cmd_cycle_rename',
     'cmd_cycle_list', 'cmd_cycle_current', 'cmd_cycle_show',
     'claim_nodes', 'cmd_cycle_hold', 'cmd_cycle_close', 'cmd_cycle_retry',
-    'write_cycle_policy', '_parse_policy_value',
+    'write_cycle_policy', '_parse_policy_value', '_cycle_kind_or_refuse',
 
     # plancmd: the closing call's by-node resolution, and the pipeline's five words
     'resolve_cycle_for_node', 'describe_holders',

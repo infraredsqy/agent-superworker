@@ -24,7 +24,7 @@ class TestEndToEnd(Base):
     def project(self, count=2):
         sb = self.make(cli=True)
         ids = sb.add_chain(count)
-        sb.start_cycle()
+        sb.start_cycle(nodes=ids)
         return sb, ids
 
     def deliver(self, sb, node_id, outputs=None, status='completed'):

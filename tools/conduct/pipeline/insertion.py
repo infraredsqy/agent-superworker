@@ -51,10 +51,25 @@ ADD_MARKER = '%ADD%'
 _UUID_PRINTED = re.compile(r'Node created:\s*([0-9a-fA-F-]{8,})')
 
 
+class HalfLandedInsertion(RuntimeError):
+    """A landing that failed after the node was on the graph: `node_id` names the node that exists.
+
+    The count lands the moment `add` does -- a node on the graph is an insertion even when a later
+    step of this landing fails (the spec write). Whoever catches this colors `node_id` into its
+    line's subgraph anyway: a landed node belongs to the line, never to nobody -- uncolored, the
+    subgraph would read finished over work nobody owns."""
+
+    def __init__(self, node_id: str, cause: BaseException):
+        super().__init__(f'the node {node_id} is on the graph, but its landing failed after the '
+                         f'add: {cause}')
+        self.node_id = node_id
+
+
 # ── the declaration: what goes in, where it goes ────────────────────────────
 
 def insert(project, *, title: str, tags=(), spec_of, after: str | None = None,
-           before: str | None = None, close_commands: list | None = None) -> dict:
+           before: str | None = None, close_commands: list | None = None,
+           inserted_by: str | None = None) -> dict:
     """The whole graph edit as one package: the node, its edges, and the commands that run them.
 
     `title` / `tags` / `spec_of` are what the SOURCE decides, and nothing here looks inside them:
@@ -72,6 +87,11 @@ def insert(project, *, title: str, tags=(), spec_of, after: str | None = None,
     `close_commands` is the mechanical close this insertion rides on. It goes FIRST, and never the
     other way round: the judgement that decided to insert read the graph as it is on disk, so the
     node this close settles has to be marked before the new node is created.
+
+    `inserted_by` is the landing node's dedupe identity (who asked for it -- the plugin's name
+    today, the plugin's method once the graph writer grows the cell): the package carries it so
+    the write path already has the position reserved, and the node record grows its `inserted_by`
+    cell without another change here.
 
     The `add` command is ALSO handed back on its own, as `add_command`: its stdout is the only place
     its uuid appears, so `writer.apply` runs it separately (`mint`). `commands` keeps the marker
@@ -92,6 +112,7 @@ def insert(project, *, title: str, tags=(), spec_of, after: str | None = None,
     return {
         'title': title, 'tags': tags, 'spec_path': node_spec_path(project, NEW_NODE),
         'add_command': seam.dag(*add), 'spec_of': spec_of, 'commands': commands,
+        **({'inserted_by': inserted_by} if inserted_by else {}),
     }
 
 
@@ -171,7 +192,14 @@ def mint(project, add_command: list, spec_of, commands: list) -> tuple:
     it in the list would run it twice. The node's `spec.md` is written here too, from the same step:
     what a session reads is that file, the session boots long after this call, and `plan()` is not
     allowed to touch a file.
+
+    A landing that fails after the add ran raises `HalfLandedInsertion` carrying the uuid: the node
+    is on the graph whatever happens next, and the caller's coloring duty follows the node, not the
+    landing's success.
     """
     node_id = read_new_node_id(project, add_command)
-    write_spec(project, node_id, spec_of(node_id))
+    try:
+        write_spec(project, node_id, spec_of(node_id))
+    except (Exception, SystemExit) as e:
+        raise HalfLandedInsertion(node_id, e) from e
     return node_id, [fill_all(c, node_id) for c in commands if not is_add_slot(c)]

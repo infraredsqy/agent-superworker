@@ -9,9 +9,9 @@
   sw-conduct)
 - conduct-dsh-dispatch.md — dispatch and authentication: measured calibration, the self-signed
   cookie, failure modes and troubleshooting (read when a dispatch fails)
-- conduct-node-tags.md — node tags and splitting between cycles: the word list, the filter
-  criteria, why filtering lands only on the picking step (read before opening a second line or
-  touching tags)
+- conduct-node-tags.md — explicit subgraph coloring: how a line owns work (`nodes`), the
+  exclusivity gate, `unassigned`, the line's kind (read before opening a second line or
+  moving work between lines)
 - vocabulary.md — the word list's one source: node / cycle / the note each on its own axis,
   derived tags never land on disk, and a Chinese-English table at the end (read before touching
   state words, aligning UI wording, or translating a skill)

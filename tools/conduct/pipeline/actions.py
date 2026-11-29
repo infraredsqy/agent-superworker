@@ -238,6 +238,10 @@ def _insertions_due(project: Path, cycle: dict, closed: str | None, offers: list
                 # The close runs once, however many insertions ride on it: the first one that
                 # really lands carries it (an offer skipped above has no command list of its own).
                 close_commands=close_commands if not edits else None,
+                # The dedupe identity rides with the landing: who asked for this node is known the
+                # moment it is declared, and the package carries it for the node record's
+                # `inserted_by` cell (the graph writer grows that cell, not this pass).
+                inserted_by=offer.get('plugin'),
             )
         except (Exception, SystemExit) as e:     # noqa: BLE001 -- tolerant at runtime, strict in doctor
             plugin_host.warn(offer.get('plugin') or '?', 'failed', e)

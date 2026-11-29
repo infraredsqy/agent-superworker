@@ -38,7 +38,7 @@ disable-model-invocation: true
 2. 读项目 `docs/` 与相关规格文档。
 3. **读取用户指令清单**：运行 `sw instruction list`（若当前工作目录可能不在项目根，显式加 `--project <项目根绝对路径>`），获取当前生效的全局与 cycle 约束并全程遵守，不要猜测。
 4. **建图或改图时**（纯查图跳过），用 `sw config get test_tier` 查看测试档（`full` / `minimal`，默认 `full`）。若该项目尚未配置且本次需要 `minimal`，只问一次并给出建议（demo/快速原型 → `minimal`，长期维护产品 → `full`），由用户拍板后执行 `sw config set test_tier minimal` 写入 `.superworker/config.json`。两档定义见 [`../sw-conduct/SKILL.md`](../sw-conduct/SKILL.md) 的「测试档与验证」。**禁止把配置写入项目根的 `AGENTS.md` / `CLAUDE.md`**；`worktree_mode` 同理，走 `sw config set worktree_mode`。
-5. 读图与 cycle 状态：先调用 `sw dag --help` 确认命令集，再用 `sw dag list` 看图骨架（默认只列未完成节点，`completed` 历史不在其中——确实要看历史时加 `--all` 或 `--status completed`；或针对具体功能用 `sw dag search` 检索；Windows 下正则含 `|` 时改调 `python -X utf8 <checkout>/tools/bin/sw.py dag search ...`），命中节点后用 `sw dag info` 查看详情与直接依赖，需要时按路径读 `spec.md`。同时执行 `sw cycle list` 和 `sw cycle current`，确认当前活跃的 cycle 及其 `tags` 覆盖范围。
+5. 读图与 cycle 状态：先调用 `sw dag --help` 确认命令集，再用 `sw dag list` 看图骨架（默认只列未完成节点，`completed` 历史不在其中——确实要看历史时加 `--all` 或 `--status completed`；或针对具体功能用 `sw dag search` 检索；Windows 下正则含 `|` 时改调 `python -X utf8 <checkout>/tools/bin/sw.py dag search ...`），命中节点后用 `sw dag info` 查看详情与直接依赖，需要时按路径读 `spec.md`。同时执行 `sw cycle list` 和 `sw cycle current`，确认当前活跃的 cycle（在跑 / 等人 / 暂停）与各自拥有的活。
 
 ### 第二步：退一步，对齐要什么
 
@@ -59,7 +59,7 @@ disable-model-invocation: true
 - **价值**：是否必要，能否带来目标体验。
 - **与已有节点的关系**：判断是否同属某特性、存在先后顺序、共享前置或完全独立；「独立」必须经过核查再下结论。
 - **依赖边**：基于图、文档与实际代码推断前后置。**改动同一批文件的两个节点必须连先后边**（并行节点各自开 worktree，缺边会导致合并冲突）。重叠判断以实现层实际文件集为准，不确定时派 subagent 查清，不凭 spec 印象猜。**分工原则**：文件冲突靠加边解决，不靠调低 `parallel` 规避；若多个节点两两冲突无法成无环图，说明应合并为一个节点。
-- **归线（cycle）**：若有正在跑的 cycle 且其 `tags` 覆盖新节点，直接归入；否则给出两个选项让用户选——复用一条等在闸前的线（先清闸，闸的 `reason` 自会点名那条命令：`sw dag approve <node>` / `sw dag revive <node>` / `sw config unset stop_after_nodes --cycle <line>`），或新开一条线（`sw cycle start` / `sw cycle create`，见 [`docs/cycle-launch.md`](docs/cycle-launch.md)）。**是否复用旧线只能由用户决定**。
+- **归线（cycle）**：把新节点染进一条正在跑的线的子图（`sw cycle add <line> <node…>`；往归档线上染未完成的活，本身就是解除归档）。若没有合适的线，给出两个选项让用户选——复用一条等在闸前的线（先清闸，闸的 `reason` 自会点名那条命令：`sw dag approve <node>` / `sw dag revive <node>` / `sw config unset stop_after_nodes --cycle <line>` / `sw cycle resume <line>`），或新开一条线（`sw cycle start` / `sw cycle create`，见 [`docs/cycle-launch.md`](docs/cycle-launch.md)）。**是否复用旧线只能由用户决定**。
 
 #### 为每项任务选路
 

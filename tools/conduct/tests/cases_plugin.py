@@ -337,12 +337,15 @@ class PluginBase(Base):
         return Path(tmp.name)
 
     def coding_line(self, *, pair=True):
-        """A coding line started on its head node; the close can walk at any time."""
+        """A coding line started on its head node, the rest of its work colored in; the close can
+        walk at any time."""
         sb = self.make()
         sb.add_node(NODE, 'Write code A', mode='auto', tags=['coding'])
+        nodes = [NODE]
         if pair:
             sb.add_node(NODE2, 'Write code B', mode='auto', tags=['coding'], deps=[NODE])
-        sb.start_cycle(tags=['coding'])
+            nodes.append(NODE2)
+        sb.start_cycle(nodes=nodes)
         return sb
 
     def finished_head(self, *, reading=None):
@@ -356,15 +359,17 @@ class PluginBase(Base):
         return sb
 
     def pick_line(self):
-        """A coding line created but not started: nothing is in hand, so the next step is a pick.
+        """A coding line holding work but no cell: nothing is in hand, so the next step is a pick.
 
-        Every word below names the line (`--cycle` / the first argument): a line holding no node is
-        exactly the one an unnamed word can no longer see.
+        The line colors its own work in without claiming it (`cycle add`), the way a line set up by
+        the two-step does. Every word below names the line (`--cycle` / the first argument): a line
+        holding no node is exactly the one an unnamed word can no longer see.
         """
         sb = self.make()
         sb.add_node(NODE, 'Write code A', mode='auto', tags=['coding'])
         sb.add_node(NODE2, 'Write code B', mode='auto', tags=['coding'], deps=[NODE])
-        sb.create_cycle('cyc', tags=['coding'])
+        sb.create_cycle('cyc')
+        sb.cycle_add('cyc', NODE)
         return sb
 
 
@@ -448,10 +453,11 @@ class TestTheRegistry(PluginBase):
         self.assertEqual([], registry.readings())
         self.assertEqual([], registry.commands())
         self.assertEqual({'max_agents', 'test_tier', 'worktree_mode',
-                          'when_shelved', 'parallel', 'stop_after_nodes', 'model', 'spawner'},
+                          'when_shelved', 'parallel', 'kind', 'stop_after_nodes',
+                          'model', 'spawner'},
                          set(pipeline.knob_specs()),
                          'the core knob table is not the core\'s own '
-                         '(the line\'s own five are the engine\'s cells too)')
+                         '(the line\'s own knobs are the engine\'s cells too)')
 
         sb = self.finished_head()
         self.assertEqual([], pipeline.ticket_readings(sb.root, sb.cycle()),
@@ -1177,12 +1183,16 @@ class TestThePickTiming(PluginBase):
         self.assertEqual([], nodes[made[0]]['dependencies'],
                          'a pick insertion has no parent: it is ready when it exists')
         self.assertIn(FIXTURE_TAG, nodes[made[0]]['tags'])
-        self.assertIn('coding', nodes[made[0]]['tags'],
-                      'a node outside the line\'s filter set is invisible to that line\'s pick')
+        self.assertEqual([FIXTURE_TAG], nodes[made[0]]['tags'],
+                         'the offer\'s own tags are what the node carries; schedulability comes '
+                         'from the coloring, not from a tag')
+        self.assertEqual(sorted(sb.cycle()['nodes']), sorted([NODE, made[0]]),
+                         'the landed insertion was colored into the line\'s subgraph: it is this '
+                         'line\'s work from the byte it exists')
         self.assertTrue((sb.root / '.superworker' / 'nodes' / made[0] / 'spec.md').is_file())
 
-        # the step after the insertion dispatches the node the pick had chosen; the inserted node is
-        # in that same ranking, and it is the top row once that node is closed
+        # the step after the insertion dispatches by the usual ranking over the line's own
+        # subgraph -- which now holds the line's own work AND the node the plugin landed
         dispatched = sb.advance('cyc')['plan']
         self.assertEqual('dispatch', dispatched['action'], dispatched)
         self.assertEqual(NODE, dispatched['node_id'])
@@ -1194,10 +1204,10 @@ class TestThePickTiming(PluginBase):
         self.assertEqual([], sb.holding_ids(), 'the settle claimed a node')
         # The inserted node is in the same ranking every other node is -- the picking rules read it
         # like any row, with no special place for "a node a plugin made".
+        scope = sb.cycle()['nodes']
         self.assertIn(made[0], [row['id'] for row in pipeline.ranked_ready_nodes(
-            sb.root, tags=['coding'])], 'the inserted node never reached the ranking')
-        top = [row['id'] for row in pipeline.ranked_ready_nodes(
-            sb.root, limit=1, tags=['coding'])]
+            sb.root, scope=scope)], 'the inserted node never reached the ranking')
+        top = [row['id'] for row in pipeline.ranked_ready_nodes(sb.root, limit=1, scope=scope)]
         self.assertEqual(sb.advance('cyc')['pinned'], top,
                          'the advance did not claim the head of the ranking')
 

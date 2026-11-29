@@ -32,8 +32,8 @@ What this suite is organised around
   2. the close: the worker's own `next --after <node_id>`, the outcome read off the signal it
      already wrote, and the next node picked by the DAG's own rule
   3. instructions: one account, two states, three scopes, two targets, read fresh by the session
-  4. the invariants that each cost a bug (the stop rule, tags as a pick filter, `wait` being
-     stable, plan being read-only)
+  4. the invariants that each cost a bug (the stop rule, the subgraph as the one pick range,
+     `wait` being stable, plan being read-only)
   5. the levers that survive: `cycle retry` + `cycle hold`, `--stop`, `clean-temp`
   6. the guards each of those costs: `TestCloseGuards` (the close), `TestSignalGuards` (a forged
      ticket), `TestCleanTemp` (the sweep, and a state it cannot read)
@@ -64,6 +64,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from cases_base import *          # noqa: F401,F403
 from cases_node import *          # noqa: F401,F403
 from cases_select import *        # noqa: F401,F403
+from cases_subgraph import *      # noqa: F401,F403
 from cases_instruct import *      # noqa: F401,F403
 from cases_contract import *      # noqa: F401,F403
 from cases_close import *         # noqa: F401,F403

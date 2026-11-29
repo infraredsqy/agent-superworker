@@ -244,7 +244,7 @@ class TestOneNodeOneCycle(unittest.TestCase):
         self.sb.hold(NODE)
         proc = self.sb.hold(NODE, cycle_id='cyc2', check=False)
         self.assertNotEqual(proc.returncode, 0)
-        self.assertIn(NODE, proc.stderr, 'the refusal must name the node')
+        self.assertIn(NODE[:8], proc.stderr, 'the refusal must name the node')
         self.assertIn('cyc', proc.stderr, 'the refusal must name the cycle that holds it')
         holders = [c['id'] for c in self.sb.state()['cycles']
                    if NODE in [h['id'] for h in c.get('holding') or []]]

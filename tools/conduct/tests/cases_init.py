@@ -123,7 +123,8 @@ class TestInit(unittest.TestCase):
         # the directory still counts as never init-ed
         (ledger / 'AGENTS.md').write_text('# a hand-written note\n', encoding='utf-8')
 
-        proc = run_state(self.root, 'cycle', 'start', 'cyc', '--title', 't', '--tags', 'coding')
+        proc = run_state(self.root, 'cycle', 'start', 'cyc', '--title', 't',
+                         '--nodes', 'aaaaaaaa-1111-4111-8111-aaaaaaaaaaaa')
 
         self.assertNotEqual(0, proc.returncode)
         self.assertIn('init', proc.stderr, 'the refusal must hand over the command that fixes it')

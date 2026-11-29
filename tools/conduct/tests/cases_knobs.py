@@ -56,14 +56,16 @@ __all__ = ['TestKnobKinds', 'TestKnobTable', 'TestKnobChain', 'TestKnobTicketRea
 
 STATE_DIR = CONDUCT_DIR / 'state'
 #: The settings the core itself reads, stated here as the expectation and never asked of the tool.
-#: They come in two groups, and the line between them is the LAYERS cell: the three **wide** settings
-#: (`max_agents` / `test_tier` / `worktree_mode`) take the project and global layers, while the five
-#: **line knobs** (`when_shelved` / `parallel` / `stop_after_nodes` / `model` / `spawner`) take the
-#: cycle layer only -- a line policy is exactly a knob no wide layer can carry, which is why
-#: `sw config set --cycle` is the one door that writes them. `cases_config` pins the word face;
-#: `cases_node` / `cases_parallel_slots` pin the readers.
+#: They come in three groups, and the line between them is the LAYERS cell: the three **wide**
+#: settings (`max_agents` / `test_tier` / `worktree_mode`) take the project and global layers; the
+#: **folded** knobs (`when_shelved` / `stop_after_nodes` / `model` / `spawner` / `kind`) take the
+#: cycle layer only -- a knob no wide layer can carry, which is why `sw config set --cycle` is the
+#: one door that writes it; and **parallel** is a chain knob: it takes the cycle layer and the two
+#: wide ones, so a line that states no width inherits (project, machine, factory 1). `cases_config`
+#: pins the word face; `cases_node` / `cases_parallel_slots` pin the readers.
 SETTING_NAMES = {'max_agents', 'test_tier', 'worktree_mode'}
-LINE_KNOB_NAMES = {'when_shelved', 'parallel', 'stop_after_nodes', 'model', 'spawner'}
+FOLDED_KNOB_NAMES = {'when_shelved', 'stop_after_nodes', 'model', 'spawner', 'kind'}
+LINE_KNOB_NAMES = FOLDED_KNOB_NAMES | {'parallel'}
 #: A node id the graph knows nothing about: the node layer is one run's own file, not a DAG lookup.
 NODE = 'deadbeef-0000-1111-2222-333344445555'
 
@@ -214,15 +216,18 @@ class TestKnobTable(_Sandbox):
     def test_the_builtin_settings_come_in_two_groups_by_layer(self):
         """With no plugin folder installed the table is exactly the knobs the core reads itself:
         the declarations add knobs, they do not have to be there for the core to work. The three
-        wide settings take the project and global layers; the five line knobs take the cycle layer
-        only -- that cell is the whole line between "a setting" and "a line policy"."""
+        wide settings take the project and global layers; the folded knobs take the cycle layer
+        only; and `parallel` is the chain knob between the two -- the line layer and the two wide
+        ones. That cell is the whole line between "a setting", "a line knob" and "a chain knob"."""
         table = knobs().specs()
         self.assertEqual(SETTING_NAMES | LINE_KNOB_NAMES, set(table) - {'audit_limit'},
                          'with no plugin installed, the table is the core\'s own cells')
         for name in SETTING_NAMES:
             self.assertEqual(('project', 'global'), knobs().layers_of(table[name]), name)
-        for name in LINE_KNOB_NAMES:
+        for name in FOLDED_KNOB_NAMES:
             self.assertEqual(('cycle',), knobs().layers_of(table[name]), name)
+        self.assertEqual(('cycle', 'project', 'global'), knobs().layers_of(table['parallel']),
+                         'the width is a chain knob: the line states it, the wide layers inherit')
         self.assertEqual(1, knobs().default_of('parallel'), 'the line knobs carry factory values too')
         self.assertIsNone(knobs().default_of('stop_after_nodes'),
                           'a count no layer states is no count -- that is the honest default')
@@ -336,13 +341,16 @@ class TestKnobChain(_Sandbox):
         self.assertEqual((4, 'project'), effective['max_agents'])
 
     def test_every_carried_knob_is_in_the_reading_even_with_no_value(self):
-        """A reading answers for every knob its layers can carry, and for no other: a line-only
-        knob is left out of a wide reading (the wide `list` is the project's vocabulary) rather than
-        printed at a factory value no reader of that reading uses."""
+        """A reading answers for every knob its layers can carry, and for no other: a folded knob is
+        left out of a wide reading (the wide `list` is the project's vocabulary) rather than printed
+        at a factory value no reader of that reading uses -- while a chain knob (`parallel`) is in
+        every reading, because the wide layers carry it."""
         effective = knobs().resolve(str(self.root))
         self.assertEqual(SETTING_NAMES, set(effective) & SETTING_NAMES)
-        self.assertNotIn('parallel', effective,
-                         'a line knob has no wide reading, so a wide reading does not answer for it')
+        self.assertNotIn('when_shelved', effective,
+                         'a folded knob has no wide reading, so a wide reading does not answer for it')
+        self.assertEqual((1, 'builtin'), effective['parallel'],
+                         'the chain knob is answered everywhere, at the factory 1 underneath')
         self.assertEqual((None, 'builtin'), effective['audit_limit'],
                          'a knob with no factory value rests on None, not on a guess')
 
@@ -352,6 +360,8 @@ class TestKnobChain(_Sandbox):
         self.assertEqual((1, 'builtin'), carried['parallel'])
         self.assertEqual((None, 'builtin'), carried['stop_after_nodes'],
                          'a count with no factory value reads as "no count"')
+        self.assertEqual(('code', 'builtin'), carried['kind'],
+                         'the work kind carries a factory value like any other knob')
 
     def test_the_label_names_the_layer(self):
         source_label = knobs().source_label
@@ -394,16 +404,21 @@ class TestKnobChain(_Sandbox):
 
     def test_a_line_knob_is_answered_by_the_record_the_reading_names(self):
         """The line's own knobs read off the cycle record when -- and only when -- that line is in
-        the reading: `parallel` stated on `c1` is in force for `c1`, invisible to a wide reading."""
+        the reading: a folded knob stated on `c1` is in force for `c1`, invisible to a wide
+        reading; `parallel` stated on `c1` is in force for `c1` too, but the wide layers still
+        answer it (the chain knob's fall-through)."""
         knobs_mod = knobs()
         record = {'id': 'c1', 'policies': {'parallel': 2, 'stop_after_nodes': 3,
-                                           'when_shelved': 'continue'}}
+                                           'when_shelved': 'continue'},
+                  'kind': 'art'}
 
-        self.assertNotIn('parallel', knobs_mod.resolve(str(self.root)))
+        self.assertNotIn('when_shelved', knobs_mod.resolve(str(self.root)))
         carried = knobs_mod.resolve(str(self.root), cycle=record)
         self.assertEqual((2, 'cycle'), carried['parallel'])
         self.assertEqual((3, 'cycle'), carried['stop_after_nodes'])
         self.assertEqual(('continue', 'cycle'), carried['when_shelved'])
+        self.assertEqual(('art', 'cycle'), carried['kind'],
+                         'the work kind reads off its own record cell, not out of `policies`')
 
 
 class TestKnobTicketReadings(_Sandbox):

@@ -57,7 +57,7 @@ class CliCases:
         sb = self.make(cli=True)
         sb.add_node(NODE, 'Write code A', mode='auto', tags=['coding'])
         sb.add_node(NODE2, 'Write code B', mode='auto', tags=['coding'], deps=[NODE])
-        sb.start_cycle(tags=['coding'])
+        sb.start_cycle(nodes=[NODE, NODE2])
         sb.set_policy('cyc', self.DEBT.line, self.DEBT.at)
         sb.advance()['plan']                                  # the real `next` CLI pins NODE and dispatches it
         self.DEBT.report(sb, NODE, self.DEBT.over, via_handoff=True)
@@ -103,7 +103,7 @@ class CliCases:
         sb = self.make()
         sb.add_node(NODE, 'Write code A', mode='auto', tags=['coding'])
         sb.add_node(NODE2, 'Write code B', mode='auto', tags=['coding'], deps=[NODE])
-        sb.start_cycle(tags=['coding'])
+        sb.start_cycle(nodes=[NODE, NODE2])
         sb.set_policy('cyc', self.DEBT.line, self.DEBT.at)
         sb.advance()['plan']
         self.DEBT.report(sb, NODE, self.DEBT.over)
@@ -163,7 +163,8 @@ class DriveCases:
         # the run ends at the plan's own stop: every node delivered, nothing ready, and nothing
         # written anywhere to say so -- a stop is a reading the next advance names again
         self.assertEqual(terminal['action'], 'stop_pipeline', terminal)
-        self.assertIn('no ready node', terminal['reason'])
+        self.assertIn('archived', terminal['reason'],
+                      'every node delivered and the hand empty: the milestone reading')
         self.assertNotIn('status', sb.cycle(), 'the stop wrote nothing on the line')
         self.assertEqual(sb.dag()['nodes'][debt_node]['status'], 'completed')
         self.assertEqual(sb.dag()['nodes'][NODE2]['status'], 'completed')
@@ -175,7 +176,7 @@ class DriveCases:
         shut it leaves no trace at all."""
         sb = self.make()
         sb.add_chain(2)
-        sb.start_cycle(tags=['coding'])
+        sb.start_cycle()
         _, driver = self.run_to_stop(sb)
 
         self.assertNotIn('insert_node', driver.kinds())
@@ -224,7 +225,7 @@ class TestTicketDrive(DriveCases, Base):
         sb = self.make()
         sb.add_node(NODE, 'Write code A', mode='auto', tags=['coding'])
         sb.add_node(NODE2, 'Write code B', mode='auto', tags=['coding'], deps=[NODE])
-        sb.start_cycle(tags=['coding'])
+        sb.start_cycle(nodes=[NODE, NODE2])
         sb.set_policy('cyc', TICKET.line, TICKET.at)
         sb.advance()['plan']
         sb.handoff('cyc', NODE, 'completed', 'done',

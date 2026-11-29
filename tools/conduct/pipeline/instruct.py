@@ -78,8 +78,10 @@ def scope_binding(entry: dict) -> tuple:
 
 
 def _scope_facts(project: Path, dag: dict | None = None) -> set:
-    """The lines a `cycle`-scoped entry is measured against, read once per call: the lines that are
-    not idle -- running (holding nodes), or waiting on a human at a stop gate.
+    """The lines a `cycle`-scoped entry is measured against, read once per call: the lines that
+    carry work -- running (holding nodes), paused, or waiting on a human at a stop gate. An idle
+    line carries nothing, and neither does the derived archive: a milestone is history, and an
+    entry bound to it goes out of sight with the walk that finished.
 
     `dag` is the graph the caller has already read: the close reads the whole graph once, and the
     scope judgement reads the copy handed down instead of reading the disk again for itself. Left
@@ -87,7 +89,7 @@ def _scope_facts(project: Path, dag: dict | None = None) -> set:
     """
     nodes = (dag if dag is not None else load_dag(project)).get('nodes') or {}
     return {c.get('id') for c in load_state(project).get('cycles', [])
-            if cycle_derived_state(c, nodes) != 'idle'}
+            if cycle_derived_state(c, nodes) not in ('idle', 'archived')}
 
 
 def instruction_in_scope(ins: dict, served: set, cycle: str | None = None) -> bool:

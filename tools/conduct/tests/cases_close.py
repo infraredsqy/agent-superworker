@@ -222,11 +222,12 @@ class TestCloseGuards(Base):
         with the empty graph as the whole reason."""
         sb = self.make()
         ids = sb.add_chain(3)
-        sb.start_cycle()
+        sb.start_cycle(nodes=ids)
         final, driver = self.run_to_stop(sb)
 
         self.assertEqual(final['action'], 'stop_pipeline')
-        self.assertEqual('the DAG has no ready node left', final['reason'])
+        self.assertIn('archived', final['reason'],
+                          'a fully delivered subgraph with an empty hand is the milestone')
         self.assertEqual(sb.path_nodes(), ids)
         self.assertEqual(driver.nodes_closed, ids)
         self.assertEqual([sb.dag_status(uid) for uid in ids], ['completed'] * 3)
@@ -238,10 +239,11 @@ class TestCloseGuards(Base):
         `settle` records -- with no session ever started (the dry-run switch)."""
         sb = self.make(cli=True)
         ids = sb.add_chain(2)
-        sb.start_cycle()
+        sb.start_cycle(nodes=ids)
         driver = Driver(sb, worker=WorkerSession(sb))
         final = driver.run()
 
         self.assertEqual(final['action'], 'stop_pipeline')
-        self.assertEqual('the DAG has no ready node left', final['reason'])
+        self.assertIn('archived', final['reason'],
+                          'a fully delivered subgraph with an empty hand is the milestone')
         self.assertEqual(sb.path_nodes(), ids)

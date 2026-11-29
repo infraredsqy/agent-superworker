@@ -2,7 +2,9 @@
 
 `settle` is one node's end (plan's closing reading, written down); `dispatch` opens the sessions of
 the cells a line holds; `advance` is claim + material + session in one word. Also `_snapshot`,
-`resolve_spawner`, `spawn_session`, and `clean_launch_dir`.
+`resolve_spawner`, `spawn_session`, `clean_launch_dir`, and `_color_insertion` -- the coloring half
+of a plugin's insertion, which makes a landed node this line's own work in the same pass that lands
+it.
 """
 
 from __future__ import annotations
@@ -106,6 +108,23 @@ def _graph_nodes(project: Path) -> frozenset:
         return frozenset((load_dag(project).get('nodes') or {}))
     except (RuntimeError, ValueError):
         return frozenset()
+
+
+def _color_insertion(project: Path, action: dict, node_id: str):
+    """The `cycle add` command that colors one landed insertion into the acting line's subgraph.
+
+    A close-time or pick-time plugin puts a node on the graph, and the node is **this line's work
+    from the first byte it exists** -- coloring is what makes it schedulable by this line instead of
+    leaving it unowned, and there is no second moment it could be done: the landing and the coloring
+    are one action, run in one pass. The write goes through the line record's own word (`cycle add`,
+    via the command seam), so the state side keeps its one writer; the command is returned so the
+    caller can run it in order (and count it), and `None` when the action names no line to color
+    into.
+    """
+    cycle_id = action.get('cycle')
+    if not cycle_id:
+        return None
+    return seam.cmd('cycle', 'add', cycle_id, node_id)
 
 
 def _claim_pid(body: str) -> int | None:
@@ -388,8 +407,24 @@ def apply(project, cycle_id: str | None = None, action: dict | None = None) -> d
                 # The marker slot is where `add` belongs: run it there (its stdout carries the uuid
                 # the rest of the list is written in terms of), read the uuid, substitute it in.
                 if add is not None and insertion.is_add_slot(cmd):
-                    node_id, cmds = insertion.mint(project, add, run['spec_of'], cmds)
+                    try:
+                        node_id, cmds = insertion.mint(project, add, run['spec_of'], cmds)
+                    except insertion.HalfLandedInsertion as half:
+                        # The aftermath of a half-landed insertion: the node is on the graph but
+                        # uncolored, so the recovery colors it in anyway -- a landed node is this
+                        # line's work, never left to read as unowned (the subgraph would read
+                        # finished over work nobody owns). The landing's own failure still raises.
+                        _color_insertion(project, action, half.node_id)
+                        raise
                     ran.append(insertion.fill_all(list(add), node_id))
+                    # The inserted node colors into this line's subgraph: it is this line's work
+                    # now, and the write goes through the one writer of the line's record -- the
+                    # same `cycle add` word a human spells, run in place. It lands right behind the
+                    # add, ahead of the edges, so the node is never an unowned row on the graph.
+                    color_cmd = _color_insertion(project, action, node_id)
+                    if color_cmd is not None:
+                        cmds.append(color_cmd)
+                        total += 1
                     # The uuid did not exist when this action was built: the paths it reports and the
                     # steps it shows a reader were written against the placeholder. The first
                     # insertion is the action's own (`node_id` / `spec` / `steps`) -- unless the

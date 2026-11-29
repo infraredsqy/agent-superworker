@@ -160,15 +160,16 @@ class TestConfig(unittest.TestCase):
         self.assertEqual({'factory default'}, {layer for _, layer in values.values()},
                          'with no file anywhere, every value must be reported as the factory one')
 
-    def test_a_line_knob_is_written_through_the_cycle_layer_only(self):
-        """The line's own knobs are cycle-layer knobs: `config set parallel 2 --cycle c1` lands on
-        the line record's `policies` cell (whose one writer takes it), a wide write of the same name
-        is refused, a wide `list` leaves it out, and a wide `get` refuses naming the flag."""
-        self.assertEqual(0, self.state('cycle', 'create', 'c1', '--tags', 'coding').returncode)
+    def test_a_folded_knob_is_written_through_the_cycle_layer_only(self):
+        """A folded knob takes the cycle layer only: `config set when_shelved continue --cycle c1`
+        lands on the line record's `policies` cell (whose one writer takes it), a wide write of the
+        same name is refused, a wide `list` leaves it out, and a wide `get` refuses naming the
+        flag."""
+        self.assertEqual(0, self.state('cycle', 'create', 'c1').returncode)
 
-        wide = self.set_('parallel', '2')
-        self.assertNotEqual(0, wide.returncode, 'a wide write of a line knob is refused')
-        self.assertIn('parallel', wide.stderr)
+        wide = self.set_('when_shelved', 'continue')
+        self.assertNotEqual(0, wide.returncode, 'a wide write of a folded knob is refused')
+        self.assertIn('when_shelved', wide.stderr)
         self.assertIn('does not take the', wide.stderr)
         self.assertIn('it takes: cycle', wide.stderr,
                       'the refusal names the one layer the knob takes')
@@ -177,30 +178,65 @@ class TestConfig(unittest.TestCase):
 
         # The wide reading does not answer for it either: `list` leaves it out, and `get` says
         # what is missing instead of printing a dash that would read as "unset".
-        self.assertNotIn('parallel', self.effective())
-        refused = self.state('config', 'get', 'parallel')
+        self.assertNotIn('when_shelved', self.effective())
+        refused = self.state('config', 'get', 'when_shelved')
         self.assertNotEqual(0, refused.returncode)
         self.assertIn('takes the cycle layer only', refused.stderr)
         self.assertIn('--cycle', refused.stderr)
 
-        accepted = self.set_('parallel', '2', '--cycle', 'c1')
+        accepted = self.set_('when_shelved', 'continue', '--cycle', 'c1')
         self.assertEqual(0, accepted.returncode, accepted.stderr)
-        self.assertEqual({'parallel': 2}, self.read_state()['cycles'][0]['policies'],
-                          'the cycle layer rides on the record, whose one writer takes the value')
-        self.assertEqual(('2', 'cycle c1'), self.effective('--cycle', 'c1')['parallel'])
-        self.assertNotIn('parallel', self.effective(),
-                         'a reading that names no line still does not answer for the line knob')
-        self.assertEqual('2\n',
-                         self.state('config', 'get', 'parallel', '--cycle', 'c1').stdout)
+        self.assertEqual({'when_shelved': 'continue'},
+                         self.read_state()['cycles'][0]['policies'],
+                         'the cycle layer rides on the record, whose one writer takes the value')
+        self.assertEqual(('continue', 'cycle c1'), self.effective('--cycle', 'c1')['when_shelved'])
+        self.assertNotIn('when_shelved', self.effective(),
+                         'a reading that names no line still does not answer for the folded knob')
+        self.assertEqual('continue\n',
+                         self.state('config', 'get', 'when_shelved', '--cycle', 'c1').stdout)
 
-        self.assertEqual(0, self.unset('parallel', '--cycle', 'c1').returncode)
+        self.assertEqual(0, self.unset('when_shelved', '--cycle', 'c1').returncode)
         self.assertEqual({}, self.read_state()['cycles'][0].get('policies') or {},
                          'unset drops the entry, it does not write the default down')
+
+    def test_parallel_reads_the_whole_chain(self):
+        """`parallel` is a chain knob: a line that states no width inherits the project layer, then
+        the machine layer, then the factory 1 -- and the line's own slot sits on top of that
+        fall-through. A wide write of the same name is a real write now, not a refusal."""
+        self.assertEqual(0, self.state('cycle', 'create', 'c1').returncode)
+
+        # The factory 1 underneath, in every reading that names no narrower layer.
+        self.assertEqual(('1', 'factory default'), self.effective()['parallel'])
+        self.assertEqual(('1', 'factory default'), self.effective('--cycle', 'c1')['parallel'])
+
+        self.assertEqual(0, self.set_('parallel', '4', '--global').returncode)
+        self.assertEqual(('4', 'global ~/.superworker/config.json'), self.effective()['parallel'])
+        self.assertEqual(('4', 'global ~/.superworker/config.json'),
+                         self.effective('--cycle', 'c1')['parallel'],
+                         'a line that states no width inherits the machine layer')
+
+        self.assertEqual(0, self.set_('parallel', '3').returncode)
+        self.assertEqual(('3', 'project .superworker/config.json'), self.effective()['parallel'])
+        self.assertEqual(('3', 'project .superworker/config.json'),
+                         self.effective('--cycle', 'c1')['parallel'],
+                         'the project layer covers the machine one')
+
+        self.assertEqual(0, self.set_('parallel', '2', '--cycle', 'c1').returncode)
+        self.assertEqual(('2', 'cycle c1'), self.effective('--cycle', 'c1')['parallel'],
+                         'the line\'s own slot is the narrowest layer, so it wins')
+        self.assertEqual({'parallel': 2}, self.read_state()['cycles'][0]['policies'])
+        self.assertEqual(('3', 'project .superworker/config.json'), self.effective()['parallel'],
+                         'a wide reading carries no line slot')
+
+        self.assertEqual(0, self.unset('parallel', '--cycle', 'c1').returncode)
+        self.assertEqual(('3', 'project .superworker/config.json'),
+                         self.effective('--cycle', 'c1')['parallel'],
+                         'unset steps back to the fall-through, it does not pin the factory value')
 
     def test_the_line_knobs_read_their_kinds(self):
         """One line knob per kind boundary: the word knob with a vocabulary refuses a word off it,
         the counts take a positive integer, and `unset` is how an entry is dropped."""
-        self.assertEqual(0, self.state('cycle', 'create', 'c1', '--tags', 'coding').returncode)
+        self.assertEqual(0, self.state('cycle', 'create', 'c1').returncode)
         self.assertEqual(0, self.set_('when_shelved', 'continue', '--cycle', 'c1').returncode)
         self.assertEqual(0, self.set_('stop_after_nodes', '3', '--cycle', 'c1').returncode)
         self.assertEqual(0, self.set_('spawner', 'dsh', '--cycle', 'c1').returncode)
@@ -209,7 +245,7 @@ class TestConfig(unittest.TestCase):
                          policies)
 
         for key, value in (('when_shelved', 'maybe'), ('stop_after_nodes', '0'),
-                           ('spawner', 'claude'), ('parallel', '1.5')):
+                           ('spawner', 'claude'), ('parallel', '1.5'), ('kind', 'prose')):
             with self.subTest(key=key, value=value):
                 refused = self.set_(key, value, '--cycle', 'c1')
                 self.assertNotEqual(0, refused.returncode, f'{key}={value} must be refused')
@@ -218,10 +254,33 @@ class TestConfig(unittest.TestCase):
                          self.read_state()['cycles'][0]['policies'],
                          'a refused write leaves the line record untouched')
 
+    def test_kind_lands_on_its_own_cell(self):
+        """`kind` is a cycle-layer knob whose value is NOT a policy: it rides on the record's `kind`
+        cell, and the default `code` is the absent key -- setting `code` clears, it does not write
+        the default down."""
+        self.assertEqual(0, self.state('cycle', 'create', 'c1').returncode)
+        record = self.read_state()['cycles'][0]
+        self.assertNotIn('kind', record,
+                         'a code line -- the default -- writes no kind key at all')
+        self.assertEqual(('code', 'factory default'), self.effective('--cycle', 'c1')['kind'])
+
+        self.assertEqual(0, self.set_('kind', 'art', '--cycle', 'c1').returncode)
+        record = self.read_state()['cycles'][0]
+        self.assertEqual('art', record.get('kind'),
+                         'the value lands on its own cell, never inside `policies`')
+        self.assertNotIn('kind', record.get('policies') or {})
+        self.assertEqual(('art', 'cycle c1'), self.effective('--cycle', 'c1')['kind'])
+
+        self.assertEqual(0, self.set_('kind', 'code', '--cycle', 'c1').returncode)
+        record = self.read_state()['cycles'][0]
+        self.assertNotIn('kind', record,
+                         'the default is the absent key: setting it clears the cell')
+        self.assertEqual(('code', 'factory default'), self.effective('--cycle', 'c1')['kind'])
+
     def test_a_setting_takes_the_two_wide_layers_only(self):
         """`--node` and `--cycle` are refused for a core setting, naming the layers it does take: a
         value there would be one nothing could ever read."""
-        self.assertEqual(0, self.state('cycle', 'create', 'c1', '--tags', 'coding').returncode)
+        self.assertEqual(0, self.state('cycle', 'create', 'c1').returncode)
         for extra in (('--cycle', 'c1'), ('--node', NODE)):
             with self.subTest(layer=extra[0]):
                 refused = self.set_('max_agents', '4', *extra)
@@ -270,7 +329,7 @@ class TestConfig(unittest.TestCase):
         self.assertEqual(0, self.set_('sandbox_number', '4').returncode)
         self.assertEqual(('4', 'project .superworker/config.json'), self.effective()['sandbox_number'])
 
-        self.assertEqual(0, self.state('cycle', 'create', 'c1', '--tags', 'coding').returncode)
+        self.assertEqual(0, self.state('cycle', 'create', 'c1').returncode)
         self.assertEqual(0, self.set_('sandbox_number', '2', '--cycle', 'c1').returncode)
         self.assertEqual(('2', 'cycle c1'), self.effective('--cycle', 'c1')['sandbox_number'])
 
@@ -305,7 +364,7 @@ class TestConfig(unittest.TestCase):
         self.assertEqual({'max_agents': 4}, self.read_project(),
                          'writing the node layer must not disturb the project one')
 
-        self.assertEqual(0, self.state('cycle', 'create', 'c1', '--tags', 'coding').returncode)
+        self.assertEqual(0, self.state('cycle', 'create', 'c1').returncode)
         self.assertEqual(0, self.set_('sandbox_number', '2', '--cycle', 'c1').returncode)
         self.assertEqual({'sandbox_number': 2}, self.read_state()['cycles'][0]['policies'],
                          'the cycle layer rides on the record, whose one writer takes the value')
@@ -328,7 +387,7 @@ class TestConfig(unittest.TestCase):
                          self.state('config', 'get', 'sandbox_number', '--node', NODE).stdout)
 
     def test_the_cycle_layer_rides_on_the_cycle_record(self):
-        self.assertEqual(0, self.state('cycle', 'create', 'c1', '--tags', 'coding').returncode)
+        self.assertEqual(0, self.state('cycle', 'create', 'c1').returncode)
         self.assertEqual(0, self.set_('sandbox_number', '2', '--cycle', 'c1').returncode)
 
         self.assertEqual({'sandbox_number': 2},

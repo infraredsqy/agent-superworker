@@ -1,0 +1,240 @@
+"""The line's life cycle over an explicit subgraph: the doors that color work in, the gates that
+keep ownership exclusive, and the readings derived from the records.
+
+Eight cases, one per contract corner this alignment pins: the required `--nodes`, the two-step
+intake, the exclusivity gate and the delivered-node refusals, the derived archive (with the old
+record's smooth reading), the pause bit, the width read off the whole settings chain, and the
+tolerant read of old keys. The pick's view of the subgraph (scope drops rows, the three stop
+reasons) lives in `cases_select.py`; the close end lives in `cases_node.py`.
+
+    python conduct/tests/cases_subgraph.py         # run this file alone
+    python conduct/tests/test_conduct_pipeline.py  # with the whole suite
+"""
+from __future__ import annotations
+
+import json
+import sys
+import unittest
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+
+from cases_base import NODE, NODE2, NODE3, Base, pipeline  # noqa: E402
+
+__all__ = ['TestSubgraphLifecycle', 'TestCompatReads']
+
+
+class TestSubgraphLifecycle(Base):
+    """Coloring is the one path to scheduling, and every door judges by the same account."""
+
+    def test_start_without_nodes_is_refused_and_no_line_stands(self):
+        """`--nodes` is required: a start that colors nothing in is not a start. The refusal names
+        the two-step, and the account keeps not one byte -- no line, and no default-line pointer."""
+        sb = self.make(cli=True)
+        sb.add_node(NODE, 'UI design', mode='auto')
+
+        proc = sb._tool('cycle', 'start', 'cyc', '--title', 't', '--nodes', '', check=False,
+                        cli=True)
+
+        self.assertEqual(2, proc.returncode, 'a call that cannot be taken answers 2')
+        self.assertIn('--nodes', proc.stderr)
+        self.assertIn('cycle create', proc.stderr, 'the refusal names the two-step way')
+        self.assertEqual((sb.state() or {'cycles': []})['cycles'], [])
+
+        sb.start_cycle()
+        self.assertEqual('cyc', sb.state().get('current'),
+                         'a real start writes the default-line pointer the refused one did not')
+
+    def test_the_two_step_colors_an_unassigned_node_in(self):
+        """`cycle create` colors nothing in; `cycle add` is how the unassigned work is taken in
+        afterwards -- and only then does the pick see it. The whole batch is one write."""
+        sb = self.make()
+        sb.add_node(NODE, 'UI design', mode='auto')
+        sb.create_cycle('cyc', kind='art')
+
+        # before the coloring: the line owns nothing, so the pick has nothing of its own
+        self.assertEqual('stop_pipeline', sb.plan('cyc')['action'])
+
+        proc = sb._tool('cycle', 'add', 'cyc', NODE, cli=True)
+        self.assertEqual(0, proc.returncode, proc.stderr)
+        self.assertIn('COLORED:', proc.stdout)
+        self.assertIn('(its subgraph now holds 1 node(s))', proc.stdout)
+        self.assertEqual([NODE], sb.cycle('cyc')['nodes'])
+
+        action = sb.plan('cyc')
+        self.assertEqual('open_node', action['action'], 'coloring is the one path to scheduling')
+        self.assertEqual(NODE, action['node_id'])
+
+    def test_the_coloring_gate_names_the_line_that_owns_the_node(self):
+        """One unfinished node belongs to one line at a time, by subgraph and by claim alike: a
+        second line's coloring is refused, and the sentence names the line that owns the work."""
+        sb = self.make()
+        sb.add_node(NODE, 'UI design', mode='auto')
+        sb.add_node(NODE2, 'the other line\'s job', mode='auto')
+        sb.start_cycle('one', nodes=[NODE])
+        sb.hold(NODE2, cycle_id='one')      # `one` holds it too: the claim is a coloring
+        sb.create_cycle('other')
+
+        colored = sb._tool('cycle', 'add', 'other', NODE, check=False)
+        self.assertNotEqual(0, colored.returncode)
+        self.assertIn('already colored into cycle "one"', colored.stderr)
+        self.assertEqual([], sb.cycle('other').get('nodes') or [],
+                         'a refused coloring colors nothing')
+
+        # the claim is a coloring too, so the same gate answers it (a hold colors as it claims)
+        held = sb.hold(NODE, cycle_id='other', check=False)
+        self.assertNotEqual(0, held.returncode)
+        self.assertIn('already colored into cycle "one"', held.stderr)
+        self.assertEqual([], sb.holding_ids('other'), 'a refused claim claims nothing')
+
+        # a bare claim without a coloring (an old record's shape) names the holder instead
+        state = sb.state()
+        for c in state['cycles']:
+            if c['id'] == 'one':
+                c['holding'] = [{'id': NODE2, 'since': None}]
+                c.pop('nodes', None)
+        sb.rewrite_state(state)
+        bare = sb.hold(NODE2, cycle_id='other', check=False)
+        self.assertNotEqual(0, bare.returncode)
+        self.assertIn('already held by cycle "one"', bare.stderr)
+
+    def test_a_start_naming_a_delivered_node_creates_nothing(self):
+        """A delivered node is history: every door refuses it, and a start that names one leaves the
+        account exactly as it was -- no line, no pointer."""
+        sb = self.make()
+        sb.add_node(NODE, 'already delivered', status='completed')
+        sb.add_node(NODE2, 'live work', mode='auto')
+
+        proc = sb.start_cycle(nodes=[NODE, NODE2], check=False)
+
+        self.assertNotEqual(proc.returncode, 0)
+        self.assertIn('already delivered', proc.stderr)
+        self.assertEqual((sb.state() or {'cycles': []})['cycles'], [])
+        self.assertIsNone((sb.state() or {}).get('current'),
+                          'a refused start wrote no pointer')
+
+        # the same judgement on the intake door, one line standing
+        sb.start_cycle('cyc', nodes=[NODE2])
+        refused = sb._tool('cycle', 'add', 'cyc', NODE, check=False)
+        self.assertNotEqual(0, refused.returncode)
+        self.assertIn('already delivered', refused.stderr)
+        self.assertEqual([NODE2], sb.cycle('cyc')['nodes'], 'the line is exactly as it was')
+
+    def test_pause_and_resume_are_idempotent_and_paused_claims_nothing(self):
+        """The pause bit is explicit: a paused line claims and opens nothing new -- what it holds
+        keeps settling -- and both words are idempotent (a second write moves nothing)."""
+        sb = self.make()
+        sb.add_node(NODE, 'UI design', mode='auto')
+        sb.add_node(NODE2, 'the next one', mode='auto', deps=[NODE])
+        sb.start_cycle(nodes=[NODE, NODE2])
+        sb.write_signal('cyc', NODE, 'completed', 'done')
+
+        sb._tool('cycle', 'pause', 'cyc')
+        before = sb.cycle()
+        sb._tool('cycle', 'pause', 'cyc')
+        self.assertEqual(before, sb.cycle(), 'a second pause wrote nothing')
+        self.assertEqual('paused', pipeline.cycle_derived_state(sb.cycle(), sb.dag()['nodes']))
+
+        # what it holds keeps settling: the worker's own close still records
+        settled = sb.settle(NODE)
+        self.assertEqual('settle', settled['action'], settled)
+
+        # ... but the forward motion is stopped, and the reason names the way back
+        action = sb.plan()
+        self.assertEqual('stop_pipeline', action['action'])
+        self.assertIn('paused', action['reason'])
+        self.assertIn('cycle resume cyc', action['reason'])
+        self.assertEqual('paused', pipeline.cycle_derived_state(sb.cycle(), sb.dag()['nodes']),
+                         'the pause bit dominates the derivation while it stands')
+
+        sb._tool('cycle', 'resume', 'cyc')
+        after = sb.cycle()
+        sb._tool('cycle', 'resume', 'cyc')
+        self.assertEqual(after, sb.cycle(), 'a second resume wrote nothing')
+        self.assertNotIn('paused', sb.cycle())
+        self.assertEqual('idle', pipeline.cycle_derived_state(sb.cycle(), sb.dag()['nodes']))
+
+    def test_parallel_reads_the_whole_chain(self):
+        """The width is read off the whole settings chain: a line that states none inherits the
+        project layer, then the machine layer, then the factory 1 -- and the opening pin takes as
+        many of the ready set as that width allows."""
+        sb = self.make()
+        for uid in (NODE, NODE2, NODE3):
+            sb.add_node(uid, f'job {uid[:4]}', mode='auto')
+        # the machine layer states 2: the start pins two, and no line slot exists to read yet
+        sb.config('set', 'parallel', '2', '--global')
+        sb.start_cycle('one')
+        self.assertEqual(sorted(sb.holding_ids('one')), sorted([NODE, NODE2]),
+                         'the opening pin read the machine layer')
+        self.assertNotIn('parallel', sb.cycle('one').get('policies') or {},
+                         'a width nobody stated writes no slot')
+
+        # the project layer is narrower, and the line's own slot beats them both
+        sb.config('set', 'parallel', '1')
+        sb.config('set', 'parallel', '3', '--cycle', 'one')
+        self.assertEqual(3, pipeline.cycle_parallel(sb.root, sb.cycle('one')),
+                         'the line\'s own slot sits on top of the fall-through')
+        self.assertEqual(1, pipeline.cycle_parallel(sb.root),
+                         'a wide reading carries no line slot')
+
+
+class TestCompatReads(Base):
+    """The reading of an old record: smooth, tolerant, and migrating nothing."""
+
+    OLD_TAGS = ['coding']
+    OLD_STATUS = 'active'
+
+    def test_an_old_record_without_a_nodes_key_reads_as_archived_when_done(self):
+        """An old line carries no `nodes` key. The smooth reading: hand empty and every node it
+        walked delivered reads as archived -- a milestone -- and one that never colored or walked
+        anything does not."""
+        sb = self.make()
+        sb.add_node(NODE, 'UI design', status='completed')
+        sb.add_node(NODE2, 'never walked', status='todo')
+        state = {'cycles': [
+            {'id': 'old', 'title': 'an old line', 'holding': [],
+             'path': [{'node': NODE, 'started_at': '2026-10-01T00:00:00Z',
+                       'ended_at': '2026-10-01T01:00:00Z', 'result': 'completed'}]},
+            {'id': 'fresh', 'title': 'nothing yet', 'holding': [], 'path': []},
+        ]}
+        (sb.root / '.superworker' / 'state.json').write_text(
+            json.dumps(state, indent=2), encoding='utf-8')
+        nodes = sb.dag()['nodes']
+
+        self.assertEqual('archived', pipeline.cycle_derived_state(sb.cycle('old'), nodes),
+                         'walked work all delivered, hand empty: the milestone reading')
+        self.assertEqual('idle', pipeline.cycle_derived_state(sb.cycle('fresh'), nodes),
+                         'nothing colored and nothing walked is not a milestone')
+
+        # the archived line refuses work until nodes are colored back in, and the reason names the way
+        action = sb.plan('old')
+        self.assertEqual('stop_pipeline', action['action'])
+        self.assertIn('archived', action['reason'])
+        self.assertIn('cycle add old', action['reason'])
+
+    def test_old_keys_are_skipped_not_migrated_and_never_refuse_a_read(self):
+        """An old record's retired keys (`tags`, a `status` word) ride along untouched: unknown keys
+        are skipped on every read, never migrated, and never a reason to refuse the record."""
+        sb = self.make()
+        sb.add_node(NODE, 'UI design', mode='auto')
+        sb.start_cycle()
+        state = sb.state()
+        state['cycles'][0]['tags'] = self.OLD_TAGS
+        state['cycles'][0]['status'] = self.OLD_STATUS
+        state['cycles'][0]['holding'] = [{'id': NODE, 'since': None}]   # the bare-shape reading too
+        sb.rewrite_state(state)
+
+        # every reader answers as if the keys were not there, and the keys stay on disk
+        self.assertEqual('running', pipeline.cycle_derived_state(sb.cycle(), sb.dag()['nodes']))
+        self.assertEqual('dispatch', sb.plan()['action'])
+        self.assertEqual(self.OLD_TAGS, sb.cycle()['tags'])
+        self.assertEqual(self.OLD_STATUS, sb.cycle()['status'])
+
+        listed = sb._tool('cycle', 'list')
+        self.assertEqual(0, listed.returncode, listed.stderr)
+        self.assertNotIn('coding', listed.stdout,
+                         'the retired range word is nobody\'s reading any more')
+
+
+if __name__ == '__main__':
+    unittest.main()

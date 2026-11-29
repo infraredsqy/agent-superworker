@@ -221,7 +221,7 @@ class TestHandoff(Base):
         sb = self.make()
         sb.add_node(NODE, 'A', mode='auto')
         sb.add_node(NODE2, 'B', mode='auto')
-        sb.start_cycle(tags=['coding'])
+        sb.start_cycle(parallel=2)
         sb.hold(NODE2)
         self.assertEqual(sorted(sb.holding_ids()), sorted([NODE, NODE2]),
                          'both slots are not in hand')

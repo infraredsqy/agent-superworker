@@ -9,10 +9,10 @@ from __future__ import annotations
 from pathlib import Path
 
 from . import plugin_host, seam
-from .store import (_holding_ids, cycle_policy, find_cycle,
-                    load_dag, load_signal, load_state, normalize_mode, running_cycles)
-from .nodes import (blocked_reason, holding_ready_nodes, mode_for, node_in_tag_scope, node_row,
-                    pick_node, ranked_ready_nodes, tag_blocked_ready_nodes)
+from .store import (_holding_ids, cycle_nodes_of, cycle_parallel, cycle_policy,
+                    cycle_schedule_block, cycle_unfinished, cycle_paused, cycle_archived,
+                    find_cycle, load_dag, load_signal, load_state, normalize_mode, running_cycles)
+from .nodes import holding_ready_nodes, mode_for, node_holders, node_row, ranked_ready_nodes
 from .prompts import started_marker
 from .actions import (_ask, _close_commands, _dispatch_many, _insertions_due,
                       _pick_insertions_due, _retry_wait, _sessions_wait, _ticket_wait,
@@ -119,8 +119,15 @@ def line_stop_gate(cycle: dict, nodes: dict) -> dict | None:
 
 
 def cycle_derived_state(cycle: dict, nodes: dict) -> str:
-    """The three-state view of a line, derived and stored nowhere: holding nodes (`running`), blocked
-    on a human gate (`waiting`), or idle. This is what a human reads where a status used to be."""
+    """The five-state view of a line, derived and stored nowhere -- checked in this order, and the
+    order is the meaning: the explicit pause bit dominates (a paused line claims nothing new,
+    whatever else is true), then the derived archive (its subgraph is fully delivered and nothing
+    is held -- a milestone), then holding nodes (`running`), then a human gate (`waiting`), and
+    `idle` underneath. This is what a human reads where a status used to be."""
+    if cycle_paused(cycle):
+        return 'paused'
+    if cycle_archived(cycle, nodes):
+        return 'archived'
     if _holding_ids(cycle):
         return 'running'
     gate = line_stop_gate(cycle, nodes)
@@ -164,23 +171,14 @@ def plan(project, cycle_id: str | None = None, after: str | None = None) -> dict
                         f'{[c["id"] for c in state.get("cycles", [])]}', requested=cycle_id)
         return _no_line(state)
 
-    tags = cycle.get('tags') or []
+    scope = cycle_nodes_of(cycle)
     holding = _holding_ids(cycle)
-
-    # No node in hand: the cycle is starting, or every node it carried has been closed. Either way
-    # the only question is what the DAG has -- unless a derived stop gate stands in the way, which
-    # is the one thing a human has to clear first.
-    if not holding:
-        dag = load_dag(project)
-        gate = line_stop_gate(cycle, dag.get('nodes') or {})
-        if gate is not None:
-            return _stop_action(project, cycle, gate['reason'], [], node_id=gate['node_id'],
-                                dag=dag)
-        return _pick_next(project, cycle, tags)
 
     if after is not None:
         # The worker's own closing call: settle the node whose signal it already wrote. The other
-        # nodes this line holds stay in hand -- each is closed by its own worker's call.
+        # nodes this line holds stay in hand -- each is closed by its own worker's call. (The
+        # closing branch reads the graph itself, inside `_settle_plan`: this pass must stay a
+        # single graph read, whoever calls it.)
         closing = after or (holding[0] if len(holding) == 1 else None)
         if closing is None or closing not in holding:
             return {'action': 'wait', 'cycle': cycle['id'], 'commands': [],
@@ -199,6 +197,23 @@ def plan(project, cycle_id: str | None = None, after: str | None = None) -> dict
                             f'pending) -- there is nothing to settle.'}
         return _settle_plan(project, cycle, closing, sig)
 
+    dag = load_dag(project)
+    nodes = dag.get('nodes') or {}
+
+    # The pause bit speaks before every branch of the forward plan: a paused line opens nothing new
+    # -- not a pick, and not a session for a cell already in hand. (Settling what is in hand still
+    # works -- the closing branch above ran before this gate -- because the pause is on the line's
+    # forward motion, not on recording what finished.) An archived line cannot be here: the archive
+    # requires an empty hand, and `_pick_next` answers it below.
+    if cycle_paused(cycle):
+        return _stop_action(project, cycle, cycle_schedule_block(cycle, nodes) or '', [], dag=dag)
+
+    # No node in hand: the cycle is starting, or every node it carried has been closed. Either way
+    # the only question is what the line's own subgraph has -- the schedule block and the stop gate
+    # are `_pick_next`'s own doors, so the reading stays in one place.
+    if not holding:
+        return _pick_next(project, cycle, scope, nodes, dag)
+
     # Every node in hand has a terminal ticket: the batch is over, and the close is what consumes
     # them -- one per call, the same stable state there has always been. A node whose ticket has
     # not been written yet is dispatched (its session is already the thing that writes it); a
@@ -212,7 +227,6 @@ def plan(project, cycle_id: str | None = None, after: str | None = None) -> dict
     if waiting:
         # Freshly pinned nodes are what a dispatch is for. A node whose session already runs is left
         # out of the list: handing it to the spawner again would boot a second session onto it.
-        dag = load_dag(project)
         gated = _plugin_gate(project, cycle, waiting, dag)
         if gated is not None:
             return gated
@@ -220,34 +234,35 @@ def plan(project, cycle_id: str | None = None, after: str | None = None) -> dict
     if fresh:
         # The slots a settled node freed: a line wider than one keeps itself full here, on the same
         # ranking a first pick uses. Nothing ready means the running cells are all there is.
-        dag = load_dag(project)
-        slots = max(cycle_policy(cycle)['parallel'] - len(holding), 0)
+        slots = max(cycle_parallel(project, cycle) - len(holding), 0)
         if slots:
-            filled = _fill_slots(project, cycle, holding, slots, dag, fresh)
+            filled = _fill_slots(project, cycle, scope, slots, dag)
             if filled is not None:
                 return filled
         return _sessions_wait(cycle, fresh, holding)
     return _retry_wait(cycle, holding[0], holding)
 
 
-def _fill_slots(project: Path, cycle: dict, holding: list, slots: int, dag: dict,
-                fresh: list) -> dict | None:
+def _fill_slots(project: Path, cycle: dict, scope: list, slots: int, dag: dict) -> dict | None:
     """Pin the cells this line has room for -- or `None` when the ranking has nothing to add.
 
-    The one reading behind the fill: the ready set in the graph's order, this line's own hand and
-    every other line's hand taken out, cut to the free slots. The dispatch gate and the pick-time
-    insertion seam are asked exactly where a first pick asks them, because this IS a pick, made on a
-    line that already holds cells.
+    The one reading behind the fill: the ready set in the graph's order, **this line's own subgraph
+    only** (the ranking is computed over the whole graph, the scope deletes rows), this line's own
+    hand and every other line's hand taken out, cut to the free slots. The dispatch gate and the
+    pick-time insertion seam are asked exactly where a first pick asks them, because this IS a
+    pick, made on a line that already holds cells.
 
-    A stop gate the line already reached stands here too (`line_stop_gate`): a count or a human
-    gate from the last close stops the fill even while slots are free -- the slots stay empty
-    until what stands behind the gate is answered, and `None` lets the caller fall through to the
-    plain wait for the sessions in hand.
+    A stop gate the line already reached stands here too (`line_stop_gate`, and the schedule block
+    beside it): a count or a human gate, a pause bit or the derived archive -- any of them stops
+    the fill even while slots are free -- the slots stay empty until what stands behind it is
+    answered, and `None` lets the caller fall through to the plain wait for the sessions in hand.
     """
-    if line_stop_gate(cycle, dag.get('nodes') or {}) is not None:
+    nodes = dag.get('nodes') or {}
+    if (line_stop_gate(cycle, nodes) is not None
+            or cycle_schedule_block(cycle, nodes) is not None):
         return None
-    ready = ranked_ready_nodes(project, limit=slots, exclude_many=holding,
-                               tags=cycle.get('tags') or [], dag=dag)
+    ready = ranked_ready_nodes(project, limit=slots, exclude_many=_holding_ids(cycle),
+                               scope=scope, dag=dag)
     if not ready:
         return None
     gated = _plugin_gate(project, cycle, [n['id'] for n in ready], dag)
@@ -262,11 +277,13 @@ def _fill_slots(project: Path, cycle: dict, holding: list, slots: int, dag: dict
 
 
 def _no_line(state: dict) -> dict:
-    """The sentence for when no line is running: none at all, or lines but none carrying nodes.
+    """The sentence for when no line is the default: none at all, or lines but no default line.
 
     The two cases must read differently. A line that holds no node is not "gone" -- it is standing
     at its stop gate, or waiting for the graph to grow -- and naming it (`--cycle`) is what makes
     the plan say which of the two; a bare "no cycle" would send the reader off to start a new one.
+    The explicit pointer is what makes a line the default even with an empty hand, so a pointed
+    line never lands here: an unnamed call reaches it, and its own gates say why it stands still.
     """
     cycles = state.get('cycles', [])
     running = [c['id'] for c in running_cycles(state)]
@@ -281,7 +298,7 @@ def _no_line(state: dict) -> dict:
     if len(names) == 1:
         only = names[0]
         return _ask(f'no cycle is running; {only!r} holds no node -- name it and the plan says '
-                    f'why it is idle (a stop gate standing, or nothing ready in the graph)',
+                    f'why it is idle (a stop gate standing, or nothing ready in the subgraph)',
                     requested=only, candidates=names, known_cycles=names,
                     hint=f'sw advance --cycle {only}')
     return _ask(f'no cycle is running right now; these lines hold no node: {names}',
@@ -289,20 +306,42 @@ def _no_line(state: dict) -> dict:
                 hint='sw advance --cycle <cycle>')
 
 
-def _pick_next(project: Path, cycle: dict, tags) -> dict:
-    """The cycle has no node in hand: name the next one(s), or stop for a reason a human can act on.
+def _held_elsewhere_reason(project: Path, holding: list) -> str:
+    """The sentence for "ready in my subgraph, but another line has it in hand": which nodes, and
+    which line holds each. Read to the user as it stands, so it names a holder per node."""
+    holders = node_holders(project)
+    lines = [f'  - {n.get("title") or "(untitled)"} ({n["id"]}): cycle '
+             f'{holders.get(n.get("id")) or "?"} is holding it' for n in holding]
+    return ('These nodes of this line\'s subgraph are ready, but another cycle already occupies '
+            'them, so this line cannot pick them:\n' + '\n'.join(lines)
+            + '\nTo get them, wait for that line to run them out (another line being '
+              'busy is not a fault of this line).')
 
-    Several ready rows are not a question: the ranking decides unattended at every close
-    (`pick_node` takes the top row), so a line's first pick takes the same rows the fill would.
-    The line fills the slots its `parallel` policy allows -- one pin per slot, in ranking order --
-    and the pipeline never stops here: a human who wants a different one names it (`--node`,
-    `hold`). A plugin may put a node in front of the pick (`_plugin_pick_insertions`); that
-    answer is a graph edit with no pins, so the pick itself is then made on the next step, with the
-    inserted node in the same ranking.
+
+def _pick_next(project: Path, cycle: dict, scope: list, nodes: dict, dag: dict) -> dict:
+    """The line has no node in hand: name the next one(s), or stop for a reason a human can act on.
+
+    The reading answers only within the line's own subgraph: the pause bit and the derived archive
+    stop first with their own sentence, then the human gate, then whatever is ready inside the
+    subgraph -- and when nothing is, the two honest reasons left, each in its own words: another
+    line holds the ready ones, or the unfinished ones still wait on their dependencies. Several
+    ready rows are not a question: the ranking decides unattended at every close, and the line
+    fills the slots its width allows -- one pin per slot, in ranking order.
+
+    The scope drops rows, never ranks them: the ranking is computed over the whole graph either
+    way, so a line's first pick and a close's refill order from the same source.
     """
-    slots = cycle_policy(cycle)['parallel']
-    dag = load_dag(project)
-    ready = ranked_ready_nodes(project, limit=slots, tags=tags, dag=dag)
+    # The pause bit and the derived archive stop first, each with its own sentence and the way
+    # back spelled in it; the human gate beside them is `plan`'s own check, repeated here because
+    # this reading is the one every caller of an empty hand lands on.
+    blocked = cycle_schedule_block(cycle, nodes)
+    if blocked is not None:
+        return _stop_action(project, cycle, blocked, [], dag=dag)
+    gate = line_stop_gate(cycle, nodes)
+    if gate is not None:
+        return _stop_action(project, cycle, gate['reason'], [], node_id=gate['node_id'], dag=dag)
+    parallel = cycle_parallel(project, cycle)
+    ready = ranked_ready_nodes(project, limit=parallel, scope=scope, dag=dag)
     if ready:
         # A gate sits at the dispatch, and pinning is the first half of one: asked before the pins so
         # a refused dispatch leaves nothing pinned behind it.
@@ -321,11 +360,16 @@ def _pick_next(project: Path, cycle: dict, tags) -> dict:
             if action is not None:
                 return action
         return _open(project, cycle, ready)
-    tagged = tag_blocked_ready_nodes(project, tags, dag=dag)
-    holding = holding_ready_nodes(project, dag=dag)
-    if tagged or holding:
-        return _stop_action(project, cycle, blocked_reason(project, tags, tagged, holding),
-                            [], dag=dag)
+    holding = holding_ready_nodes(project, scope=scope, dag=dag)
+    if holding:
+        return _stop_action(project, cycle, _held_elsewhere_reason(project, holding), [], dag=dag)
+    unfinished = [x for x in cycle_unfinished(cycle, nodes) if x not in node_holders(project)]
+    if unfinished:
+        return _stop_action(
+            project, cycle,
+            f'this cycle\'s subgraph still has {len(unfinished)} unfinished node(s) waiting on '
+            f'their dependencies: {", ".join(x[:8] for x in unfinished)}. Deliver the blockers '
+            f'(on this line or another) and it picks again.', [], dag=dag)
     return _stop_action(project, cycle, 'the DAG has no ready node left', [], dag=dag)
 
 
@@ -380,8 +424,10 @@ def _settle_plan(project: Path, cycle: dict, node_id: str, sig: dict) -> dict:
     carry_on = delivered or policy_carries
     decision = 'continue' if carry_on else 'stop'
     others = [x for x in _holding_ids(cycle) if x != node_id]
-    tags = cycle.get('tags') or []
-    parallel = policy['parallel']
+    scope = cycle_nodes_of(cycle)
+    # The width every branch below plans against: the chain's one reading (the line's own slot, then
+    # the project layer, the machine layer, the factory 1) -- `cycle_policy` does not carry it.
+    parallel = cycle_parallel(project, cycle)
     slots = max(parallel - len(others), 0)
     several = parallel > 1
 
@@ -395,7 +441,7 @@ def _settle_plan(project: Path, cycle: dict, node_id: str, sig: dict) -> dict:
     if carry_on and decision == 'continue' and slots:
         filled = ranked_ready_nodes(project, limit=slots, exclude=node_id,
                                     exclude_many=others, assume_completed=assumed,
-                                    tags=tags, dag=dag)
+                                    scope=scope, dag=dag)
 
     # ── the stop rule: where it sits is the parameter above ──────────────────
     stop_why = ''
@@ -446,17 +492,25 @@ def _settle_plan(project: Path, cycle: dict, node_id: str, sig: dict) -> dict:
             else:
                 # What a one-slot line's close counts as delivered is this node: the dependents it
                 # just unblocked are the work the reader is looking for. A list close reads the
-                # graph as it stands on disk.
+                # graph as it stands on disk. The two honest reasons keep their own words: a ready
+                # row of this subgraph that another line occupies, or unfinished rows still
+                # waiting on their dependencies.
                 blocked_assumed = assumed if not several else ()
-                tagged = tag_blocked_ready_nodes(project, tags, exclude=node_id,
-                                                 exclude_many=others,
-                                                 assume_completed=blocked_assumed, dag=dag)
                 holding = holding_ready_nodes(project, exclude=node_id, exclude_many=others,
-                                              assume_completed=blocked_assumed, dag=dag)
-                if tagged or holding:
-                    reason = blocked_reason(project, tags, tagged, holding)
+                                              assume_completed=blocked_assumed, scope=scope,
+                                              dag=dag)
+                if holding:
+                    reason = _held_elsewhere_reason(project, holding)
                 else:
-                    reason = 'the graph has no ready node left'
+                    # The close commands have not run yet: a delivered node is read as done here
+                    # (its dependents are the work the reader is looking for), a not-delivered one
+                    # is still unfinished, exactly as it will stand after the mark lands.
+                    unfinished = [x for x in cycle_unfinished(cycle, dag.get('nodes') or {})
+                                  if not (x == node_id and delivered) and x not in others]
+                    reason = ('this cycle\'s subgraph still has '
+                              f'{len(unfinished)} unfinished node(s) waiting on their dependencies: '
+                              f'{", ".join(x[:8] for x in unfinished)}.'
+                              if unfinished else 'the graph has no ready node left')
         else:
             reason = f'stopping at the close: {stop_why or "the round is over"}'
         if open_notes:
@@ -610,17 +664,3 @@ def _plugin_gate(project: Path, cycle: dict, node_ids, dag: dict | None = None) 
     # park the line on it (the line is deliberately left in service so the next step asks again).
     answer['gate'] = True
     return answer
-
-
-def _named_node_outside_scope(dag: dict, node_id: str, tags) -> list | None:
-    """Does the node named by `--node <id>` carry a tag the filter set does not recognize? If so,
-    report it back."""
-    if not tags:
-        return None
-    node = (dag.get('nodes') or {}).get(node_id)
-    if not node:
-        return None
-    node_tags = [t for t in (node.get('tags') or []) if isinstance(t, str)]
-    if not node_tags or node_in_tag_scope(node, tags):
-        return None
-    return node_tags

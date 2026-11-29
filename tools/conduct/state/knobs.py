@@ -24,13 +24,17 @@ pair, and the labels the command line prints come from `source_label`.
 **Which layers a knob takes is the knob's own cell** (`layers`), not a property of the chain. A
 built-in *setting* is how this project and this machine behave -- `max_agents` is not a property of
 one line or of one node's run, and neither reader asks those layers -- so it takes the two wide ones
-only (`SETTING_LAYERS`). The line's own policies (`when_shelved` / `parallel` / `stop_after_nodes` /
-`model` / `spawner`) are the mirror image: every reader of one of them truncates the chain to the
-line record, so they take the line layer only, and `sw config set --cycle` is the one door that
-writes them. A knob a plugin declares is read through the whole chain by the plugin host, so it takes
-all four unless its own declaration narrows the set (`layers`, copied in by `plugin_registry.knob_specs`).
-A value hand-written into a layer the knob does not take is *reported* when that layer file is read
-and never quietly ignored: a setting nobody reads is exactly the complaint this table exists to end.
+only (`SETTING_LAYERS`). The line's own knobs are the mirror image in two grades: a **folded** knob
+(`when_shelved` / `stop_after_nodes` / `model` / `spawner`) takes the line layer only, and every
+reader of one truncates the chain to the line record; a **chain** knob takes the wide layers too
+(`parallel`: the line, then the project, then the machine, then the factory 1) -- the line's slot
+sits on top of the fall-through, and the plan's slot count and a line's opening pin read the whole
+chain. `kind` rides on the line record too, in its own cell (the record's `kind` key, not
+`policies` -- see `_cycle_layer`). A knob a plugin declares is read through the whole chain by the
+plugin host, so it takes all four unless its own declaration narrows the set (`layers`, copied in by
+`plugin_registry.knob_specs`). A value hand-written into a layer the knob does not take is
+*reported* when that layer file is read and never quietly ignored: a setting nobody reads is exactly
+the complaint this table exists to end.
 
 `worktree_mode`'s factory value is a condition rather than a constant (`fork` in a git project, `off`
 otherwise), so its cell states no default and `default_of` computes it. A knob with no default at all
@@ -120,11 +124,11 @@ BUILTIN = {
         'summary': 'whether a node gets a worktree of its own: fork by default in a git project, '
                    'off otherwise',
     },
-    # The line's own policies: a line policy is exactly a knob that takes the line layer only, so
-    # `sw config set <key> <value> --cycle <id>` is their one door, and the line record's `policies`
-    # cell is where the value lives (`state/cycles.py` is that layer's one writer). A knob that takes
-    # no wide layer may state `default: None` honestly: no wide reading exists, so "no factory value"
-    # never reaches one, and the chain reads the absence as unset.
+    # The line's own knobs: a knob that takes the line layer rides on the line record, so
+    # `sw config set <key> <value> --cycle <id>` is the one door that writes it there. A knob that
+    # takes a wide layer too (`parallel`) is a chain knob: the chain reads it with its own
+    # fall-through, and the line's slot sits on top. `kind` rides on the record as well, but in its
+    # own cell (see `_cycle_layer`): a line's make-up is not a policy.
     'when_shelved': {
         'kind': 'word',
         'values': ('stop', 'continue'),
@@ -136,9 +140,20 @@ BUILTIN = {
     'parallel': {
         'kind': 'integer',
         'default': 1,
-        'layers': ('cycle',),
+        'layers': ('cycle', 'project', 'global'),
         'summary': 'how many nodes this line holds and how many sessions it opens at once (a cap: '
-                   'whether they can run side by side is the graph\'s call)',
+                   'whether they can run side by side is the graph\'s call); a line that states '
+                   'none inherits the project layer, then the machine layer',
+    },
+    'kind': {
+        'kind': 'word',
+        'values': ('code', 'art', 'doc', 'none'),
+        'default': 'code',
+        'layers': ('cycle',),
+        'summary': 'which work this line carries: type-scoped plugins (a declaration with '
+                   '`applies_to`) are asked only on a matching line, and `none` subscribes none of '
+                   'them; the value rides on the record\'s `kind` cell, and the default `code` '
+                   'writes no key at all',
     },
     'stop_after_nodes': {
         'kind': 'integer',
@@ -362,12 +377,18 @@ def _cycle_layer(cycle) -> dict:
     Read tolerantly, like every other state record: a value the kind does not accept is not stated
     (the closing judgement must not die on a hand-edited record). `cycle` is the record itself -- the
     step from an id to a record is `cycle_record`'s, done by whoever holds an id.
+
+    One cell lives outside `policies`: the `kind` knob's value rides on the record's own `kind` key
+    (a line's make-up is not a policy), and the default `code` is the absent key -- both faces of
+    that rule belong to the writer (`state/cycles.py`), so a second spelling here would be a second
+    place to drift.
     """
     if isinstance(cycle, str):
         cycle = cycle_record(None, cycle)
-    stated = (cycle or {}).get('policies') if isinstance(cycle, dict) else None
-    if not isinstance(stated, dict):
-        return {}
+    cycle = cycle if isinstance(cycle, dict) else None
+    stated = dict((cycle or {}).get('policies') or {})
+    if cycle is not None and 'kind' in cycle:
+        stated['kind'] = cycle['kind']
     out = {}
     for key, value in stated.items():
         spec = specs().get(key)

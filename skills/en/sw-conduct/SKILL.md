@@ -33,7 +33,7 @@ The `.superworker/` ledger mode is determined at Prepare step 0; read all other 
 | Worktree mode | `off` / `fork` (default) / `reuse` | `sw config get worktree_mode` | Prepare fork and close merge-back (see [`docs/git-and-worktree.md`](docs/git-and-worktree.md)) |
 | Subagent cap | Positive integer | `sw config get max_agents` | Concurrent subagent limit (see [`../shared/superworker/subagents.md`](../shared/superworker/subagents.md)) |
 | Parallelism (`parallel`) | Positive integer | `Policy:` line of `sw cycle current` | Max nodes held concurrently by this cycle |
-| Node tags | `writing` / `coding` / `art`, etc. | On graph (read-only) | Cycle selection filter (see [`docs/conduct-node-tags.md`](docs/conduct-node-tags.md)) |
+| Line kind (`kind`) | `code` / `art` / `doc` / `none` | The line record's own cell (default `code`) | Which type-scoped plugins are asked on this line (see [`docs/conduct-node-tags.md`](docs/conduct-node-tags.md)) |
 
 ### Mode (`mode`)
 
@@ -214,7 +214,7 @@ All relative paths below are rooted at this skill's directory (`cd ~/.zcode/skil
 - Manual startup & cycle selection: [`docs/startup.md`](docs/startup.md)
 - Git sync, ledger commits & worktree runbook: [`docs/git-and-worktree.md`](docs/git-and-worktree.md)
 - Node close, handoff readings & `sw advance` actions: [`docs/close-and-handoff.md`](docs/close-and-handoff.md)
-- Node tag filter semantics: [`docs/conduct-node-tags.md`](docs/conduct-node-tags.md)
+- Explicit subgraph coloring: [`docs/conduct-node-tags.md`](docs/conduct-node-tags.md)
 - Spawner dispatch & auth internals: [`docs/conduct-dsh-dispatch.md`](docs/conduct-dsh-dispatch.md)
 - Role cards: `subagent-prompts/` (`execute.md` / `review.md` / `fix.md` / `doc-sync.md`)
 - Installed plugins & policy knobs: run `sw doctor`

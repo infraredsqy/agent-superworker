@@ -129,17 +129,21 @@ class FastStateManage:
     }
     #: Verb -> the positionals its parser declares `nargs='*'` or `nargs='+'`: such a positional
     #: swallows the contiguous run of non-flag tokens where it stands.
-    _VARIADIC = {'hold': ('node',)}
+    _VARIADIC = {'hold': ('node',), 'cycle-add': ('node',)}
     #: `sw cycle <verb>`: the group's verbs, in the same shape as `_SPEC`. The entry's `route`
     #: is what answers them (keyed off `ns.cycle_command`), so this table and `_CYCLE_CALLS` are one
     #: list of the group's surface: the first is what the argv is parsed with, the second names the
     #: `cmd_*` each verb reaches.
     _CYCLE_SPEC = {
         'create': (('id',), {'--title': ('title', True, None),
-                             '--tags': ('tags', True, None)}),
+                             '--kind': ('kind', True, None)}),
         'start': (('id',), {'--title': ('title', True, None),
-                            '--tags': ('tags', True, None),
+                            '--nodes': ('nodes', True, None),
+                            '--kind': ('kind', True, None),
                             '--parallel': ('parallel', True, None)}),
+        'add': (('id', 'node'), {}),
+        'pause': (('id',), {}),
+        'resume': (('id',), {}),
         'rename': (('id',), {'--title': ('title', True, None)}),
         'list': ((), {}),
         'current': ((), {}),
@@ -148,10 +152,14 @@ class FastStateManage:
         'retry': (('id', 'node'), {'--summary': ('summary', True, None),
                                    '--drop': ('drop', False, False)}),
     }
-    #: `sw cycle <verb>` -> the `cmd_*` the group's own dispatch calls for it.
+    #: `sw cycle <verb>` -> the `cmd_*` the group's own dispatch calls for it. `add`'s node
+    #: positional is variadic on the real parser (`nargs='+'`), so it lands in `_VARIADIC` too.
     _CYCLE_CALLS = {
-        'create': lambda mod, ns: mod.cmd_cycle_create(ns.id, ns.title, ns.tags),
-        'start': lambda mod, ns: mod.cmd_cycle_start(ns.id, ns.title, ns.tags, ns.parallel),
+        'create': lambda mod, ns: mod.cmd_cycle_create(ns.id, ns.title, ns.kind),
+        'start': lambda mod, ns: mod.cmd_cycle_start(ns.id, ns.title, ns.nodes, ns.kind, ns.parallel),
+        'add': lambda mod, ns: mod.cmd_cycle_add(ns.id, ns.node),
+        'pause': lambda mod, ns: mod.cmd_cycle_pause(ns.id),
+        'resume': lambda mod, ns: mod.cmd_cycle_resume(ns.id),
         'rename': lambda mod, ns: mod.cmd_cycle_rename(ns.id, ns.title),
         'list': lambda mod, ns: mod.cmd_cycle_list(),
         'current': lambda mod, ns: mod.cmd_cycle_current(),
@@ -246,7 +254,8 @@ class FastStateManage:
                 self.stderr = ('usage: state-manage.py cycle {'
                                + '|'.join(self._CYCLE_CALLS) + '} ...')
                 return 1
-            ns = self._namespace(argv[2:], *self._CYCLE_SPEC[sub])
+            ns = self._namespace(argv[2:], *self._CYCLE_SPEC[sub],
+                                 variadic=self._VARIADIC.get(f'cycle-{sub}', ()))
             ns.command = argv[0]
             ns.cycle_command = sub
             return self._call(lambda: mod.route(ns))

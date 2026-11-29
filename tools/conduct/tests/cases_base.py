@@ -89,7 +89,9 @@ class Base(unittest.TestCase):
         return driver.run(), driver
 
     def ready_sandbox(self, extra_nodes=0, cli=False):
-        """One auto node, pinned by a started cycle; `extra_nodes` more, added afterwards.
+        """One auto node, pinned by a started cycle; `extra_nodes` more, added afterwards and
+        colored into the line's subgraph (the pick only reads the subgraph, so work the line will
+        pick up later has to be its own).
 
         The extras land after the pin, so the cycle is mid-line from the fixture's first view.
         """
@@ -97,5 +99,7 @@ class Base(unittest.TestCase):
         sb.add_node(NODE, 'UI design', mode='auto')
         sb.start_cycle()
         for i in range(extra_nodes):
-            sb.add_node((NODE2, NODE3)[i], f'another line {i}', mode='auto')
+            uid = (NODE2, NODE3)[i]
+            sb.add_node(uid, f'another line {i}', mode='auto')
+            sb.cycle_add('cyc', uid)
         return sb

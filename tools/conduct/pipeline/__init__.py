@@ -7,11 +7,12 @@ because those are what a caller patches. The machinery is here:
 
     seam.py      the live link back to the entry module's globals (see its docstring)
     store.py     the read layer over one project's .superworker/:
-                 load_state / load_signal / load_dag, the cycle lookups, the
-                 knob resolution and the readings a ticket is asked for, `ledger_dir` / `meta_dir`
+                 load_state / load_signal / load_dag, the cycle lookups and derived
+                 subgraph readings, the width the chain answers for, the knob resolution
+                 and the readings a ticket is asked for, `ledger_dir` / `meta_dir`
     instruct.py  the standing-instructions account and the one scope judgement ("what can be seen
                  from the step being built")
-    nodes.py     the DAG ready set, the tag filter, and "which node next"
+    nodes.py     the DAG ready set, the line's own subgraph, and "which node next"
     prompts.py   what a dispatch prompt says (the invocation line, and the node's text)
     insertion.py the core mechanism that puts a node into the graph: mint its uuid, write its spec,
                  wire its edges -- a graph edit only, never a session
@@ -60,6 +61,8 @@ __all__ = [
     'running_cycles', 'find_cycle', 'cycle_path',
     'POLICY_DEFAULTS', 'POLICY_VALUES', 'POLICY_NUMBERS', 'POLICY_COUNTS',
     'POLICY_WORDS', 'POLICY_WORD_CHOICES', 'cycle_policy',
+    'cycle_nodes_of', 'cycle_unfinished', 'cycle_archived', 'cycle_paused', 'cycle_kind_of',
+    'cycle_schedule_block', 'default_cycle_id', 'resolve_default_cycle', 'cycle_parallel',
     '_holding_of', '_holding_ids',
     'session_note', 'session_notes', 'note_session', 'SESSION_NOTE_PY',
 
@@ -75,10 +78,9 @@ __all__ = [
     'instruction_is_live', 'SCOPES', 'RETIRED_SCOPES', 'DEFAULT_SCOPE', 'entry_scope',
     'instruction_is_retired', 'scope_binding', '_scope_facts', 'instruction_in_scope',
 
-    # nodes: the ready set, the tag filter, the pick
-    'dag_ready_nodes', 'node_in_tag_scope', 'tag_blocked_lines', 'cross_line_reason',
-    '_rank_ready_nodes', 'node_holders', '_free_ready', 'ranked_ready_nodes',
-    'tag_blocked_ready_nodes', 'holding_ready_nodes', 'blocked_reason', 'pick_node', 'node_spec_path',
+    # nodes: the ready set, the line's own subgraph, the pick
+    'dag_ready_nodes', '_rank_ready_nodes', 'node_holders', '_free_ready', 'ranked_ready_nodes',
+    'holding_ready_nodes', 'pick_node', 'node_spec_path',
 
     # prompts: what a dispatch prompt says
     'write_prompt_file', 'build_prompt_text', 'mode_for', 'started_marker', 'launch_prompt_path',
@@ -96,7 +98,7 @@ __all__ = [
 
     # planner: plan() and one node's closing reading, plus the two derived line readings
     'stop_criterion', 'line_stop_gate', 'cycle_derived_state', 'plan',
-    '_settle_plan', '_settle_action', '_named_node_outside_scope',
+    '_settle_plan', '_settle_action',
 
     # writer: apply(), and the three words built on it
     '_snapshot', 'resolve_spawner', 'spawn_session', 'clean_launch_dir',

@@ -56,6 +56,7 @@ class TestPipelineModuleEntries(Base):
         sb = self.make()
         sb.add_node(NODE, 'UI design', mode='auto')
         sb.create_cycle('cyc')
+        sb.cycle_add('cyc', NODE)         # a pick reads only the line's own subgraph
 
         mine = self.pipeline_cli(sb, 'plan', '--project', sb.root, '--cycle', 'cyc', '--json')
         theirs = self.cli(sb, 'plan', '--cycle', 'cyc', '--json')

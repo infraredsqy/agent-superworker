@@ -6,19 +6,20 @@
 
 ## 1. 落线
 
-- **复用已有线**：无需任何“激活”命令，直接记下线名，第 4 步用 `sw advance --cycle <line>` 或 `sw hold <node> --cycle <line>` + `sw dispatch <line>` 即可推进（若该线停在闸前——检查点交付、搁置节点或自身计数到顶——先清闸：`sw dag approve <node>` / `sw dag revive <node>` / `sw config unset stop_after_nodes --cycle <line>`）。
-- **开新线（常规，按排名自动挑选节点）**：
+- **复用已有线**：先把新活染进它的子图（`sw cycle add <line> <node…>`；`sw hold <node> --cycle <line>` 则染色与认领一次完成），记下线名，第 4 步用 `sw advance --cycle <line>` 推进（若该线停在闸前——检查点交付、搁置节点、自身计数到顶、暂停位或派生归档——先清闸：`sw dag approve <node>` / `sw dag revive <node>` / `sw config unset stop_after_nodes --cycle <line>` / `sw cycle resume <line>`；往归档线上染未完成的活，本身就是解除归档）。
+- **开新线（常规，一条命令：建线、染色、钉住就绪的）**：
   ```pwsh
-  sw cycle start <slug> --title "<用户原话>" --tags <tags>
+  sw cycle start <slug> --title "<用户原话>" --nodes <id1,id2,…>
   ```
-  建线并按排名钉住头几个节点（`--parallel` 默认 1）。
-- **开新线（用户明确点名只跑某一个节点）**：
+  `--nodes` 里就绪的节点成为开线的格子，按排名钉住、至多到线的宽度（`--parallel` 不写就读整条链）。这条命令同时写下默认线指针，此后不带 `--cycle` 的调用都落到这条线。
+- **开新线（两步式，暂不钉节点）**：
   ```pwsh
-  sw cycle create <slug> --title "<用户原话>" --tags <tags>
+  sw cycle create <slug> --title "<用户原话>" --kind <code|art|doc|none>
+  sw cycle add <slug> <node…>
   ```
-  只建线，不预先钉节点，留给第 4 步 `sw hold` 指定节点。
+  再由第 4 步的 `sw hold` 钉住点名的节点。
 
-`--tags` 必填，必须与这批节点的 tag 匹配。`sw cycle current` 的 `Node:` 行与 `sw cycle start` 输出的 `STARTED:` 仅表示线已握住的节点，会话要到第 4 步才会真正打开。
+`--nodes` 在 `cycle start` 上必填：它是这条线的第一份子图，此后只有子图里的节点会被排到（`--kind` 缺省 `code`；`none` 是纯执行——按类型订阅的插件在这种线上一概不被问）。一个就绪节点都钉不了的开线当场拒绝，线不立；已交付的节点在任何门上都拒收。`sw cycle current` 的 `Node:` 行与 `sw cycle start` 输出的 `STARTED:` 仅表示线已握住的节点，会话要到第 4 步才会真正打开。
 
 ## 2. 提交记录
 
@@ -30,10 +31,10 @@
 ```pwsh
 sw plan --cycle <line> --json
 ```
-（只有一条正在跑的线时可省略 `--cycle`。）
+（默认线就是你要的那条时可省略 `--cycle`——`cycle start` 写下了指针。）
 
 - 输出必须指向一个可派发的节点。
-- 若图里没有就绪节点，先回去补图；若被 tag 或闸门拦下，照实向用户说明 `reason`——**绝不递出一条跑不动的指令**。
+- 若这条线的子图里没有就绪节点，先回去补图；若被闸门、暂停位或归档拦下，照实向用户说明 `reason`——**绝不递出一条跑不动的指令**。
 - 若用户点名了具体节点，额外用 `sw dag info <node_id>` 核对：必须为 `todo` 且所有依赖均为 `completed` 才能起跑；否则向用户说明当前阻塞状态，等就绪后再跑。
 
 ## 4. 起跑

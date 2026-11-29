@@ -35,7 +35,7 @@ class TestParallelSlots(Base):
         sb = self.make()
         sb.add_node(NODE, 'A', mode='auto')
         sb.add_node(NODE2, 'B', mode='auto')
-        sb.start_cycle(tags=['coding'])
+        sb.start_cycle()
         if parallel is not None:
             sb.set_policy('cyc', 'parallel', parallel)
         return sb
@@ -74,7 +74,7 @@ class TestParallelSlots(Base):
         sb = self.make()
         sb.add_node(NODE, 'A', mode='auto')
         sb.add_node(NODE2, 'B', mode='auto')
-        sb.start_cycle(tags=['coding'], parallel=2)
+        sb.start_cycle(parallel=2)
 
         self.assertEqual(sb.cycle()['policies']['parallel'], 2)
         self.assertEqual(sorted(sb.holding_ids()), sorted([NODE, NODE2]),
@@ -94,13 +94,13 @@ class TestParallelSlots(Base):
         sb.add_node(NODE, 'A', mode='auto')
         sb.add_node(NODE2, 'B', mode='auto')
 
-        refused = sb.start_cycle(tags=['coding'], parallel=0, check=False)
+        refused = sb.start_cycle(parallel=0, check=False)
         self.assertNotEqual(refused.returncode, 0)
         self.assertIn('parallel', refused.stderr)
         self.assertEqual([], [c['id'] for c in (sb.state() or {'cycles': []})['cycles']],
                          'a refused start must not leave a line behind')
 
-        sb.start_cycle(tags=['coding'], parallel='off')
+        sb.start_cycle(parallel='off')
         self.assertEqual(len(sb.holding_ids()), 1,
                          '`off` falls back to the default: one slot at a time')
         self.assertNotIn('parallel', sb.cycle().get('policies') or {})
@@ -126,7 +126,7 @@ class TestParallelSlots(Base):
         sb.add_node(NODE, 'A', mode='auto')
         sb.add_node(NODE2, 'B', mode='auto')
         sb.add_node(NODE3, 'C', mode='auto')
-        sb.start_cycle(tags=['coding'])
+        sb.start_cycle()
         sb.set_policy('cyc', 'parallel', 2)
         sb.hold(NODE2)
         self.running(sb, NODE, NODE2)
@@ -160,7 +160,7 @@ class TestParallelSlots(Base):
         sb = self.make()
         for uid, name in ((NODE, 'A'), (NODE2, 'B'), (NODE3, 'C')):
             sb.add_node(uid, name, mode='auto')
-        sb.start_cycle(tags=['coding'])           # the start pins one only, on the default parallel=1
+        sb.start_cycle()           # the start pins one only, on the default parallel=1
         sb.set_policy('cyc', 'parallel', 3)
         closing = sb.current_node()
         rest = sorted({NODE, NODE2, NODE3} - {closing})
@@ -191,7 +191,7 @@ class TestParallelSlots(Base):
         four = (NODE, NODE2, NODE3, 'dddddddd-4444-4444-8444-dddddddddddd')
         for i, uid in enumerate(four):
             sb.add_node(uid, f'Node {i}', mode='auto')
-        sb.start_cycle(tags=['coding'])
+        sb.start_cycle()
         sb.set_policy('cyc', 'parallel', 3)
         closing = sb.current_node()
         rest = [u for u in four if u != closing]
@@ -221,10 +221,11 @@ class TestParallelSlots(Base):
         sb.add_node(NODE, 'A', mode='auto')
         sb.add_node(NODE2, 'B', mode='auto')
         sb.add_node(NODE3, 'C', mode='auto', deps=[NODE2])
-        sb.start_cycle(tags=['coding'])
+        sb.start_cycle()
         sb.set_policy('cyc', 'parallel', 2)
         sb.hold(NODE)
         sb.hold(NODE2)
+        sb.cycle_add('cyc', NODE3)                # C is this line's work too, just not ready yet
         self.running(sb, NODE, NODE2)
         sb.write_signal('cyc', NODE, 'completed', 'done')
 
@@ -256,7 +257,7 @@ class TestParallelSlots(Base):
         sb = self.make()
         for uid, name in ((NODE, 'A'), (NODE2, 'B'), (NODE3, 'C')):
             sb.add_node(uid, name, mode='auto')
-        sb.start_cycle(tags=['coding'])
+        sb.start_cycle()
         sb.set_policy('cyc', 'parallel', 2)
         sb.hold(NODE)
         sb.hold(NODE2)
@@ -287,7 +288,7 @@ class TestParallelSlots(Base):
         loudly (naming the way to reopen that slot)."""
         sb = self.make()
         sb.add_node(NODE, 'A', mode='auto')
-        sb.start_cycle(tags=['coding'])
+        sb.start_cycle()
         sb.advance()
         sb.mark_started(NODE)
 

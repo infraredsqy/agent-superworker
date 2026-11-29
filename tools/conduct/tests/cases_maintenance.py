@@ -280,7 +280,7 @@ def coding_line(test, debt, *, thresholds=True, value=None, dispatch=True, pair=
     sb.add_node(NODE, 'Write code A', mode='auto', tags=['coding'])
     if pair:
         sb.add_node(NODE2, 'Write code B', mode='auto', tags=['coding'], deps=[NODE])
-    sb.start_cycle(tags=['coding'])
+    sb.start_cycle(nodes=[NODE, NODE2] if pair else [NODE])
     if thresholds:
         sb.set_policy('cyc', debt.line, debt.at)
     if dispatch:
@@ -461,10 +461,11 @@ class ChannelCases:
         self.assertEqual(nodes[made]['status'], 'todo')
         self.assertEqual(sb.path_nodes(), [NODE])
 
-        # the declaration's dedupe tag is what the outside writes to name this debt, and it rides
-        # with the line's own filter set
+        # the declaration's dedupe tag is the only tag the outside writes to name this debt; which
+        # line runs the node is the coloring's answer, not a word on the node
         self.assertIn(self.DEBT.tag, nodes[made]['tags'])
-        self.assertIn('coding', nodes[made]['tags'])
+        self.assertIn(made, sb.cycle()['nodes'],
+                      'the landed insertion was colored into the asking line\'s subgraph')
 
         # an insertion is not a dispatch: no prompt, and the hand stays where the close left it
         self.assertEqual(action['action'], 'settle')
@@ -535,7 +536,7 @@ class ChannelCases:
         sb.add_node(NODE, 'Write code A', mode='auto', tags=['coding'])
         sb.add_node(NODE2, 'Write code B', mode='auto', tags=['coding'], deps=[NODE])
         sb.add_node(NODE3, 'Write code C', mode='auto', tags=['coding'], deps=[NODE])
-        sb.start_cycle(tags=['coding'])            # default parallel=1: the start pins one slot only
+        sb.start_cycle(nodes=[NODE, NODE2, NODE3])
         sb.set_policy('cyc', 'parallel', 3)
         sb.set_policy('cyc', self.DEBT.line, self.DEBT.at)
         sb.advance()['plan']                                  # the dispatch for NODE
@@ -684,7 +685,7 @@ class SwitchCases:
         sb = self.make()
         sb.add_node(NODE, 'Write code A', mode='auto', tags=['coding'])
         sb.add_node(NODE2, 'Write code B', mode='auto', tags=['coding'], deps=[NODE])
-        sb.start_cycle(tags=['coding'])
+        sb.start_cycle(nodes=[NODE, NODE2])
         sb.set_policy('cyc', self.DEBT.line, self.DEBT.at)
         if value is not None:
             if layer == 'global':
@@ -827,7 +828,7 @@ class ThresholdCases:
         word -- the ledger is for things somebody said."""
         sb = self.make()
         sb.add_node(NODE, 'Write code', mode='auto', tags=['coding'])
-        sb.start_cycle(tags=['coding'])
+        sb.start_cycle()
 
         sb.set_policy('cyc', self.DEBT.line, self.DEBT.at)
 
@@ -841,7 +842,7 @@ class ThresholdCases:
         and the plugin is simply inert for it."""
         sb = self.make()
         sb.add_node(NODE, 'Write code', mode='auto', tags=['coding'])
-        sb.start_cycle(tags=['coding'])
+        sb.start_cycle()
 
         self.assertIsNone(pipeline.resolve_knob(sb.root, self.DEBT.line, cycle=sb.cycle()))
         self.assertIsNone(sb.cycle().get('policies'))
@@ -853,7 +854,7 @@ class ThresholdCases:
         sb = self.make()
         sb.add_node(NODE, 'Write code A', mode='auto', tags=['coding'])
         sb.add_node(NODE2, 'Write code B', mode='auto', tags=['coding'], deps=[NODE])
-        sb.start_cycle(tags=['coding'])
+        sb.start_cycle(nodes=[NODE, NODE2])
         set_config(sb, self.DEBT.line, self.DEBT.at)     # the project layer, not the line's own
         sb.advance()['plan']
         self.DEBT.report(sb, NODE, self.DEBT.over)
@@ -873,7 +874,7 @@ class ThresholdCases:
         sb = self.make()
         sb.add_node(NODE, 'Write code A', mode='auto', tags=['coding'])
         sb.add_node(NODE2, 'Write code B', mode='auto', tags=['coding'], deps=[NODE])
-        sb.start_cycle(tags=['coding'])
+        sb.start_cycle(nodes=[NODE, NODE2])
         set_config(sb, self.DEBT.line, self.DEBT.at * 3)
         sb.set_policy('cyc', self.DEBT.line, self.DEBT.at)
         sb.advance()['plan']
@@ -907,12 +908,13 @@ class ScopeCases:
     DEBT = None
 
     def test_a_line_that_is_not_about_code_reads_the_number_and_does_nothing(self):
-        """Another line reads the same number (both the line and the number are in hand) but does
-        nothing -- these metrics belong to the code branch."""
+        """Another KIND of line reads the same number (both the line and the number are in hand) but
+        does nothing -- these metrics belong to the code branch, and the line's own `kind` is where
+        that is declared."""
         sb = self.make()
-        sb.add_node(NODE, 'Write copy', mode='auto', tags=['writing'])
-        sb.add_node(NODE2, 'Write copy 2', mode='auto', tags=['writing'], deps=[NODE])
-        sb.start_cycle(tags=['writing'])
+        sb.add_node(NODE, 'Write copy', mode='auto')
+        sb.add_node(NODE2, 'Write copy 2', mode='auto', deps=[NODE])
+        sb.start_cycle(nodes=[NODE, NODE2], kind='doc')
         sb.set_policy('cyc', self.DEBT.line, 1)
         sb.advance()['plan']
         self.DEBT.report(sb, NODE, self.DEBT.over)
@@ -981,7 +983,7 @@ class TestPoolScope(ScopeCases, Base):
         sb = self.make()
         sb.add_node(NODE, 'Write code A', mode='auto', tags=['coding'])
         sb.add_node(NODE2, 'Write code B', mode='auto', tags=['coding'], deps=[NODE])
-        sb.start_cycle(tags=['coding'])
+        sb.start_cycle()
         sb.advance()['plan']
         self.DEBT.report(sb, NODE, None)           # the ticket carries nothing, as always
         self.DEBT.repay(sb, self.DEBT.under)       # the pool is in hand, but no line is configured
@@ -1059,7 +1061,7 @@ class DedupCases:
         sb.add_node(NODE, 'Write code A', mode='auto', tags=['coding'])
         sb.add_node(NODE2, 'Write code B', mode='auto', tags=['coding'], deps=[NODE])
         sb.add_node(NODE3, 'Write code C', mode='auto', tags=['coding'], deps=[NODE])
-        sb.start_cycle(tags=['coding'])
+        sb.start_cycle(nodes=[NODE, NODE2, NODE3])
         sb.set_policy('cyc', self.DEBT.line, self.DEBT.at)
         sb.advance()['plan']
         self.DEBT.report(sb, NODE, self.DEBT.over)
@@ -1105,7 +1107,7 @@ class DedupCases:
         sb.add_node(NODE2, 'Write code B', mode='auto', tags=['coding'], deps=[NODE])
         sb.add_node('dddddddd-4444-4444-8444-dddddddddddd', 'an old debt pass',
                     status='shelved', tags=[self.DEBT.tag])
-        sb.start_cycle(tags=['coding'])
+        sb.start_cycle(nodes=[NODE, NODE2])
         sb.set_policy('cyc', self.DEBT.line, self.DEBT.at)
         sb.advance()['plan']
         self.DEBT.report(sb, NODE, self.DEBT.over)
@@ -1198,7 +1200,7 @@ class TestTheTwoLinesInOneClose(Base):
         sb = self.make()
         sb.add_node(NODE, 'Write code A', mode='auto', tags=['coding'])
         sb.add_node(NODE2, 'Write code B', mode='auto', tags=['coding'], deps=[NODE])
-        sb.start_cycle(tags=['coding'])
+        sb.start_cycle(nodes=[NODE, NODE2])
         sb.set_policy('cyc', TICKET.line, TICKET.at)
         sb.set_policy('cyc', POOL.line, POOL.at)
         sb.advance()['plan']                                  # the dispatch for NODE
@@ -1332,7 +1334,7 @@ class TestTheTwoLinesInOneClose(Base):
         sb = self.make()
         sb.add_node(NODE, 'Write code A', mode='auto', tags=['coding'])
         sb.add_node(NODE2, 'Write code B', mode='auto', tags=['coding'], deps=[NODE])
-        sb.start_cycle(tags=['coding'])
+        sb.start_cycle(nodes=[NODE, NODE2])
         sb.set_policy('cyc', kept.line, kept.at)
         sb.advance()['plan']                                  # the dispatch for NODE
         POOL.repay(sb, POOL.over)

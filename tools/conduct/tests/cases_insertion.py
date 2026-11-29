@@ -82,9 +82,10 @@ class TestTheInsertionMechanism(Base):
         makes), and what lands is the core's own graph edit.
         """
         sb = self.a_pair()
-        sb.start_cycle(tags=['coding'])
+        sb.create_cycle('cyc')
+        sb.cycle_add('cyc', NODE, NODE2)      # the fill the insertion rides on needs its own work
         sb.set_policy('cyc', 'parallel', 1)
-        sb.advance()['plan']                                  # the dispatch for NODE
+        sb.advance('cyc')['plan']             # the dispatch for NODE
         sb.write_signal('cyc', NODE, 'completed', 'done', {'deliverable': 'x'})
 
         with plugins_dir(sb.root / 'plugins'):

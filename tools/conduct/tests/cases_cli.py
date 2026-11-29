@@ -14,7 +14,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
-from cases_base import Base, NODE, pipeline  # noqa: E402
+from cases_base import Base, NODE, NODE2, pipeline  # noqa: E402
 from harness import (  # noqa: E402
     STATE_MANAGE, WorkerSession, finish_node, patched, run_argv,
     _dag_hook as harness_dag_hook,
@@ -106,8 +106,10 @@ class TestCLIEntryPoints(Base):
         """A question with no visible answer is a dead end: the way on lives in `hint`, so the
         rendering has to print it -- the reader who is not using `--json` is the one who needs it.
 
-        A line holding nothing is idle, and a bare plan says so and names the line: naming it
-        (`--cycle`) is what makes the plan say why it stands still.
+        A line holding nothing with no default-line pointer is asked about, and a bare plan says so
+        and names the line: naming it (`--cycle`) is what makes the plan say why it stands still.
+        (A pointed line answers a bare call by itself -- that is what the pointer is for -- so the
+        pointerless shape is what this ask looks like: an old record, or a hand-cleared one.)
         """
         sb = self.make(cli=True)
         sb.add_node(NODE, 'UI design', mode='auto')
@@ -115,6 +117,9 @@ class TestCLIEntryPoints(Base):
         waiting = finish_node(sb)
         settled = self.cli(sb, 'settle', waiting['node_id'])
         self.assertEqual(settled.returncode, 0, settled.stderr)
+        state = sb.state()
+        state.pop('current', None)
+        sb.rewrite_state(state)
 
         proc = self.cli(sb, 'plan')
 
@@ -166,26 +171,28 @@ class TestCLIEntryPoints(Base):
         after = self.cli(sb, 'cycle', 'show', 'cyc', NODE)
         self.assertIn('signal: completed', after.stdout)
 
-    def test_the_line_readings_carry_the_tag_scope(self):
-        """`cycle list` / `cycle current` print each line's tags beside its derived state.
+    def test_the_line_readings_carry_the_kind_and_the_state(self):
+        """`cycle list` / `cycle current` print each line's kind beside its derived state.
 
-        Which nodes a line can pick is the one fact a human needs before clearing the gate it waits
-        at, and both readings must answer it -- especially for a waiting line, which is exactly the
-        one a handoff decision is about. The state word is derived (`running` / `waiting`), never
-        stored: the same line reads `running` in its hand and `waiting` behind its gate.
+        Which work a line carries is the one fact a human needs before deciding who takes the next
+        node, and both readings must answer it -- especially for a waiting line, which is exactly
+        the one a handoff decision is about. The state word is derived (`running` / `waiting` /
+        `paused` / `archived` / `idle`), never stored: the same line reads `running` in its hand and
+        `waiting` behind its gate.
         """
         sb = self.make(cli=True)
-        sb.add_node(NODE, 'UI design', mode='checkpoint', tags=['coding'])
-        sb.start_cycle(tags='coding,art')
+        sb.add_node(NODE, 'UI design', mode='checkpoint')
+        sb.add_node(NODE2, 'carry on', mode='auto', deps=[NODE])
+        sb.start_cycle(nodes=[NODE, NODE2], kind='art')
 
         listed = self.cli(sb, 'cycle', 'list')
         self.assertEqual(listed.returncode, 0, listed.stderr)
-        self.assertIn('coding,art', listed.stdout)
+        self.assertIn('art', listed.stdout)
         self.assertIn('running', listed.stdout)
 
         current = self.cli(sb, 'cycle', 'current')
         self.assertIn('[running]', current.stdout)
-        self.assertIn('tags: coding,art', current.stdout)
+        self.assertIn('kind: art', current.stdout)
 
         waiting = finish_node(sb)
         settled = self.cli(sb, 'settle', waiting['node_id'])
@@ -193,8 +200,8 @@ class TestCLIEntryPoints(Base):
 
         held_back = self.cli(sb, 'cycle', 'current')
         self.assertIn('[waiting]', held_back.stdout)
-        self.assertIn('tags: coding,art', held_back.stdout,
-                      'a waiting line is exactly the one whose scope a human must read')
+        self.assertIn('kind: art', held_back.stdout,
+                      'a waiting line is exactly the one whose kind a human must read')
         listed_again = self.cli(sb, 'cycle', 'list')
         self.assertIn('waiting', listed_again.stdout)
 

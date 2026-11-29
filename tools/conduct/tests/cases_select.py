@@ -1,8 +1,9 @@
-"""Which node a line picks: where the line starts, the filter set it reads, and the weight.
+"""Which node a line picks: where the line starts, the subgraph it picks inside, and the weight.
 
-The whole `cycle start` / `cycle select` area: how the start is fixed, how far the filter set
+The whole `cycle start` / pick area: how the start is fixed, how far the line's own subgraph
 reaches, how the weight is combined -- all of it is read at the pick. The closing end (how one node
-counts as done, how it is closed out) lives in `cases_node.py` in this same directory.
+counts as done, how it is closed out) lives in `cases_node.py` in this same directory; the line's
+life cycle (start / add / pause / archive, and the gates around them) lives in `cases_subgraph.py`.
 
     python -m unittest conduct.tests.cases_select        # this file on its own
 """
@@ -38,7 +39,7 @@ def _state_cycles_module():
 
 
 # ═══════════════════════════════════════════════════════════════════════════════
-#  The start, the filter set, the weight: what the pick reads
+#  The start, the line's own subgraph, the weight: what the pick reads
 # ═══════════════════════════════════════════════════════════════════════════════
 
 class TestStartCycle(Base):
@@ -50,119 +51,108 @@ class TestStartCycle(Base):
         self.assertEqual(sb.current_node(), NODE)
         self.assertNotIn('status', sb.cycle(),
                          'a line is running while it holds a node; the record keeps no status word')
+        self.assertEqual(sb.cycle()['nodes'], [NODE],
+                         'the opening subgraph is exactly what --nodes named')
 
-    def test_start_cycle_refuses_an_empty_graph(self):
+    def test_start_cycle_refuses_when_nothing_named_is_ready(self):
+        """A start that cannot pin one ready node refuses, and no line stands: coloring and pinning
+        and creating are one write, so a launcher never inherits a half-opened line."""
         sb = self.make()
-        proc = sb.start_cycle(check=False)
+        sb.add_node(NODE, 'blocked on a dependency', mode='auto', deps=[NODE2])
+        sb.add_node(NODE2, 'the blocker, itself blocked', status='shelved')
+        proc = sb.start_cycle(nodes=[NODE, NODE2], check=False)
 
         self.assertNotEqual(proc.returncode, 0)
-        self.assertIn('ready', proc.stderr)
+        self.assertIn('none of its opening nodes is ready', proc.stderr)
+        self.assertIn(NODE[:8], proc.stderr)
         self.assertEqual((sb.state() or {'cycles': []})['cycles'], [])
 
-    def test_a_cycle_with_no_node_in_hand_takes_the_top_ready_row(self):
-        """Several ready rows do not stop the line: the ranking decides alone at every close
-        (`pick_node` takes the top row), and the line's first pick takes the same row. Naming one is
-        a human's move (`--node`, `cycle hold`), not a question asked here. A created line holds no
-        node, so a bare reading cannot tell which line is asking -- the case names it."""
+    def test_a_created_line_picks_inside_its_subgraph(self):
+        """The two-step (`cycle create`, then `cycle add`) leaves the same line a start would: the
+        line picks the ranking's head INSIDE its own subgraph, and naming more than one node is a
+        human's move (`--node`, `hold`), not a question asked here."""
         sb = self.make()
         sb.add_node(NODE, 'UI design', mode='auto')
         sb.add_node(NODE2, 'another line', mode='auto')
         sb.create_cycle(cycle_id='cyc')
+        sb.cycle_add('cyc', NODE, NODE2)
 
+        self.assertEqual(sorted(sb.cycle()['nodes']), sorted([NODE, NODE2]))
         action = sb.plan('cyc')
         self.assertEqual(action['action'], 'open_node')
         self.assertEqual(action['node_id'], NODE)
 
 
-# ── the selection layer and tag filtering (cases_tags / cases_weight were merged in) ────────────
+# ── the selection layer: what the line's own subgraph does at the pick ──────────
 
-class TestNodeTags(Base):
-    """A node tag + cycle split: which nodes a cycle picks its people from.
+class TestSubgraphScope(Base):
+    """A line's `nodes` set is the one range it picks inside.
 
-    There is one criterion -- a node carries no tag, or its tag intersects the cycle's filter set,
-    and it is in this line's range. The filter falls only on the "pick the next node" step: a node
-    already running runs to the end, and the DAG's dependencies do not change one character
-    (blocking only affects who is picked: it moves no status, marks nothing failed, touches no
-    dependency edge). When this line cannot pick and another line has someone ready, it stops and
-    hands "should the other line start" back to a human.
-
-    With no filter set (a cycle carrying no tags) these cases must not change the pick at all -- the
-    whole suite guards that, and `test_an_untagged_cycle_picks_what_it_always_picked` pins it once
-    more. That shape now has only one entry left, the records already on disk: `cycle start` /
-    `cycle create` always demand `--tags` for a new call.
+    There is one criterion -- a node outside the subgraph is never picked, whatever its readiness;
+    coloring is the one path to scheduling, so an uncolored node waits for a line to take it in.
+    The scope falls only on the "pick the next node" step: a node already running runs to the end,
+    and the DAG's dependencies do not change one character (scoping only affects who is picked: it
+    moves no status, marks nothing failed, touches no dependency edge).
     """
 
-    K = 'dddddddd-4444-4444-8444-dddddddddddd'          # coding
-    W = 'eeeeeeee-5555-4555-8555-eeeeeeeeeeee'          # writing
-    P = 'ffffffff-6666-4666-8666-ffffffffffff'          # no tag
+    K = 'dddddddd-4444-4444-8444-dddddddddddd'          # this line's work
+    W = 'eeeeeeee-5555-4555-8555-eeeeeeeeeeee'          # work nobody colored in
 
     def code_and_words(self, cli=False):
-        """One coding job + one writing job, both `auto` (otherwise the stop rule fires first and
-        the tag never comes up).
+        """This line's job (`K`) and an uncolored job (`W`), both `auto` (otherwise the stop rule
+        fires first and the scope never comes up).
 
         `W` depends on `K`, so `K` is the one that matters most in the graph: who a line picks first
         follows the DAG ranking, and this fixes it here.
         """
         sb = self.make(cli=cli)
-        sb.add_node(self.K, 'Write code', mode='auto', tags=['coding'])
-        sb.add_node(self.W, 'Write copy', mode='auto', tags=['writing'], deps=[self.K])
+        sb.add_node(self.K, 'Write code', mode='auto')
+        sb.add_node(self.W, 'Write copy', mode='auto', deps=[self.K])
         return sb
 
-    # ── criterion table, first row: the filter set has a ready node -> take the DAG's top row ────
+    # ── criterion, first row: the subgraph only drops rows from the DAG ranking ────
 
-    def test_the_filter_set_only_drops_rows_from_the_dag_ranking(self):
-        """The filter set only deletes rows; the ranking is still the one implementation in
-        `dag-manage`.
+    def test_the_subgraph_only_drops_rows_from_the_dag_ranking(self):
+        """The scope only deletes rows; the ranking is still the one implementation in `dag-manage`,
+        computed over the whole graph.
 
-        The graph's top row carries `writing`, and this line's filter set is `coding` -- **that** is
-        the row deleted, and the one picked is the filter set's own top row. If conduct_pipeline grew
+        The graph's top row (`W`) is uncolored, and this line's subgraph names `K` -- **that** is
+        the row deleted, and the one picked is the subgraph's own top row. If conduct_pipeline grew
         a second priority rule, this assertion would pick another node (the ranking is allowed one
         implementation, the rule `ranked_ready_nodes` has always kept).
         """
         sb = self.make()
-        sb.add_node(self.W, 'Write copy', mode='auto', tags=['writing'])
+        sb.add_node(self.W, 'Write copy', mode='auto')
         sb.add_node('aaaa1111-6666-4666-8666-ffffffffffff', "the copy's follow-up", mode='auto',
                     deps=[self.W])              # make W the one that matters most (someone waits on it)
-        sb.add_node(self.K, 'Write code', mode='auto', tags=['coding'])
-        sb.add_node(self.P, 'the untagged job', mode='auto')
+        sb.add_node(self.K, 'Write code', mode='auto')
 
-        sb.start_cycle(tags=['coding'])
-        self.assertEqual(sb.current_node(), self.K)
-        self.assertEqual(sb.cycle()['tags'], ['coding'])
-
-    def test_an_untagged_node_stays_in_every_filter_set(self):
-        """A node with no tag stays in range under any filter set.
-
-        The conservative direction: letting one through runs one extra node, while blocking wrongly
-        leaves a line's work with nobody to do it forever. So this line's filter set is `art` (no
-        node in the graph carries `art`), and the one picked is still the untagged node.
-        """
-        sb = self.make()
-        sb.add_node(self.K, 'Write code', mode='auto', tags=['coding'])
-        plain = sb.add_node(self.P, 'the untagged job', mode='auto')
-        sb.start_cycle(tags=['art'])
-
-        self.assertEqual(sb.current_node(), plain)
-        # `exclude` is the node this step's own cycle is holding: it belongs to the caller, and
-        # every other row is still judged by the filter set alone.
-        self.assertEqual([n['id'] for n in pipeline.ranked_ready_nodes(sb.root, tags=['art'],
-                                                                   exclude=plain)],
-                         [])
-        self.assertEqual([n['id'] for n in pipeline.tag_blocked_ready_nodes(sb.root, ['art'])],
+        # the unscoped ranking reads the whole graph; the scope is the caller's own deletion, and
+        # neither re-ranks the other
+        self.assertEqual([n['id'] for n in pipeline.ranked_ready_nodes(sb.root)][:1], [self.W])
+        self.assertEqual([n['id'] for n in pipeline.ranked_ready_nodes(sb.root, scope=[self.K])],
                          [self.K])
 
-    # ── criterion table, second row: none for this line, some for another -> stop and say it ─────
+        sb.start_cycle(nodes=[self.K])
+        self.assertEqual(sb.current_node(), self.K)
+        self.assertEqual(sb.cycle()['nodes'], [self.K])
 
-    def test_a_cross_line_stop_names_the_nodes_and_the_command(self):
-        """When another line has someone ready it stops and the reason names them: which nodes are
-        ready, which tags block them, the whole command that opens the other line.
+    # ── criterion, second row: nothing ready in the subgraph -> stop, and say which case ────
+
+    def test_an_empty_hand_says_whether_the_subgraph_waits_on_dependencies(self):
+        """When the subgraph holds unfinished nodes whose dependencies have not delivered, the stop
+        names them: waiting on dependencies is one of the three honest reasons, and it is not "the
+        graph has no ready node left".
 
         This reason is read to the user as it stands, so one person reading it has to know what to
-        type next. The reason it stops here is to hand the choice back to a human: this line's work
-        is done, and whether another line starts, and when, is his to say.
+        do next: deliver the blockers (on this line or another) and the line picks again.
         """
-        sb = self.code_and_words()
-        sb.start_cycle(tags=['coding'])
+        sb = self.make()
+        blocker = 'ffffffff-6666-4666-8666-ffffffffffff'
+        sb.add_node(self.K, 'Write code', mode='auto')
+        sb.add_node(blocker, 'the blocker, nobody\'s yet', mode='auto')
+        sb.add_node(self.W, 'Write copy', mode='auto', deps=[self.K, blocker])
+        sb.start_cycle(nodes=[self.K, self.W])
         node = sb.current_node()
         self.assertEqual(node, self.K)
 
@@ -171,220 +161,127 @@ class TestNodeTags(Base):
 
         self.assertEqual(closed['action'], 'settle')
         reason = closed['note']
-        self.assertIn('Write copy', reason)                 # which node is ready
-        self.assertIn(self.W, reason)
-        self.assertIn('writing', reason)                    # blocked by which tag
-        self.assertIn('cycle start', reason)                # how the other line is opened
-        self.assertIn('--tags writing', reason)
-        self.assertNotIn('--launch-mode', reason, 'the deleted lever is back in the suggested command')
+        self.assertIn(self.W[:8], reason)                   # the node still waiting
+        self.assertIn('waiting on their dependencies', reason)
         self.assertNotIn('the graph has no ready node left', reason)
 
-        # Being blocked is not the same as an unmet dependency: no node status, no dependency edge
-        # and not one shelved node moved.
+        # Waiting is not the same as an unmet dependency in the graph's own bookkeeping: no node
+        # status, no dependency edge and not one shelved node moved.
         self.assertEqual(sb.dag_status(self.W), 'todo')
-        self.assertEqual(sb.node(self.W)['dependencies'], [self.K])
+        self.assertEqual(sb.node(self.W)['dependencies'], [self.K, blocker])
         # Stopping writes nothing: the stop is a reading, and this line's record carries no word
-        # about it. The line holds no node and no gate stands, so it reads idle -- and the way
-        # onto it is a line of its own, the command the reason gives.
+        # about it. The line holds no node and no gate stands -- and the subgraph still has
+        # unfinished work -- so the derived reading is idle.
         self.assertNotIn('status', sb.cycle())
         self.assertEqual('idle', pipeline.cycle_derived_state(sb.cycle(), sb.dag()['nodes']))
-        # The way onto that other line, the command the reason gives, typed for real: a second line
-        # is legal now, so the call has to just work. `check=True` means a refusal raises right
-        # there, so the assertions below holding means this one passed.
-        sb.start_cycle('other', title='another line', tags=['writing'])
-        self.assertEqual(sb.cycle('other')['tags'], ['writing'])
-        self.assertEqual(sb.current_node('other'), self.W,
-                         'the new line pinned the node its own filter set ranks first')
         self.assertEqual(waiting['node_id'], node)
 
-    def test_the_second_pick_path_says_the_same_thing(self):
-        """The filter only deletes rows: after a settle, the same state read through the two entries
-        gives the same filtered result.
-
-        This line recognizes only `coding` from start to finish (the untagged job is in range too, so
-        it is picked first); after the settle one node tagged `coding` is still on disk -- in range
-        and still ready, and that is the one the next advance has to claim.
-        """
+    def test_an_empty_subgraph_reads_as_nothing_of_its_own_to_pick(self):
+        """A line that owns nothing stops with the plain reason: the uncolored work on the graph is
+        real, but it is nobody's to run -- `unassigned` reads as "waiting for a line to take it
+        in", and no background collector line exists."""
         sb = self.make()
-        sb.add_node(self.K, 'Write code', mode='auto', tags=['coding'])
-        sb.add_node(self.P, 'the untagged job', mode='auto')
-        for i in range(3):
-            sb.add_node('aaaa000%d-6666-4666-8666-ffffffffffff' % i, f'the {i}th waiting on it',
-                        mode='auto', deps=[self.P])
-        pinned = sb.start_cycle(tags=['coding'], check=False)
+        sb.add_node(self.W, 'Write copy', mode='auto')
+        sb.create_cycle('cyc')
 
-        self.assertEqual(pinned.returncode, 0, pinned.stderr)
-        self.assertEqual(sb.current_node(), self.P, 'the untagged job is the one that matters most')
-        sb.write_signal('cyc', self.P, 'completed', 'done')
-        sb.settle(self.P)
+        action = sb.plan('cyc')
 
-        # the second entry reads the same graph and the same filter: the settle recorded the step
-        # and claimed nothing, so the next advance is where the freed slot is filled. Which node that
-        # is comes from the one ranking both entries share -- read here through the pipeline's own
-        # reading, so the case pins "the two agree" without restating the scores. The line holds no
-        # node now, so a bare call cannot tell which line is asking: the advance names it.
-        self.assertIsNone(sb.current_node(), 'the settle claims nothing')
-        top = [n['id'] for n in pipeline.ranked_ready_nodes(sb.root, limit=1, tags=['coding'])]
-        claimed = sb.advance('cyc')['pinned']
-        self.assertEqual(claimed, top, 'the advance claims the head of the ranking the plan reads')
-        self.assertEqual([n['id'] for n in pipeline.tag_blocked_ready_nodes(sb.root, ['coding'])], [])
-        self.assertEqual(sb.dag_status(self.P), 'completed')
-        self.assertEqual(sb.dag_status(self.K), 'todo', 'being picked is not being run')
+        self.assertEqual(action['action'], 'stop_pipeline')
+        self.assertEqual('the DAG has no ready node left', action['reason'])
+        self.assertEqual(sb.dag_status(self.W), 'todo',
+                         'uncolored work is not shelved, not blocked -- it is just not owned')
 
-    def test_nothing_ready_anywhere_keeps_the_old_sentence(self):
-        """With no filter set blocking anyone, the stop still says "the graph has no ready node
-        left"."""
+    def test_a_running_node_is_never_interrupted_by_the_subgraph(self):
+        """The scope is read only at the pick: this line's node already in hand runs to the end,
+        whatever the record says it owns."""
         sb = self.make()
         sb.add_node(self.K, 'Write code', mode='auto')
-        sb.create_cycle(cycle_id='cyc')
-        sb.hold(self.K)
-        sb.write_signal('cyc', self.K, 'completed', 'done')
-        action = sb.settle(self.K)
-
-        self.assertEqual(action['action'], 'settle')
-        self.assertIn('the graph has no ready node left', action['note'])
-        self.assertNotIn('tag', action['note'])
-        # The stop itself is written nowhere: the line holds no node and no gate stands behind it,
-        # so the derived reading is idle.
-        self.assertNotIn('status', sb.cycle())
-        self.assertEqual('idle', pipeline.cycle_derived_state(sb.cycle(), sb.dag()['nodes']))
-
-    def test_an_untagged_cycle_picks_what_it_always_picked(self):
-        """An empty filter set makes a cycle byte-for-byte what it was before this plugin: the
-        whole graph is in range.
-
-        This branch now has only one entry -- **the records already on disk**: `cycle start` /
-        `cycle create` always demand `--tags` for a new call, so here the tagless line is written to
-        disk in the old record's shape and then driven as usual. The empty set is not dead code: an
-        old cycle pulled down on a machine looks like this, and its effect on the pick must still be
-        zero.
-        """
-        sb = self.make()
-        sb.add_node(self.W, 'Write copy', mode='auto', tags=['writing'])
-        sb.add_node(self.K, 'Write code', mode='auto', tags=['coding'])
-        sb.start_cycle(tags=['coding'])
-        # The old record's shape: this line carries no tags (the key does not appear at all, it is
-        # not an empty list) and is pinned on W right now. In an old record, whoever is pinned is
-        # it, regardless of any tag it carries.
-        state = sb.state()
-        state['cycles'][0].pop('tags', None)
-        state['cycles'][0]['holding'] = [{'id': self.W, 'since': '2026-10-01T00:00:00Z'}]
-        sb.rewrite_state(state)
-
-        self.assertNotIn('tags', sb.cycle(), 'the fixture wrote the key back')
-        self.assertEqual(sb.current_node(), self.W)
-        self.assertEqual([n['id'] for n in pipeline.tag_blocked_ready_nodes(sb.root, None)], [])
-        # With a filter set both rows would still be in range here (neither is in the other's set),
-        # and with none, the whole graph is: the only row out of reach is the one already in hand.
-        self.assertEqual({n['id'] for n in pipeline.ranked_ready_nodes(sb.root, tags=None)},
-                         {self.K})
-
-    def test_a_running_node_is_never_interrupted_by_the_filter_set(self):
-        """The filter is read only at the pick: this line's node already in hand runs to the end,
-        whatever tag it carries."""
-        sb = self.make()
-        sb.add_node(self.K, 'Write code', mode='auto', tags=['coding'])
-        sb.start_cycle(tags=['coding'])
+        sb.start_cycle(nodes=[self.K])
         self.assertEqual(sb.current_node(), self.K)
 
-        # widening or narrowing the filter set must not move the node already in hand
-        sb.rewrite_cycle(tags=['writing'])
+        # narrowing the subgraph must not move the node already in hand
+        sb.rewrite_cycle(nodes=[])
         self.assertEqual(sb.current_node(), self.K)
         self.assertEqual(sb.plan()['node_id'], self.K)
 
-    def test_a_named_node_outside_the_filter_set_runs(self):
-        """A name the owner typed by hand reaches past the filter set: `hold` claims the node the
-        close's ranking would never have picked, and the next advance opens its session.
+    def test_a_named_node_beyond_the_subgraph_runs(self):
+        """A name the owner typed by hand reaches past the subgraph: `hold` colors AND claims in one
+        write, so the node the ranking would never have picked becomes this line's own work.
 
-        Who runs next is the line's own hand, so a filter set can only shape what the RANKING
+        Who runs next is the line's own hand, so the subgraph can only shape what the RANKING
         takes -- a node somebody names in full is work they put on the line themselves.
         """
         sb = self.code_and_words()
-        sb.start_cycle(tags=['coding'])
+        sb.start_cycle(nodes=[self.K])
         sb.hold(self.W)
 
+        self.assertEqual(sorted(sb.cycle()['nodes']), sorted([self.K, self.W]),
+                         'the claim colored the node in: it is this line\'s work now')
         self.assertIsNotNone(sb.current_node())
         dispatched = sb.advance()['plan']
         self.assertEqual(dispatched['action'], 'dispatch')
         self.assertIn(self.W, [cell['node_id'] for cell in dispatched['nodes']],
                       'the claimed node is one of the cells this advance opens')
 
-    def test_the_cycle_keeps_its_filter_set_for_every_later_step(self):
-        """The filter set belongs to **this line** and travels with it to the last step: every later
-        slot picks by it."""
+    def test_the_subgraph_travels_with_the_line_for_every_later_step(self):
+        """The subgraph belongs to **this line** and travels with it to the last step: every later
+        slot picks by it, and a fully delivered subgraph with an empty hand reads as archived."""
         sb = self.make()
-        a = sb.add_node(self.K, 'Write code A', mode='auto', tags=['coding'])
-        b = sb.add_node('aaaa2222-6666-4666-8666-ffffffffffff', 'Write code B', mode='auto',
-                        tags=['coding'])
-        sb.add_node(self.W, 'Write copy', mode='auto', tags=['writing'])
-        sb.start_cycle(tags=['coding'])
+        a = sb.add_node(self.K, 'Write code A', mode='auto')
+        b = sb.add_node('aaaa2222-6666-4666-8666-ffffffffffff', 'Write code B', mode='auto')
+        sb.add_node(self.W, 'Write copy', mode='auto')
+        sb.start_cycle(nodes=[a, b])
         terminal, driver = self.run_to_stop(sb)
 
         picked = [node for node, _ in driver.dispatched]
         self.assertEqual(picked, [a, b])
         # The walk ends at the plan's stop: the settle that closed `b` left the line with no node
-        # in hand, and the next reading says stop -- naming the line whose nodes are ready and the
-        # command that opens it. A stop writes nothing: no status, no gate, just the note.
+        # in hand and a fully delivered subgraph -- a milestone, derived and stored nowhere. The
+        # uncolored work stays on the graph untouched.
         self.assertEqual(terminal['action'], 'stop_pipeline')
-        self.assertIn(self.W, terminal['reason'])
+        self.assertIn('archived', terminal['reason'])
         self.assertNotIn('status', sb.cycle())
-        self.assertEqual(sb.cycle()['tags'], ['coding'])
-        self.assertEqual('idle', pipeline.cycle_derived_state(sb.cycle(), sb.dag()['nodes']))
+        self.assertEqual(sorted(sb.cycle()['nodes']), sorted([a, b]))
+        self.assertEqual(sb.dag_status(self.W), 'todo')
+        self.assertEqual('archived', pipeline.cycle_derived_state(sb.cycle(), sb.dag()['nodes']))
 
-    def test_start_cycle_tags_reach_the_pick_and_the_record(self):
-        """`--tags` has to reach the pick and stay in the cycle record.
+    def test_start_nodes_reach_the_pick_and_the_record(self):
+        """`--nodes` has to reach the pick and stay in the cycle record.
 
-        The pick happens before the cycle is built, so landing the filter set only in the record
-        would be too late: the first step would pick another line's node, and every later slot would
-        inherit a line whose first node came from nowhere.
-        """
+        The pick happens before the line is built, so landing the subgraph only in the record would
+        be too late: the first step would pin another line's node. Both faces come from one write:
+        the record's `nodes` cell and the pins are the same call."""
         sb = self.make(cli=True)
-        sb.add_node(self.W, 'Write copy', mode='auto', tags=['writing'])
-        sb.add_node(self.K, 'Write code', mode='auto', tags=['coding'])
+        sb.add_node(self.W, 'Write copy', mode='auto')
+        sb.add_node(self.K, 'Write code', mode='auto')
 
-        sb.start_cycle(tags=['coding'])
+        sb.start_cycle(nodes=[self.K])
 
         self.assertEqual(sb.current_node(), self.K)
-        self.assertEqual(sb.cycle()['tags'], ['coding'])
+        self.assertEqual(sb.cycle()['nodes'], [self.K])
 
-    def test_start_cycle_refuses_when_the_filter_set_matches_nothing(self):
-        """When the filter set holds no ready node at all, the refusal has to say plainly "there is
-        work in the graph, it is just not this line's to pick"."""
+    def test_start_refuses_when_the_graph_has_nothing_ready_at_all(self):
+        """When no named node is ready (nothing on the graph is), the refusal says plainly that the
+        line has no opening to pin, and nothing is created."""
         sb = self.make(cli=True)
-        sb.add_node(self.W, 'Write copy', mode='auto', tags=['writing'])
-        sb.add_node(self.K, 'Write code', mode='auto', tags=['coding'])
+        sb.add_node(self.W, 'blocked', mode='auto', deps=[self.K])
+        sb.add_node(self.K, 'the blocker, itself blocked', status='shelved')
 
-        proc = sb._tool('cycle', 'start', 'img', '--tags', 'art', check=False, cli=True)
+        proc = sb.start_cycle(nodes=[self.W, self.K], check=False)
 
         self.assertNotEqual(proc.returncode, 0)
-        self.assertIn('art', proc.stderr)
-        self.assertIn(self.W, proc.stderr)
-        self.assertIn(self.K, proc.stderr)
+        self.assertIn('none of its opening nodes is ready', proc.stderr)
         self.assertEqual((sb.state() or {'cycles': []})['cycles'], [])
 
-    def test_create_cycle_keeps_a_lone_tag_whole(self):
-        """`cycle create --tags art` records `['art']`.
-
-        Splitting the string by character would give `['a','r','t']`: the filter set would then hold
-        the three words `a`, `r` and `t`, no node in the graph matches, and the record would not show
-        it -- this line picks nothing, for a reason written where nobody can see it. Both record
-        entries (`cycle create` and `cycle start`) have to land on the same list.
-        """
-        sb = self.make()
-        sb.add_node(self.W, 'Write copy', mode='auto', tags=['writing'])
-
-        sb._tool('cycle', 'create', 'img', '--tags', 'art', cli=True)
-
-        self.assertEqual(sb.cycle('img')['tags'], ['art'])
-
-    # ── tagging nodes in the graph: dag-manage's half ─────────────────────────────────────────────
+    # ── tagging nodes in the graph: dag-manage's half ─────────────────────────────
 
     def test_dag_manage_writes_reads_and_clears_node_tags(self):
         """`add --tags` / `update --tags` / `update --clear-tags` / `list --tags`, all through the
         real CLI.
 
         A tag outside the vocabulary is taken with one warning line -- the vocabulary is laid out in
-        front of a human to look at, and the engine takes anything.
+        front of a human to look at, and the engine takes anything. (Node tags are graph-side data:
+        the pick no longer reads them, but the graph tool's own filter view still answers by them.)
         """
         sb = self.make()
 
@@ -421,11 +318,11 @@ class TestNodeTags(Base):
         self.assertEqual({n['id'] for n in after}, {plain, words})
 
     def test_a_tag_filter_never_touches_the_graph(self):
-        """Filtering is about "who is picked": `list --tags` moves no status, changes no dependency
+        """Filtering is about "who is listed": `list --tags` moves no status, changes no dependency
         and writes no node off.
 
-        Blocking a node = this slot does not pick it. It stays `todo`, stays ready, and its
-        dependency edges are untouched.
+        The graph tool's filter view is a browsing lens; who RUNS a node is the line's subgraph, a
+        different record on a different side.
         """
         sb = self.make()
         run_dag(sb.root, 'add', 'Write code', '--tags', 'coding')
@@ -433,22 +330,6 @@ class TestNodeTags(Base):
         before = sb.dag()
         run_dag(sb.root, 'list', '--tags', 'coding', '--ready', '-n', '0')
         self.assertEqual(sb.dag(), before)
-
-    def test_both_tools_spell_the_tag_vocabulary_the_same_way(self):
-        """The vocabulary is one agreement, laid out in two places: dag-manage (nodes) and
-        state-manage (a cycle's range).
-
-        If the two grew their own words, you would get "a node says `coding`, the filter set says
-        `code`" -- a graph that looks fine, with a line's work quietly never picked. So these three
-        words are compared by this one case: the constants each tool loads are compared by value, not
-        anchored to how the source spells them (a rename or a line break must not raise a false
-        alarm).
-        """
-        dag_mod = _fresh_module('dag_manage_for_vocab', DAG_MANAGE)
-        cycles_mod = _state_cycles_module()
-
-        self.assertEqual(dag_mod.VALID_TAGS, ('writing', 'coding', 'art'))
-        self.assertEqual(dag_mod.VALID_TAGS, cycles_mod.VALID_TAGS)
 
     def test_the_borrowed_cycle_policy_tables_read_the_same_by_value(self):
         """impl borrows the one source in `state/cycles.py`, and the two packages each load the same
@@ -490,14 +371,19 @@ class TestCycleSelection(Base):
         self.assertEqual(action['requested'], 'nope')
 
     def test_two_running_cycles_asks(self):
-        """The planner asks about two running cycles -- two lines each holding a node. `cycle
-        create` no longer refuses a second line, so the state arises by a plain `cycle start` on a
-        graph with two ready nodes, and `ask_user` is the answer: an unattended run cannot pick."""
+        """The planner asks about two running cycles -- two lines each holding a node, and no
+        pointer written (starts by two different names race for it; the last one wins, so the
+        fixture clears the pointer to make the ambiguity real). `cycle create` no longer refuses a
+        second line, so the state arises by a plain `cycle start` on a graph with two ready nodes,
+        and `ask_user` is the answer: an unattended run cannot pick."""
         sb = self.make()
         sb.add_node(NODE, 'UI design', mode='auto')
         sb.add_node(NODE2, 'another line', mode='auto')
-        sb.start_cycle('one')
-        sb.start_cycle('two')
+        sb.start_cycle('one', nodes=[NODE])
+        sb.start_cycle('two', nodes=[NODE2])
+        state = sb.state()
+        state.pop('current', None)                # forge the no-pointer shape back
+        sb.rewrite_state(state)
 
         self.assertEqual([NODE, NODE2], sorted([sb.current_node('one'), sb.current_node('two')]),
                          'the fixture needs both lines holding a node')
@@ -505,21 +391,31 @@ class TestCycleSelection(Base):
         self.assertEqual(action['action'], 'ask_user')
         self.assertEqual(sorted(action['candidates']), ['one', 'two'])
 
-    def test_an_idle_line_is_asked_about_not_silently_driven(self):
-        """A line that holds no node is not driven by a bare call: the plan cannot say why it is
-        idle (a stop gate standing, or nothing ready), so it names the line and the flag, and
-        drives nothing."""
+    def test_the_pointer_answers_a_bare_call(self):
+        """`cycle start` writes the default-line pointer, and a bare call lands on the pointed line
+        even with an empty hand: the pointer is what makes the default explicit. A pointed line
+        whose subgraph is fully delivered reads as archived, and says so with the way back in the
+        sentence; take the pointer away and the same state is asked about instead."""
         sb = self.make()
         sb.add_node(NODE, 'UI design', mode='auto')
         sb.start_cycle()
         sb.write_signal('cyc', NODE, 'completed', 'done')
         sb.settle(NODE)
-        self.assertEqual('idle', pipeline.cycle_derived_state(sb.cycle(), sb.dag()['nodes']))
+        self.assertNotIn('status', sb.cycle())
 
-        action = sb.plan()
-        self.assertEqual(action['action'], 'ask_user')
-        self.assertIn('no cycle is running', action['question'])
-        self.assertIn('sw advance --cycle cyc', action['hint'])
+        bare = sb.plan()
+        self.assertEqual('stop_pipeline', bare['action'],
+                         'the pointed line answers a bare call, and says why it stands still')
+        self.assertIn('archived', bare['reason'])
+        self.assertIn('cycle add cyc', bare['reason'])
+
+        state = sb.state()
+        state.pop('current', None)                # forge the pointerless shape back
+        sb.rewrite_state(state)
+        asked = sb.plan()
+        self.assertEqual('ask_user', asked['action'])
+        self.assertIn('no cycle is running', asked['question'])
+        self.assertIn('sw advance --cycle cyc', asked['hint'])
         self.assertIsNone(sb.current_node(), 'the bare call picked nothing')
 
 

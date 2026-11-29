@@ -117,15 +117,14 @@ def metrics(decl: dict) -> list:
     return out
 
 
-def _is_coding(cycle: dict) -> bool:
-    """Only a line about code is judged: this metric is code-branch debt."""
-    tags = [t for t in (cycle.get('tags') or []) if isinstance(t, str)]
-    return 'coding' in tags
+def _is_code_line(cycle: dict) -> bool:
+    """Only a line about code is judged: this metric is code-branch debt.
 
-
-def _line_tags(cycle: dict) -> list:
-    """The filter set of the line that asked for this insertion, read as it is written."""
-    return [t for t in (cycle.get('tags') or []) if isinstance(t, str)]
+    The line's own word is its `kind` (`sw cycle create --kind`, the knob the settings chain
+    carries): the default `code` is the absent key, so a line that never declared reads as a code
+    line -- the tolerance is the same on every reader of that cell.
+    """
+    return (cycle.get('kind') or 'code') == 'code'
 
 
 # ── the judgement ────────────────────────────────────────────────────────────
@@ -156,7 +155,7 @@ def offer(ctx):
     if not decl:
         return None
     cycle = ctx.cycle or {}
-    if not _is_coding(cycle):
+    if not _is_code_line(cycle):
         return None
     declared = metrics(decl)
     if not declared:
@@ -217,7 +216,10 @@ def _offer(ctx, cycle: dict, hit: dict) -> dict:
             f'`sw advance --cycle {cycle.get("id")} --json`.')
     return {
         'title': hit['title'],
-        'tags': [hit['tag'], *_line_tags(cycle)],
+        # The dedupe tag is the only tag the node carries: which line runs it is the coloring's
+        # answer (the core colors every landed insertion into the asking line's subgraph), not a
+        # word on the node.
+        'tags': [hit['tag']],
         'spec_of': hit['spec_of'],
         'why': f'{hit["reading"]} = {reading} (line {line})',
         'note': note,

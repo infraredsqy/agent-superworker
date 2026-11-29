@@ -257,14 +257,40 @@ def _record_path(project: str | None, *parts: str) -> Path:
 
 # ── State.json ───────────────────────────────────────────────────────────────
 
-def _read_state(project: str | None = None) -> dict:
-    """This project's cycle book, or an empty one (`state.json` being absent is normal)."""
-    data = _read_json(_record_path(project, 'state.json'), 'state.json')
+def _normalize_state(data, *, refuse: bool):
+    """The one reading of state.json's shape, for the whole tree: the whole document comes back,
+    and its `cycles` table is normalized in place.
+
+    A missing or non-list `cycles` is an empty table, and entries that are not line records are
+    dropped -- those cells cannot be read as lines, and the read side keeps that kind of silence
+    everywhere else (an old record's retired `tags` / `status` keys ride along untouched: unknown
+    keys are skipped, never migrated, never refused). One shape is refused rather than normalized:
+    a document whose top level is not a JSON object is not a record at all. Reading it as an empty
+    table would hand every reader "nothing is held" from a document that says nothing of the kind
+    -- and a reader that acts on that would write into it. `refuse=True` is the CLI face (one
+    message, exit 1); `refuse=False` raises, for a reader whose own caller catches and reports.
+    """
     if data is None:
         return {'cycles': []}
-    if 'cycles' not in data:
+    if not isinstance(data, dict):
+        sentence = ('state.json is not an object with a cycles list; '
+                    'refusing to read it as a record')
+        if refuse:
+            print(f'Error: {sentence}', file=sys.stderr)
+            sys.exit(1)
+        raise ValueError(sentence)
+    cycles = data.get('cycles')
+    if not isinstance(cycles, list):
         data['cycles'] = []
+    else:
+        data['cycles'] = [c for c in cycles if isinstance(c, dict)]
     return data
+
+
+def _read_state(project: str | None = None) -> dict:
+    """This project's cycle book, or an empty one (`state.json` being absent is normal)."""
+    return _normalize_state(_read_json(_record_path(project, 'state.json'), 'state.json'),
+                            refuse=True)
 
 
 def _read_dag(project: str | None = None) -> dict:

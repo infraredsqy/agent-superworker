@@ -430,7 +430,7 @@ class TestTheSpecLanding(ProjectCase):
             with contextlib.redirect_stdout(out):
                 mod.cmd_add(mod.argparse.Namespace(
                     title='one slot', from_file=None, depends_on=None,
-                    mode=None, weight=None, tags=None, cycle=None, inserted_by=None))
+                    mode=None, weight=None, cycle=None, inserted_by=None))
         printed = out.getvalue()
         # The receipt names the landing place's directory: the sentinel's parent is the pipeline's
         # answer passing through, so a receipt pieced together by hand cannot pass.
@@ -474,19 +474,19 @@ class TestTheDefaultListing(ProjectCase):
     """
 
     DELIVERED = 'dddddddd-4444-4444-8444-444444444444'
-    DELIVERED_TAGGED = 'eeeeeeee-5555-4555-8555-555555555555'
+    DELIVERED_OTHER = 'eeeeeeee-5555-4555-8555-555555555555'
 
     def setUp(self):
         super().setUp()
         self.write_graph({
             A: {'title': 'an open node', 'status': 'todo', 'dependencies': []},
-            B: {'title': 'an open tagged node', 'status': 'todo', 'dependencies': [],
+            B: {'title': 'an open node with a past', 'status': 'todo', 'dependencies': [],
                 'tags': ['coding']},
             OTHER: {'title': 'a parked node', 'status': 'shelved', 'dependencies': []},
             self.DELIVERED: {'title': 'a delivered node', 'status': 'completed',
                              'dependencies': []},
-            self.DELIVERED_TAGGED: {'title': 'a delivered tagged node', 'status': 'completed',
-                                    'dependencies': [], 'tags': ['writing']},
+            self.DELIVERED_OTHER: {'title': 'another delivered node', 'status': 'completed',
+                                   'dependencies': []},
         })
 
     def listed(self, *argv):
@@ -506,16 +506,16 @@ class TestTheDefaultListing(ProjectCase):
         for flag in ('--all', '-a'):
             with self.subTest(flag=flag):
                 ids, err = self.listed(flag)
-                self.assertEqual({A, B, OTHER, self.DELIVERED, self.DELIVERED_TAGGED}, ids)
+                self.assertEqual({A, B, OTHER, self.DELIVERED, self.DELIVERED_OTHER}, ids)
                 self.assertEqual('', err)
 
     def test_an_explicit_status_names_its_own_answer_and_outranks_both(self):
         ids, err = self.listed('--status', 'completed')
-        self.assertEqual({self.DELIVERED, self.DELIVERED_TAGGED}, ids)
+        self.assertEqual({self.DELIVERED, self.DELIVERED_OTHER}, ids)
         self.assertEqual('', err)
 
         ids, err = self.listed('--status', 'todo', 'shelved', 'completed')
-        self.assertEqual({A, B, OTHER, self.DELIVERED, self.DELIVERED_TAGGED}, ids)
+        self.assertEqual({A, B, OTHER, self.DELIVERED, self.DELIVERED_OTHER}, ids)
         self.assertEqual('', err)
 
         # Standing --all aside too: the named statuses are what is listed.
@@ -548,13 +548,27 @@ class TestTheDefaultListing(ProjectCase):
             self.assertIn('dependents', row)
         self.assertIn('2 completed node(s) hidden', err)
 
-    def test_a_tag_filter_counts_what_that_range_would_have_shown(self):
-        """The untagged rows stay in every range, the coding one does not enter this one, and both
-        delivered rows do -- one untagged, one tagged writing -- so both are what is kept back."""
-        ids, err = self.listed('--tags', 'writing')
+    def test_node_tags_are_retired_and_an_old_cell_is_skipped_never_migrated(self):
+        """The tags axis is gone: `list --tags` is not a line this word takes, a row of `--from-file`
+        carrying `tags` is refused as the unknown field it is, and a `tags` key an older tool left on
+        a record is skipped on read -- echoed by nothing, migrated by no write.
 
-        self.assertEqual({A, OTHER}, ids)
-        self.assertIn('2 completed node(s) hidden', err)
+        Ownership is the line's explicit subgraph; the graph record carries no filter vocabulary.
+        """
+        code, _out, err = run(self.root, 'list', '--tags', 'coding')
+        self.assertNotEqual(0, code, '`list` took --tags after the retirement')
+        self.assertIn('unrecognized arguments', err)
+
+        # the old cell: visible to no reader, preserved by a rewrite
+        code, out, err = run(self.root, 'list', '--all')
+        self.assertEqual(0, code, err or out)
+        row_b = [r for r in json.loads(out) if r['id'] == B][0]
+        self.assertNotIn('tags', row_b, 'the retired cell is echoed by nothing')
+
+        code, out, err = run(self.root, 'update', B, '--title', 'renamed')
+        self.assertEqual(0, code, err or out)
+        self.assertEqual(['coding'], self.graph()['nodes'][B]['tags'],
+                         'an update must not strip the unknown cell it does not know')
 
     def test_the_page_reads_the_default_out(self):
         code, out, err = run(self.root, 'list', '--help')
@@ -580,7 +594,7 @@ class TestTheModuleBindsNothingAtImport(ProjectCase):
 
         with contextlib.redirect_stderr(err), self.assertRaises(SystemExit) as caught:
             mod.cmd_list(mod.argparse.Namespace(status=None, ready=False, all=False,
-                                                verbose=False, limit=0, tags=None))
+                                                verbose=False, limit=0))
 
         self.assertEqual(1, caught.exception.code)
         self.assertIn('configure', err.getvalue())
@@ -601,7 +615,7 @@ class TestTheModuleBindsNothingAtImport(ProjectCase):
         out = io.StringIO()
         with contextlib.redirect_stdout(out):
             mod.cmd_list(mod.argparse.Namespace(status=None, ready=False, all=False,
-                                                verbose=False, limit=0, tags=None))
+                                                verbose=False, limit=0))
 
         listed = json.loads(out.getvalue())
         self.assertEqual([A], [e['id'] for e in listed])
@@ -640,7 +654,7 @@ class TestTheSessionNoteIsBestEffort(ProjectCase):
         mod.configure(self.root)
         mod._session_note = self.boom
         args = mod.argparse.Namespace(title='one slot', from_file=None, depends_on=None,
-                                      mode=None, weight=None, tags=None, cycle=None,
+                                      mode=None, weight=None, cycle=None,
                                       inserted_by=None)
         err = io.StringIO()
 
@@ -670,7 +684,7 @@ class TestTheBatch(ProjectCase):
 
     def test_a_batch_lands_every_row_and_wires_the_edges_between_them(self):
         batch = self.rows([
-            {'ref': 'gateway', 'title': 'the gateway seam', 'tags': ['coding']},
+            {'ref': 'gateway', 'title': 'the gateway seam'},
             {'ref': 'pager', 'title': 'the pager', 'depends_on': ['gateway']},
         ])
 
@@ -679,7 +693,6 @@ class TestTheBatch(ProjectCase):
         self.assertEqual(0, code, err or out)
         first, second = self.added(out)
         nodes = self.graph()['nodes']
-        self.assertEqual(['coding'], nodes[first]['tags'])
         self.assertEqual([first], nodes[second]['dependencies'])
         self.assertNotIn('ref', nodes[first], 'a ref is for the batch, never the record')
 
@@ -751,13 +764,24 @@ class TestTheBatch(ProjectCase):
         self.assertEqual(2, code, out or err)
         self.assertIn('is not valid JSON', err)
 
+    def test_a_row_carrying_a_retired_field_refuses_the_batch(self):
+        """Node-level tags are retired: a row carrying `tags` is one typo of that kind, and the
+        whole batch is refused before anything lands."""
+        batch = self.rows([{'ref': 'gateway', 'title': 'the gateway seam', 'tags': ['coding']}])
+
+        code, out, err = run(self.root, 'add', '--from-file', batch)
+
+        self.assertEqual(2, code, out or err)
+        self.assertIn("unknown field 'tags'", err)
+        self.assertEqual({}, self.nodes_or_empty())
+
     def test_the_batch_and_the_per_node_options_are_told_apart(self):
         batch = self.rows([{'title': 'a row'}])
 
-        code, out, err = run(self.root, 'add', '--from-file', batch, '--tags', 'art')
+        code, out, err = run(self.root, 'add', '--from-file', batch, '--mode', 'auto')
 
         self.assertEqual(2, code, out or err)
-        self.assertIn("drop --tags", err)
+        self.assertIn("drop --mode", err)
         self.assertEqual({}, self.nodes_or_empty())
 
     def test_a_title_and_a_file_together_are_refused(self):

@@ -273,63 +273,47 @@ class TestSubgraphScope(Base):
         self.assertIn('none of its opening nodes is ready', proc.stderr)
         self.assertEqual((sb.state() or {'cycles': []})['cycles'], [])
 
-    # ── tagging nodes in the graph: dag-manage's half ─────────────────────────────
+    # ── node tags in the graph: retired, and the record reads around them ──────────
 
-    def test_dag_manage_writes_reads_and_clears_node_tags(self):
-        """`add --tags` / `update --tags` / `update --clear-tags` / `list --tags`, all through the
-        real CLI.
+    def test_node_tags_are_retired_and_the_record_reads_around_them(self):
+        """`add --tags` / `update --tags` / `list --tags` are lines this tool no longer takes, and a
+        `tags` key an older tool left on a node record is an unknown cell: skipped on read, never
+        migrated, never written again.
 
-        A tag outside the vocabulary is taken with one warning line -- the vocabulary is laid out in
-        front of a human to look at, and the engine takes anything. (Node tags are graph-side data:
-        the pick no longer reads them, but the graph tool's own filter view still answers by them.)
+        Ownership is the line's explicit subgraph (`state.json`), so the graph record carries no
+        filter vocabulary at all.
         """
         sb = self.make()
 
         def add(*args):
             return run_dag(sb.root, 'add', *args).stdout.splitlines()[0].split(': ')[1].strip()
 
-        code = add('Write code', '--tags', 'coding')
-        words = add('Write copy', '--tags', 'writing')
-        plain = add('the untagged job')
+        for flag in ('--tags', 'coding'):
+            refused = run_dag(sb.root, 'add', 'Write code', flag, 'coding', check=False)
+            self.assertNotEqual(0, refused.returncode,
+                                f'`add` took {flag} after the tags retirement')
+        refused = run_dag(sb.root, 'update', 'no-such-node', '--tags', 'coding', check=False)
+        self.assertNotEqual(0, refused.returncode, '`update` took --tags')
+        refused = run_dag(sb.root, 'update', 'no-such-node', '--clear-tags', check=False)
+        self.assertNotEqual(0, refused.returncode, '`update` took --clear-tags')
+        refused = run_dag(sb.root, 'list', '--tags', 'coding', check=False)
+        self.assertNotEqual(0, refused.returncode, '`list` took --tags')
 
-        self.assertEqual(sb.node(code)['tags'], ['coding'])
-        listed = {n['id'] for n in json.loads(run_dag(sb.root, 'list', '--tags', 'coding').stdout)}
-        self.assertEqual(listed, {code, plain})            # the untagged one is visible everywhere
-
-        unknown = run_dag(sb.root, 'list', '--tags', 'misc')
-        self.assertIn('is not in the vocabulary', unknown.stderr)   # one warning line, on stderr
-        self.assertEqual({n['id'] for n in json.loads(unknown.stdout)}, {plain})
-
-        # A tag outside the vocabulary is taken anyway: when a real fourth kind of work turns up,
-        # writing it in is enough to use it.
-        fourth = run_dag(sb.root, 'add', 'the fourth kind of work', '--tags', 'misc')
-        self.assertIn('is not in the vocabulary', fourth.stderr)
-        fourth_id = fourth.stdout.splitlines()[0].split(': ')[1].strip()
-        self.assertEqual(sb.node(fourth_id)['tags'], ['misc'])
-        self.assertIn(fourth_id,
-                      {n['id'] for n in json.loads(run_dag(sb.root, 'list', '--tags',
-                                                           'misc').stdout)})
-
-        run_dag(sb.root, 'update', words, '--tags', 'art')
-        self.assertEqual(sb.node(words)['tags'], ['art'])
-        run_dag(sb.root, 'update', words, '--clear-tags')
-        self.assertNotIn('tags', sb.node(words))
-        after = json.loads(run_dag(sb.root, 'list', '--tags', 'art').stdout)
-        self.assertEqual({n['id'] for n in after}, {plain, words})
-
-    def test_a_tag_filter_never_touches_the_graph(self):
-        """Filtering is about "who is listed": `list --tags` moves no status, changes no dependency
-        and writes no node off.
-
-        The graph tool's filter view is a browsing lens; who RUNS a node is the line's subgraph, a
-        different record on a different side.
-        """
-        sb = self.make()
-        run_dag(sb.root, 'add', 'Write code', '--tags', 'coding')
-        run_dag(sb.root, 'add', 'Write copy', '--tags', 'writing')
-        before = sb.dag()
-        run_dag(sb.root, 'list', '--tags', 'coding', '--ready', '-n', '0')
-        self.assertEqual(sb.dag(), before)
+        # an old record's `tags` key: tolerated on read, echoed by nothing, untouched by writes
+        code = add('Write code')
+        plain = add('the other job')
+        sb.add_node(plain, 'the other job')          # rewrite the fixture with a tags key on it
+        dag = sb.dag()
+        dag['nodes'][plain]['tags'] = ['coding']
+        sb.write_dag(dag['nodes'])
+        listed = json.loads(run_dag(sb.root, 'list').stdout)
+        self.assertEqual({n['id'] for n in listed}, {code, plain})
+        self.assertNotIn('tags', [n for n in listed if n['id'] == plain][0],
+                         'the retired cell is echoed by nothing')
+        self.assertIn('tags', sb.node(plain), 'a read must not migrate the record')
+        run_dag(sb.root, 'update', plain, '--title', 'renamed')
+        self.assertEqual(['coding'], sb.node(plain)['tags'],
+                         'an update must not strip the unknown cell it does not know')
 
     def test_the_borrowed_cycle_policy_tables_read_the_same_by_value(self):
         """impl borrows the one source in `state/cycles.py`, and the two packages each load the same

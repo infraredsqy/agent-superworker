@@ -1317,8 +1317,8 @@ class TestTheCloseHasOneEntry(Base):
         def ticket_due(sb):
             """The same close, and the ticket's plugin answers it with a node: the branch that is
             only walked when the judgement hands something back."""
-            sb.add_node(NODE, 'UI design', tags=['coding'])
-            sb.add_node(NODE2, 'the next one', tags=['coding'], deps=[NODE])
+            sb.add_node(NODE, 'UI design')
+            sb.add_node(NODE2, 'the next one', deps=[NODE])
             sb.start_cycle(nodes=[NODE, NODE2])
             sb.set_policy('cyc', 'parallel', 2)
             sb.set_policy('cyc', TICKET.line, TICKET.at)
@@ -1329,8 +1329,8 @@ class TestTheCloseHasOneEntry(Base):
         def pool_due(sb):
             """The same branch answered by the other plugin: the pool's number is not on the note, so
             the fixture lays it out in the store the issue tool reads instead."""
-            sb.add_node(NODE, 'UI design', tags=['coding'])
-            sb.add_node(NODE2, 'the next one', tags=['coding'], deps=[NODE])
+            sb.add_node(NODE, 'UI design')
+            sb.add_node(NODE2, 'the next one', deps=[NODE])
             sb.start_cycle(nodes=[NODE, NODE2])
             sb.set_policy('cyc', 'parallel', 2)
             sb.set_policy('cyc', POOL.line, POOL.at)

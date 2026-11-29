@@ -135,12 +135,11 @@
 | 技能 | skill | 方法名点到的那份 `SKILL.md`；绑插件的技能住在插件的 `skills/<语言>/<方法名>/` 里，随它装、卸 |
 | 旋钮 | knob | 一个设置的名字 |
 | 旋钮的种类 | the knob's kind | 数值 / 整数 / 词 / 开关（`number` / `integer` / `word` / `switch`） |
-| 时机 | timing | 收尾 / 挑选 / 派发（`close` / `pick` / `dispatch`） |
+| 时机 | timing | 收尾 / 抽干 / 派发（`close` / `cycle_drain` / `dispatch`） |
 | 动作 | action | 插入 / 拦下（`insert` / `block`） |
-| 度量 | metric | 一条债：一个读数、一条线、一枚去重标签、一个方法名 |
-| 去重标签 | dedupe tag | 节点上的 tag，回答「这个度量是不是已经有一个在局中的节点」 |
-| 方法名 | method name | spec 的 `method: ` 行点名的技能 |
-| 过滤集 | filter set | |
+| 度量 | metric | 一条债：一个读数、一条线、一个方法名 |
+| 去重身份 | dedupe identity | 节点记录的 `inserted_by` 格（方法名落在那里），回答「这个度量是不是已经有一个在局中的节点」 |
+| 方法名 | method name | spec 的 `method: ` 行点名的技能；也是度量落盘的去重身份 |
 | 重试 | retry | |
 | 降级标记 | degradation marker | |
 | 落定 | settling | |

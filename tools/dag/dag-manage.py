@@ -4,21 +4,6 @@
 The verbs, their flags and their values are this file's parser: `dag-manage.py --help` and
 `dag-manage.py help` print them.
 
-Tags:
-    A node may carry tags, carry none, or carry several. A tag says which kind of work a thing is
-    (`writing` copy / `coding` code / `art` image), and the conductor uses it to draw the range a
-    cycle picks from. A tagged node is visible only to a filter set that names the same word; **a
-    node with no tag stays inside every range** -- blocking too little only runs one extra node,
-    while blocking too much leaves work nobody ever does.
-
-        add --tags art            apply tags (several, comma-separated: --tags art,writing)
-        update <uuid> --tags ...  change the tags; --clear-tags takes them all off (= out of every
-                                  filter)
-        list --tags coding,writing  read it through one filter set: which nodes it would pick
-
-    A tag outside the vocabulary warns on one line and is taken as given -- the vocabulary is laid
-    out in front of a human to read, and the engine takes the list as it comes.
-
 Weight:
     A node's weight governs "who does this leg", orthogonal to mode (which governs whether the loop
     runs and whether the close stops): a `light` node is implemented by the conductor itself, which
@@ -46,6 +31,11 @@ Ownership:
     `add --cycle` (a node colored in at birth) and `split` (a replaced node's slot passes to the
     whole batch). The readings are the conduct side's own (`conduct/state/cycles.py`), borrowed, so
     the two tools cannot disagree about who owns what.
+
+    Node-level tags are retired: the graph record carries no filter vocabulary, and ownership is the
+    subgraph above. A `tags` key an older tool left on a node record is an unknown cell -- the
+    readers here skip it, no verb of this tool writes it, and a batch row carrying it is refused as
+    the typo it is.
 """
 
 import argparse
@@ -376,12 +366,11 @@ DEFAULT_MODE = 'auto'
 #: it. **Not writing the key means standard**, so only light ever lands the key.
 VALID_WEIGHTS = ('light', 'standard')
 DEFAULT_WEIGHT = 'standard'
-# ── tags ─────────────────────────────────────────────────────────────────────
-# Three words, fixed. It is a convention laid out for a human to read; the engine only uses it to
-# build that warning: a tag outside the vocabulary warns on one line and is taken as given, and when
-# a fourth kind of work really shows up, writing it in is enough. Filtering always compares literally
-# and never consults the vocabulary.
-VALID_TAGS = ('writing', 'coding', 'art')
+# Node-level tags are retired: the graph record carries no filter vocabulary, and ownership is the
+# line's explicit subgraph (`state.json`, the cycle book -- see the Ownership block in the module
+# docstring). A node record written by an older tool may still carry a `tags` key: the readers here
+# take the cells they know and skip the rest, so the key reads as unknown -- never refused, never
+# migrated, and no verb of this tool writes it again.
 
 
 # ═══════════════════════════════════════════════════════════════════════════════
@@ -513,26 +502,6 @@ def _resolve_uuid(uid: str, data: dict) -> str:
     sys.exit(1)
 
 
-def _parse_tags(raw: str) -> list:
-    """`--tags art,writing` → `['art', 'writing']`: strip whitespace, drop duplicates, keep the order.
-
-    Taken literally: a tag written here can only match a filter set that wrote the same word.
-    A tag outside the vocabulary warns on one line and is taken as given -- when a fourth kind of
-    work really shows up, writing it in is enough.
-    """
-    out = []
-    for item in (raw or '').split(','):
-        tag = item.strip()
-        if tag and tag not in out:
-            out.append(tag)
-    unknown = [t for t in out if t not in VALID_TAGS]
-    if unknown:
-        print(f'Warning: tag {", ".join(unknown)} is not in the vocabulary {"/".join(VALID_TAGS)}; '
-              f'taken as given, but it can only match a node that wrote the same word.',
-              file=sys.stderr)
-    return out
-
-
 def _node_weight(node: dict) -> str:
     """One node's weight; a missing key, or a word this does not recognize, both read as standard.
 
@@ -543,30 +512,9 @@ def _node_weight(node: dict) -> str:
     return 'light' if node.get('weight') == 'light' else DEFAULT_WEIGHT
 
 
-def _node_tags(node: dict) -> list:
-    """The tags on one node; never tagged means an empty list (= bound by no filter set)."""
-    tags = node.get('tags') or []
-    return [t for t in tags if isinstance(t, str) and t.strip()]
-
-
 def _short(uid: str) -> str:
     """An id as a receipt writes it: the first segment, enough to tell one slot from another."""
     return str(uid).split('-', 1)[0]
-
-
-def _in_tag_scope(node: dict, wanted) -> bool:
-    """Is this node inside one filter set? At least one tag in common is a hit; a node with no tag at
-    all is visible everywhere.
-
-    The conservative direction is **to block too little rather than too much**: one extra node costs
-    one round, while blocking the wrong node leaves a line's work nobody ever does.
-    """
-    if not wanted:
-        return True                     # no filter set = the whole graph is in range (today's rule)
-    tags = _node_tags(node)
-    if not tags:
-        return True
-    return bool(set(tags) & set(wanted))
 
 
 # ═══════════════════════════════════════════════════════════════════════════════
@@ -710,12 +658,7 @@ def cmd_add(args):
             'created_at': now,
             'updated_at': now,
         }
-        # The tags key lands only when tags were really given: an untagged node has today's exact
-        # shape on the graph, not one byte more.
-        tags = _parse_tags(args.tags) if args.tags else []
-        if tags:
-            data['nodes'][uid]['tags'] = tags
-        # weight likewise lands only when it is not the default: a standard node has today's exact
+        # weight lands only when it is not the default: a standard node has today's exact
         # shape on the graph, not one byte more.
         if args.weight == 'light':
             data['nodes'][uid]['weight'] = 'light'
@@ -788,7 +731,8 @@ def _rollback_add(data: dict, uid: str) -> None:
 # the row is taken in, and the edges are written with that uuid.
 
 #: The cells one batch row may carry; any other key is a typo, and the batch is refused for it.
-BATCH_ROW_KEYS = ('ref', 'title', 'mode', 'weight', 'tags', 'depends_on')
+#: Node-level tags are retired, so a row carrying `tags` is one typo of that kind.
+BATCH_ROW_KEYS = ('ref', 'title', 'mode', 'weight', 'depends_on')
 
 
 def _batch_rows(path: str) -> list:
@@ -823,10 +767,9 @@ def _batch_node(row: dict, at: int, now: str, status: str = 'todo') -> tuple:
     """One validated row as the record's own shape: the cells the row carries, and nothing else.
 
     Everything here is checked before any node lands, so a batch that fails leaves no partial graph.
-    The optional cells follow the single-node path's habit: `tags` lands only when the row wrote
-    some, `weight` only for light -- a standard node keeps the shape it has always had. `status` is
-    what every row lands as: `todo` for a batch of new work, and the replaced node's own word when
-    the batch is a split's subgraph.
+    The optional cells follow the single-node path's habit: `weight` lands only for light -- a
+    standard node keeps the shape it has always had. `status` is what every row lands as: `todo` for
+    a batch of new work, and the replaced node's own word when the batch is a split's subgraph.
     """
     if not isinstance(row, dict):
         print(f'Error: row {at}: expected an object with a title', file=sys.stderr)
@@ -853,7 +796,6 @@ def _batch_node(row: dict, at: int, now: str, status: str = 'todo') -> tuple:
         print(f'Error: row {at}: weight must be one of {", ".join(VALID_WEIGHTS)}',
               file=sys.stderr)
         sys.exit(2)
-    tags = [] if row.get('tags') is None else _string_list_cell(row['tags'], 'tags', at)
     wanted = [] if row.get('depends_on') is None else _string_list_cell(row['depends_on'],
                                                                        'depends_on', at)
     node = {
@@ -864,8 +806,6 @@ def _batch_node(row: dict, at: int, now: str, status: str = 'todo') -> tuple:
         'created_at': now,
         'updated_at': now,
     }
-    if tags:
-        node['tags'] = tags
     if weight == 'light':
         node['weight'] = 'light'
     return node, wanted
@@ -1187,10 +1127,6 @@ def cmd_update(args):
         data = _read()
         uid = _resolve_uuid(args.uuid, data)
         node = data['nodes'][uid]
-        if args.tags is not None and args.clear_tags:
-            print('Error: give --tags and --clear-tags one at a time (the first swaps a set in, '
-                  'the second takes them all off)', file=sys.stderr)
-            sys.exit(1)
         changed = False
         if args.title is not None:
             node['title'] = args.title
@@ -1206,19 +1142,6 @@ def cmd_update(args):
             else:
                 node.pop('weight', None)
             changed = True
-        if args.tags is not None:
-            tags = _parse_tags(args.tags)
-            if tags:
-                node['tags'] = tags
-                changed = True
-            else:
-                print('Warning: --tags is empty; to take every tag off use --clear-tags',
-                      file=sys.stderr)
-        if args.clear_tags:
-            # Taken clean = this node is back to "visible everywhere": a node with no tag stays in
-            # the picking range of every filter set.
-            node.pop('tags', None)
-            changed = True
         if changed:
             node['updated_at'] = _now()
             _write(data)
@@ -1226,8 +1149,7 @@ def cmd_update(args):
         else:
             # A call that names no change is a line this word cannot take, and it answers like one:
             # the sentence on stderr, and the refusal's own code (never a success code beside it).
-            print('No changes: provide --title, --mode, --weight, --tags and/or --clear-tags',
-                  file=sys.stderr)
+            print('No changes: provide --title, --mode and/or --weight', file=sys.stderr)
             sys.exit(2)
 
 
@@ -1425,14 +1347,9 @@ def cmd_list(args):
             # bypassed in one word.
             'ready': graph._node_ready(node, data['nodes']),
         }
-        # Tag echo: whoever reads this list has to see at a glance which kind of work the node is
-        # and why it enters or stays out of a filter set.
-        # A node never tagged does not land this key -- when the whole graph has no tag, the output
-        # is byte-for-byte today's.
-        tags = _node_tags(node)
-        if tags:
-            entry['tags'] = tags
-        # weight is echoed like tags: a graph with no light node prints byte-for-byte today's output.
+        # weight is echoed only for light: a graph with no light node prints byte-for-byte today's
+        # output. (A `tags` key an older tool left on the record is an unknown cell to this listing:
+        # skipped, never echoed.)
         if _node_weight(node) == 'light':
             entry['weight'] = 'light'
         # The ownership reading: an unfinished node no line colors in and no line holds is
@@ -1457,15 +1374,6 @@ def cmd_list(args):
         # human, completed has been delivered, and one whose dependencies are unmet is still waiting
         # -- a root node with no dependencies is not automatically ready either.
         result = [e for e in result if e['ready']]
-
-    if args.tags:
-        # "Which nodes would this filter set pick": a hit = at least one tag in common, or no tag at
-        # all (a node with no tag stays in every range). This step only drops rows --
-        # urgency/importance are still computed over the whole non-completed subgraph, and the
-        # ordering below is untouched.
-        wanted = _parse_tags(args.tags)
-        if wanted:
-            result = [e for e in result if _in_tag_scope(e, wanted)]
 
     # What the default keeps back, counted here: after the filters above, so the line names the rows
     # this very call would have shown. Every row not yet finished stays; `completed` history goes.
@@ -1790,7 +1698,7 @@ def _build_parser() -> argparse.ArgumentParser:
     p.add_argument('--from-file', default=None, metavar='FILE',
                    help='Register a batch from a JSON file instead of a title: one node per row. A '
                         'row may carry a `ref` (a name for use inside this batch, so rows can '
-                        'depend on each other), `title`, `mode`, `weight`, `tags` and `depends_on`. '
+                        'depend on each other), `title`, `mode`, `weight` and `depends_on`. '
                         'The whole batch is one graph write: any bad row, unknown dependency or '
                         'cycle refuses all of it and not a byte is written')
     p.add_argument('--depends-on', default=None,
@@ -1804,9 +1712,6 @@ def _build_parser() -> argparse.ArgumentParser:
                    help='Node weight: light/standard (default: standard; the key is written only '
                         'for light). light = the conductor implements it itself and dispatches '
                         'review alone; standard = it dispatches Execute as usual')
-    p.add_argument('--tags', default=None,
-                   help='Comma-separated tags: '
-                        'writing / coding / art. Untagged = never filtered')
     p.add_argument('--cycle', default=None, metavar='CYCLE',
                    help='Color the fresh node into this cycle\'s subgraph right at birth (its '
                         '`nodes` set). Two serial writes: the graph first, then the coloring -- a '
@@ -1849,17 +1754,13 @@ def _build_parser() -> argparse.ArgumentParser:
     p.set_defaults(func=cmd_rm)
 
     # update
-    p = subs.add_parser('update', help='Update the title, mode, weight or tags')
+    p = subs.add_parser('update', help='Update the title, mode or weight')
     p.add_argument('uuid', help='Node UUID')
     p.add_argument('--title', default=None, help='New title')
     p.add_argument('--mode', choices=VALID_MODES, default=None,
                    help='New execution mode: manual/checkpoint/auto')
     p.add_argument('--weight', choices=VALID_WEIGHTS, default=None,
                    help='New weight: light/standard (standard drops the key)')
-    p.add_argument('--tags', default=None,
-                   help='New tag set, comma-separated (replaces what the node carries)')
-    p.add_argument('--clear-tags', action='store_true',
-                   help='Drop every tag: the node becomes visible to all filter sets again')
     p.set_defaults(func=cmd_update)
 
     # depend
@@ -1918,9 +1819,6 @@ def _build_parser() -> argparse.ArgumentParser:
                    help='Show dependencies and dependents')
     p.add_argument('--limit', '-n', type=int, default=0,
                    help='Max items to output (0 = unlimited)')
-    p.add_argument('--tags', default=None,
-                   help='Show only what a filter set like this would pick from: comma-separated '
-                        'tags. An untagged node always stays in view')
     p.set_defaults(func=cmd_list)
 
     # info
@@ -1994,7 +1892,7 @@ def main():
         if args.from_file is not None:
             alongside = [flag for flag, value in (
                 ('--depends-on', args.depends_on), ('--mode', args.mode),
-                ('--weight', args.weight), ('--tags', args.tags),
+                ('--weight', args.weight),
                 ('--cycle', args.cycle), ('--inserted-by', args.inserted_by))
                 if value is not None]
             if alongside:

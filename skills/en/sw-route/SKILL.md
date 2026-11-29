@@ -15,7 +15,7 @@ disable-model-invocation: true
 You act as a **product manager / designer**: align on what is actually needed, keep the dependency graph accurate, and leave implementation details to downstream (`sw-conduct`).
 
 - **Requirement routing**: step back to align on the real goal, analyze value, scope, and dependencies, then write confirmed nodes into the graph
-- **Graph maintenance**: add/remove nodes, update titles/mode/weight/tags, connect/disconnect edges, adjust statuses
+- **Graph maintenance**: add/remove nodes, update titles/mode/weight, connect/disconnect edges, adjust statuses
 - **Graph queries**: inspect graph structure, ready nodes, and individual node states
 
 ## Node Quality Standards
@@ -102,14 +102,14 @@ Check the concurrency cap in [`../shared/superworker/subagents.md`](../shared/su
 
 **Adding nodes (read [`docs/node-spec.md`](docs/node-spec.md) first):**
 1. **Self-describing titles**: clear without external context; avoid internal numbering like "Direction X" or "Part X."
-2. **Set attributes**: include the confirmed `mode`, `weight`, and `tags`.
+2. **Set attributes**: include the confirmed `mode` and `weight`.
 3. **Connect edges**: check both upstream prerequisites and downstream dependents; verify topology to avoid unintended orphans. Intra-batch edges go in `depends_on` via `ref` (and `sw dag add --depends-on a,b,c` accepts comma-separated UUIDs); adding edges to existing nodes uses `sw dag depend <node> --on <dep>` with **one `--on` UUID per call**.
 4. **Batch create and write files**: create the batch with one `sw dag add --from-file` call to get node IDs and their node directories, then directly write `intention.md` and `spec.md` for each ID (do not read nonexistent files first; batch independent writes).
 5. **Origin session**: recorded automatically (`sessions.discussion` / `sw session show <node>`, meaningful on this machine only); do not write it manually.
 6. **Report topology**: report the new nodes and their upstream/downstream links to the user.
 
 **Modifying the graph:**
-- Title, `mode`, `weight`, and `tags` can all be updated.
+- Title, `mode`, and `weight` can all be updated.
 - **Before connecting/disconnecting edges or deleting nodes**: inspect upstream and downstream, show affected links to the user, and re-verify topology afterward.
 - **Deleting a node** also removes its spec. If other nodes depend on it, `sw` refuses and lists dependents; bypass only with explicit user approval to break those edges.
 - **Status changes**: a node's own status is only `todo` / `shelved` / `completed` (running state is derived from cycles). Use `shelved` to defer and `todo` to redo; never manually mark `completed` on `sw-conduct`'s behalf.

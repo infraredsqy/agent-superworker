@@ -1,0 +1,20 @@
+{
+  "name": "file-split",
+  "summary": "a close whose changed files cross the line-count line inserts one split node into the graph",
+  "enable_knob": "file_split",
+  "timing": "close",
+  "action": "insert",
+  "applies_to": ["code"],
+  "knobs": {
+    "file_split": {
+      "kind": "switch",
+      "default": "on",
+      "summary": "whether a close whose changed files cross the line-count line inserts a split node"
+    },
+    "split_line_threshold": {
+      "kind": "integer",
+      "default": 1500,
+      "summary": "the line count a changed source file must reach for the close to insert a split node"
+    }
+  }
+}

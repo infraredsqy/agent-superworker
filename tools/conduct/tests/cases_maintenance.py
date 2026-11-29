@@ -952,8 +952,12 @@ class TestTicketScope(ScopeCases, Base):
         `ctx.capture` is the one road to a child process, so what was asked says which number this
         plugin computes itself. The graph tool is the one child a crossing close may start -- the
         insertion reads back the node it just created -- and the pool's tool is never among them.
+        (`file_split` is switched off for this scene: the close-time patrol's git questions are the
+        other installed plugin's own road to its facts, and this case's subject is the ticket.)
         """
         sb = coding_line(self, TICKET, value=TICKET.over)
+        (sb.root / '.superworker' / 'config.json').write_text('{"file_split": "off"}',
+                                                              encoding='utf-8')
         calls = []
         real = pipeline._capture
 

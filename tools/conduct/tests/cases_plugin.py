@@ -64,7 +64,7 @@ SW = TOOLS_DIR / 'bin' / 'sw.py'
 
 __all__ = ['TestTheRegistry', 'TestASourceAPluginClaims', 'TestTheDeletedPluginFolder',
            'TestTheDispatchGate', 'TestTheDrainTiming', 'TestABrokenOfferIsContained',
-           'TestTheOffersFields', 'TestADoorMayNotEndTheProcess']
+           'TestTheOffersFields', 'TestADoorMayNotEndTheProcess', 'TestThePreviewDoor']
 
 #: The dedupe identity an insertion fixture's offer states (the `inserted_by` cell its landed node
 #: carries), and what its offer uses to stay one at a time.
@@ -446,7 +446,8 @@ class TestTheRegistry(PluginBase):
                          set(registry.CELLS))
 
         declared = {(plugin['decl']['timing'], plugin['decl']['action'])
-                    for plugin in registry.load_all() if isinstance(plugin.get('decl'), dict)}
+                    for plugin in registry.load_all() if isinstance(plugin.get('decl'), dict)
+                    if 'timing' in plugin['decl'] or 'action' in plugin['decl']}
         self.assertTrue(declared <= set(registry.CELLS),
                         f'a declaration claims a cell the core does not serve: '
                         f'{declared - set(registry.CELLS)}')
@@ -1506,3 +1507,96 @@ class TestADoorMayNotEndTheProcess(PluginBase):
         self.assertEqual(1, len(lines), f'the plugin did not get exactly one warning: {lines}')
         self.assertIn('plugin exit-build', lines[0])
         self.assertIn('the fixture template wants the process to end', lines[0])
+
+
+#: A drain plugin with the real face only: the rehearsal has nothing to ask of it, and says so.
+NO_PREVIEW_IMPL = '''
+def offer(ctx):
+    return None
+'''
+
+#: A plugin whose two faces differ: the rehearsal answers the preview, the real timing answers the
+#: real door -- and the two answers disagree on purpose, so the case can see which door ran.
+SPLIT_FACE_IMPL = '''
+def offer(ctx):
+    return None
+
+
+def offer_preview(ctx):
+    return {'title': 'Rehearsal sees me', 'spec_of': lambda node_id: f'# preview for {node_id}\\n'}
+'''
+
+#: A gate whose two faces differ the same way: the rehearsal passes, the real timing refuses.
+SPLIT_GATE_IMPL = '''
+def check(ctx):
+    return 'the fixture gate refuses the real dispatch'
+
+
+def check_preview(ctx):
+    return None
+'''
+
+
+class TestThePreviewDoor(PluginBase):
+    """The rehearsal face each door owes beside it (`plugin_host.DOORS`): a reading that writes
+    nothing asks `offer_preview` / `check_preview`, and a plugin that ships none is skipped for that
+    rehearsal with one WARNING -- it still runs at the real timing. A rehearsal never falls back onto
+    the real door, because a real door may write."""
+
+    def test_a_rehearsal_asks_the_preview_face_and_skips_a_plugin_without_one(self):
+        """The closing rehearsal (`sw plan --after`, `sw settle --dry-run`) answers through
+        `offer_preview`; a plugin with the real face alone contributes nothing there, out loud; the
+        same plugin's real timing still asks `offer`."""
+        sb = self.drained_line()
+        write_plugin(self.plugins(), 'realonly', insert_decl('realonly', timing='cycle_drain'),
+                     NO_PREVIEW_IMPL)
+
+        err = io.StringIO()
+        with contextlib.redirect_stderr(err):
+            rehearsal = pipeline.plan(sb.root, 'cyc', after=NODE, preview=True)
+
+        self.assertEqual('settle', rehearsal['action'], rehearsal)
+        self.assertFalse(rehearsal.get('insertions'),
+                         'a rehearsal ran the real door of a plugin that ships no preview')
+        self.assertIn('WARNING: plugin realonly has no offer_preview()', err.getvalue())
+        self.assertIn('it still runs at the real timing', err.getvalue())
+
+        write_plugin(self.plugins(), 'splitface', insert_decl('splitface', timing='cycle_drain'),
+                     SPLIT_FACE_IMPL)
+        err = io.StringIO()
+        with contextlib.redirect_stderr(err):
+            rehearsal = pipeline.plan(sb.root, 'cyc', after=NODE, preview=True)
+        self.assertTrue(rehearsal.get('insertions'), 'the rehearsal did not ask the preview face')
+        self.assertEqual('Rehearsal sees me', rehearsal['insertions'][0]['title'])
+
+        # and the real timing asks the real door, whose answer here is nothing to say
+        settled = sb.settle(NODE)
+        self.assertEqual('settle', settled['action'], settled)
+        self.assertFalse(settled.get('insertions'), 'the real settle answered with the preview face')
+        self.assertNotIn('Rehearsal sees me', [row.get('title') for row in sb.dag()['nodes'].values()],
+                         'the preview face inserted into the real settle')
+
+    def test_the_dispatch_rehearsal_asks_the_check_preview(self):
+        """`sw dispatch --dry-run` asks the gates' preview faces; a gate that ships the real face
+        alone is skipped for the rehearsal out loud, and the real dispatch still meets it."""
+        sb = self.finished_head()
+        write_plugin(self.plugins(), 'realgate', block_decl('realgate'), BLOCK_IMPL)
+
+        proc = self.cli(sb, 'dispatch', 'cyc', '--dry-run')
+        self.assertEqual(0, proc.returncode, proc.stdout + proc.stderr)
+        self.assertIn('dry run: nothing was opened', proc.stdout)
+        self.assertIn('WARNING: plugin realgate has no check_preview()', proc.stderr)
+        self.assertNotIn('a plugin gate blocked', proc.stdout + proc.stderr,
+                         'the rehearsal ran the real gate door')
+
+        stub = sb.fake_spawner()
+        proc = sb.dispatch(spawner=stub, dry_run=False, check=False)
+        self.assertNotEqual(0, proc.returncode, 'the real dispatch was not asked')
+        self.assertIn('the fixture gate says not now', proc.stderr)
+
+        # a gate with both faces: the rehearsal answers the preview, which here passes
+        write_plugin(self.plugins(), 'splitgate', block_decl('splitgate'), SPLIT_GATE_IMPL)
+        proc = self.cli(sb, 'dispatch', 'cyc', '--dry-run')
+        self.assertEqual(0, proc.returncode, proc.stdout + proc.stderr)
+        self.assertNotIn('a plugin gate blocked', proc.stdout + proc.stderr,
+                         'the rehearsal asked the real face of a gate that ships a preview')

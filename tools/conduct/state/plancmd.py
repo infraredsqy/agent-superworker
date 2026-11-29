@@ -188,8 +188,11 @@ def cmd_settle(args) -> None:
         gate_close_on_fork(project, args.node)
         if args.dry_run:
             # The rehearsal is the plan's closing reading, printed as printed: the same action the
-            # writing word would carry out, with the effect shaped away.
-            print(pipeline.render_action(pipeline.plan(project, cycle_id, after=args.node),
+            # writing word would carry out, with the effect shaped away -- and the close seam's
+            # plugins asked through their preview faces, so a plugin that writes hangs that write
+            # off the real timing.
+            print(pipeline.render_action(pipeline.plan(project, cycle_id, after=args.node,
+                                                       preview=True),
                                          args.json, preview=True))
             return
         # The writing word: `pipeline.settle` plans that same reading and applies it. A `wait` /
@@ -296,11 +299,13 @@ def cmd_dispatch(args) -> None:
     # the dispatch moment's own question, and this verb is a dispatch. Asked before any spawn, so a
     # refused dispatch writes nothing, opens nothing and leaves the line's hand exactly as it is
     # (`advance` asks the same gate again on the next step). Read-only: one plugin folder scan,
-    # no writes. The rehearsal asks the very same question with the very same shape -- refusing is
-    # the thing being rehearsed.
+    # no writes. The rehearsal asks the same question through the gates' preview faces (a gate with
+    # no preview face is skipped for the rehearsal, with one WARNING) -- refusing is the thing being
+    # rehearsed, and the real call re-asks the real door below.
     blocked = pipeline.gates(
         'dispatch', pipeline.Context(root, cycle=cycle,
-                                     node_id=(pending or holding)[0]))
+                                     node_id=(pending or holding)[0],
+                                     preview=bool(args.dry_run)))
     if args.dry_run:
         _dispatch_dry_run(pipeline, root, cycle_id, ready, pending, unprompted,
                           started, titles, blocked, as_json)

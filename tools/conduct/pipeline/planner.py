@@ -138,13 +138,20 @@ def cycle_derived_state(cycle: dict, nodes: dict) -> str:
 
 # ── the pure planner ─────────────────────────────────────────────────────────
 
-def plan(project, cycle_id: str | None = None, after: str | None = None) -> dict:
+def plan(project, cycle_id: str | None = None, after: str | None = None,
+         preview: bool = False) -> dict:
     """Read state and return the single next action. Writes nothing.
 
     Two readings, one name: with `after` the question is the closing one -- this node's ticket is on
     disk, and settling it, what would the close record (`_settle_plan`, the rehearsal `sw plan
     --after` prints). Without it the answer is the step `sw advance` would take: pin the cells the
     line has free slots for, dispatch the cells whose material is still missing, or wait.
+
+    `preview` marks the whole reading as the rehearsal it is whenever the caller is one (`sw plan`,
+    `sw settle --dry-run`): the closing seam's plugins are asked through their preview faces, and the
+    context they get carries the bit, so a plugin that writes hangs that write off the real timing
+    and not off this reading. `advance`'s own closing settle plans with the bit off -- that call is
+    the real timing, and apply is what follows it.
 
     `after` names the node the close is about: a line can hold several at once, so "which node is
     this close about" is an argument, not something the cycle's hand can answer. Absent it, the one
@@ -195,7 +202,7 @@ def plan(project, cycle_id: str | None = None, after: str | None = None) -> dict
                     'note': f'{closing[:8]} has not handed in a note yet '
                             f'(signals/{cycle["id"]}/{closing[:8]}….json is absent, or still '
                             f'pending) -- there is nothing to settle.'}
-        return _settle_plan(project, cycle, closing, sig)
+        return _settle_plan(project, cycle, closing, sig, preview=preview)
 
     dag = load_dag(project)
     nodes = dag.get('nodes') or {}
@@ -373,7 +380,8 @@ def _open(project: Path, cycle: dict, nodes: list) -> dict:
             'commands': [seam.cmd('hold', n['id'], '--cycle', cycle['id']) for n in nodes]}
 
 
-def _settle_plan(project: Path, cycle: dict, node_id: str, sig: dict) -> dict:
+def _settle_plan(project: Path, cycle: dict, node_id: str, sig: dict,
+                 preview: bool = False) -> dict:
     """Record one node's end: the step, the graph mark, the close-time seam. Nothing else.
 
     **A settle records; it does not advance.** It pins no node, lands no prompt, opens no session
@@ -457,7 +465,7 @@ def _settle_plan(project: Path, cycle: dict, node_id: str, sig: dict) -> dict:
     # ranking takes it first; with nothing ready to fill there is no edge to re-hang, and the node
     # enters behind the one just closed. An insertion pins nothing and opens nothing, exactly like
     # the settle it rides on.
-    offers = _plugin_insertions(project, cycle, node_id, sig, dag, target)
+    offers = _plugin_insertions(project, cycle, node_id, sig, dag, target, preview=preview)
     if offers:
         inserted = _insertions_due(project, cycle, node_id, offers, target or {},
                                    close_commands=settled_cmds)
@@ -486,7 +494,8 @@ def _settle_plan(project: Path, cycle: dict, node_id: str, sig: dict) -> dict:
         row['status'] = 'completed'
     nodes_after[node_id] = row
     if cycle_drain_ready(cycle_after, nodes_after):
-        drain_offers = _plugin_drain_insertions(project, cycle_after, nodes_after)
+        drain_offers = _plugin_drain_insertions(project, cycle_after, nodes_after, node_id,
+                                                preview=preview)
         if drain_offers:
             inserted = _insertions_due(project, cycle, None, drain_offers, {},
                                        close_commands=settled_cmds)
@@ -602,22 +611,30 @@ def _settle_action(project: Path, cycle: dict, node_id: str, outcome: str, deliv
     return action
 
 
-def _plugin_drain_insertions(project: Path, cycle: dict, nodes: dict) -> list:
+def _plugin_drain_insertions(project: Path, cycle: dict, nodes: dict, node_id: str | None = None,
+                             preview: bool = False) -> list:
     """The insertions the plugins want at the DRAIN: the line's subgraph finished, nothing held.
 
     The second timing an insertion may occupy (`plugin_registry.CELLS` has three cells; a plugin
-    declares exactly one). No node was closed and none was picked, so what a plugin is handed here
-    is the line as the settle leaves it, the graph as the settle leaves it, and nothing else -- no
-    node id and no ticket. That is also why `node_id` / `sig` are left out: a plugin that ran at a
-    close and one that runs at a drain are different folders with different declarations, and this
-    one has no ticket to be handed.
+    declares exactly one). The settle that reaches this seam has just closed `node_id`, and that
+    step is in its hand: no node was picked, and the closed node's own step has not landed on the
+    record's `path` yet (the close's commands run in apply), so the just-ended node is named
+    HERE rather than read off the path -- which is what lets a drain plugin tell "the line just
+    ended on my own node" (a passed review round) from any other finish. That is also why
+    `sig` is left out: a plugin that ran at a close and one that runs at a drain are different
+    folders with different declarations, and this one has no ticket to be handed.
+
+    `preview` rides down to the plugins' context: the rehearsal (`sw settle --dry-run`,
+    `sw plan --after`) asks the preview faces, and the plugins it hands the bit to hang their own
+    writes off the real timing.
     """
-    ctx = plugin_host.Context(project, cycle=cycle, dag={'nodes': nodes})
+    ctx = plugin_host.Context(project, cycle=cycle, node_id=node_id, dag={'nodes': nodes},
+                              preview=preview)
     return plugin_host.insertions('cycle_drain', ctx)
 
 
 def _plugin_insertions(project: Path, cycle: dict, node_id: str, sig: dict | None, dag: dict,
-                        target: dict | None = None) -> list:
+                       target: dict | None = None, preview: bool = False) -> list:
     """The insertions the plugins want at this close, in registry order (empty is the common case).
 
     The whole judgement is `plugin_host.insertions`: this only states WHICH state a plugin is
@@ -626,10 +643,11 @@ def _plugin_insertions(project: Path, cycle: dict, node_id: str, sig: dict | Non
     that is what keeps the close byte-for-byte what it was before plugins existed.
 
     The `dag` handed down is the one read at the close entry: a plugin asking "does this metric
-    already have a node open" reads that copy, not the disk again.
+    already have a node open" reads that copy, not the disk again. `preview` marks the rehearsal:
+    the plugins are asked through their preview faces, with the bit on their context.
     """
     ctx = plugin_host.Context(project, cycle=cycle, node_id=node_id, sig=sig, dag=dag,
-                               target=target)
+                              target=target, preview=preview)
     return plugin_host.insertions('close', ctx)
 
 

@@ -643,6 +643,10 @@ class _StandIn:
         self.sig = {}
         self.dag = {'nodes': {}}
         self.target = {}
+        # The stand-in is a real-timing question, never a rehearsal: a plugin that hangs its own
+        # writes off the preview bit must write here exactly as it would for real -- and the
+        # stand-in contract below keeps the doors from writing anything at all.
+        self.preview = False
         self._knobs = {key: _cell_value(cell) for key, cell in _names(decl)['knobs'].items()
                        if isinstance(cell, dict)}
         served = ('ticket', *_source_cells(decl))    # what a real context hands a number for

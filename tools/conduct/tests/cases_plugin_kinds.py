@@ -38,6 +38,17 @@ SW = TOOLS_DIR / 'bin' / 'sw.py'
 #: `state/plancmd.py`; read here as output, not restated as an expectation of wording).
 BLOCKED_SENTENCE = 'dispatch would be blocked by plugin gate(s)'
 
+#: A gate that carries both faces and refuses at both: the rehearsal's fixture (a gate with the real
+#: face alone is skipped for the rehearsal, with one WARNING -- the preview door's own case).
+GATE_WITH_PREVIEW_IMPL = '''
+def check(ctx):
+    return 'the fixture gate says not now'
+
+
+def check_preview(ctx):
+    return 'the fixture gate says not now'
+'''
+
 
 class TestTheThreeCells(PluginBase):
     """Only the three (timing, action) cells are legal, and an illegal one is skipped + doctor red."""
@@ -139,8 +150,11 @@ class TestTheTypeSubscription(PluginBase):
 
 
 class TestTheDispatchRehearsal(PluginBase):
-    """`sw dispatch --dry-run` is the plugin gate's rehearsal: the same gate question, the open list,
-    and nothing opened -- the spawn drill is a different switch and stays one."""
+    """`sw dispatch --dry-run` is the plugin gate's rehearsal: the gates are asked through their
+    preview faces (`plugin_host.DOORS`), the refusal stops the rehearsal with its own exit code and
+    sentence, and nothing is opened -- the spawn drill is a different switch and stays one. A gate
+    that ships the real face alone is skipped for the rehearsal out loud (the preview door's own
+    case in `cases_plugin`), so the fixture here carries both faces."""
 
     def ready_to_dispatch(self):
         """A line holding one pinned cell whose prompt is on disk: what a dispatch opens."""
@@ -149,10 +163,11 @@ class TestTheDispatchRehearsal(PluginBase):
         return sb
 
     def test_a_blocked_gate_refuses_the_rehearsal_with_the_refusal_sentence(self):
-        """The rehearsal runs the dispatch gate: refused, it prints the reasons, leaves with the
-        refused dispatch's own exit code and the refusal sentence -- and nothing was opened."""
+        """The rehearsal runs the dispatch gate's preview faces: refused, it prints the reasons,
+        leaves with the refused dispatch's own exit code and the refusal sentence -- and nothing was
+        opened."""
         sb = self.ready_to_dispatch()
-        write_plugin(self.plugins(), 'gate', block_decl('gate'), BLOCK_IMPL)
+        write_plugin(self.plugins(), 'gate', block_decl('gate'), GATE_WITH_PREVIEW_IMPL)
         prompt = (sb.root / '.superworker' / 'meta' / 'launch' / 'cyc' / NODE / 'prompt.txt')
 
         proc = self.cli(sb, 'dispatch', 'cyc', '--dry-run')

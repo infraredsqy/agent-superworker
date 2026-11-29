@@ -187,6 +187,12 @@ def offer(ctx):
     return None
 
 
+#: The rehearsal face (`plugin_host.DOORS`): this whole judgement reads -- the knob chain, the
+#: ticket's number, the dedupe question -- and writes nothing, so the rehearsal asks the same
+#: function and the same question answers the same way.
+offer_preview = offer
+
+
 def _shown(value: float, unit: str) -> str:
     """One number as the reader sees it: an integer stays an integer, a fraction stays a fraction."""
     return f'{value:g}{unit}'

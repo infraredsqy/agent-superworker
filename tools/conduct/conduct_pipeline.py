@@ -314,7 +314,7 @@ def main(argv=None) -> int:
         elif args.command == 'advance':
             action = advance(args.project, args.cycle)
         else:
-            action = plan(args.project, args.cycle, after=args.after)
+            action = plan(args.project, args.cycle, after=args.after, preview=True)
     except (RuntimeError, ValueError) as e:
         print(f'Error: {e}', file=sys.stderr)
         return 2

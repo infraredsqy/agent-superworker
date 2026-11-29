@@ -12,6 +12,10 @@ Two questions are asked of a folder, and this module is the one place they are a
     insertions(timing, ctx)   "is there anything you want put into the graph now?" -> offer list
     gates(timing, ctx)        "may the next step run?"                            -> reason list
 
+Both doors have a rehearsal face beside them (`offer_preview` / `check_preview`): a reading that
+writes nothing (`Context.preview`) asks the face, and a plugin that ships none is skipped for that
+rehearsal with one WARNING -- it still runs at the real timing.
+
 **Runtime tolerance, doctor strictness.** A plugin that raises is not allowed to stop somebody's
 project mid-pipeline: one `WARNING:` line goes to stderr, that plugin contributes nothing this
 pass, and the pipeline carries on. `sys.exit()` is the same failure written differently -- a door
@@ -58,6 +62,13 @@ PLUGIN_REGISTRY_PY = Path(__file__).resolve().parent / 'plugin_registry.py'
 #: What the one tolerant path prints, once per plugin per pass. One line, on stderr: stdout belongs
 #: to the action.
 WARNING = 'WARNING: plugin {name} {what}: {error}'
+
+#: The door each action is asked at, and the rehearsal each owes beside it: the real timing asks the
+#: real door, a rehearsal (`Context.preview`) asks the same question through the preview face -- and
+#: a plugin that ships no preview face is skipped for that rehearsal with one WARNING: it still runs
+#: at the real timing, which is why the skip is never a fallback onto the real door (a real door may
+#: write; a rehearsal may not).
+DOORS = {'insert': ('offer', 'offer_preview'), 'block': ('check', 'check_preview')}
 
 
 # ── the registry, as this module asks it ────────────────────────────────────
@@ -153,13 +164,19 @@ class Context:
     """
 
     def __init__(self, project, cycle: dict | None = None, node_id: str | None = None,
-                 sig: dict | None = None, dag: dict | None = None, target: dict | None = None):
+                 sig: dict | None = None, dag: dict | None = None, target: dict | None = None,
+                 preview: bool = False):
         self.project = Path(project)
         self.cycle = cycle if isinstance(cycle, dict) else {}
         self.node_id = node_id
         self.sig = sig
         self.dag = dag
         self.target = target
+        # The rehearsal bit: True on a reading that writes nothing (`sw plan --after`,
+        # `sw settle --dry-run`, `sw dispatch --dry-run`). A plugin's own writes hang off it -- the
+        # bytes a real timing lands belong to the real timing -- and the door asked is the preview
+        # face beside the real one (`DOORS`).
+        self.preview = bool(preview)
         # `reading`'s two memories: which declaration cell stands behind a key, and the number a
         # source's own function answered this pass -- so a plugin that asks twice is computed once.
         self._cells: dict = {}
@@ -404,13 +421,18 @@ def insertions(timing: str, ctx: Context) -> list:
         name = plugin.get('name') or '?'
         if not _enabled(plugin, ctx) or not _subscribed_to_line(plugin, ctx):
             continue
+        door = DOORS['insert'][1 if ctx.preview else 0]
         impl = _impl_of(plugin)
-        if impl is None or not hasattr(impl, 'offer'):
+        if impl is None or not hasattr(impl, door):
             if impl is not None:
-                warn(name, 'has no offer()', 'the timing it declares cannot be served')
+                if ctx.preview:
+                    warn(name, f'has no {door}()',
+                         'the rehearsal skips it -- it still runs at the real timing')
+                else:
+                    warn(name, 'has no offer()', 'the timing it declares cannot be served')
             continue
         try:
-            offer = impl.offer(ctx)
+            offer = getattr(impl, door)(ctx)
         except (Exception, SystemExit) as e:     # noqa: BLE001 -- tolerant at runtime, strict in doctor
             warn(name, 'failed', e)
             continue
@@ -437,13 +459,18 @@ def gates(timing: str, ctx: Context) -> list:
         name = plugin.get('name') or '?'
         if not _enabled(plugin, ctx) or not _subscribed_to_line(plugin, ctx):
             continue
+        door = DOORS['block'][1 if ctx.preview else 0]
         impl = _impl_of(plugin)
-        if impl is None or not hasattr(impl, 'check'):
+        if impl is None or not hasattr(impl, door):
             if impl is not None:
-                warn(name, 'has no check()', 'the timing it declares cannot be served')
+                if ctx.preview:
+                    warn(name, f'has no {door}()',
+                         'the rehearsal skips it -- it still runs at the real timing')
+                else:
+                    warn(name, 'has no check()', 'the timing it declares cannot be served')
             continue
         try:
-            reason = impl.check(ctx)
+            reason = getattr(impl, door)(ctx)
         except (Exception, SystemExit) as e:     # noqa: BLE001
             warn(name, 'failed', e)
             continue

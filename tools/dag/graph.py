@@ -6,9 +6,9 @@ no `sys.exit`: a caller hands over the nodes it already has and gets an answer b
 is the only caller that is a CLI, and it loads this file by path the way every neighbour here is
 loaded (`tools/shared/loader.py`); the tests beside this file import it directly.
 
-The record's own words -- `status`, `dependencies`, `weight`, `tags` -- are read exactly as they are
-written on disk. Nothing here decides what a word means beyond "completed", "todo" and "shelved"
-being the three the graph is ranked by.
+The record's own words -- `status`, `dependencies` -- are read exactly as they are written on disk.
+Nothing here decides what a word means beyond "completed", "todo" and "shelved" being the three the
+graph is ranked by.
 """
 
 from __future__ import annotations

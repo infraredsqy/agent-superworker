@@ -169,10 +169,10 @@ def write_spec(project, node_id: str, spec: str) -> Path:
     """Put the generated spec in the new node's ledger directory.
 
     The text travels one way: it is written here, into the new node's `spec.md`, and nowhere else.
-    The node's record carries no cell for it, so `dag-manage add` is handed the title and the tags
-    and nothing beside them. Writing it here -- from the same `add` step, with the uuid the child
-    just minted -- is what keeps `plan()` a pure reader: the planner builds the text, `apply` is the
-    only thing that touches a file.
+    The node's record carries no cell for it, so `dag-manage add` is handed the title, and the
+    `inserted_by` identity when the package carries one, and nothing beside them. Writing it here --
+    from the same `add` step, with the uuid the child just minted -- is what keeps `plan()` a pure
+    reader: the planner builds the text, `apply` is the only thing that touches a file.
 
     `node_id` comes straight from the child process's own output, so it is checked before it reaches
     a path: a uuid from anywhere is still a uuid.

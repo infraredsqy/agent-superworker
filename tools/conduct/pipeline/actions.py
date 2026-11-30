@@ -470,7 +470,8 @@ def render_action(action: dict, as_json: bool = False, preview: bool = False) ->
             if not isinstance(item, dict):
                 continue
             # ... and at the nested level, where each further insertion's copy lives. What stays is
-            # what a reader needs: `title`, `tags`, `spec_path`, `fields`, `steps`, `note`.
+            # what a reader needs: `node_title`, `spec`, `note`, `steps`, `why`, `before_node`,
+            # `before_title`, and the plugin's own `fields`.
             for key in ('commands', 'add_command'):
                 pending = bool(item.pop(key, None)) or pending
             item.pop('spec_of', None)

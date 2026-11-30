@@ -166,8 +166,10 @@ BUILTIN = {
         'kind': 'word',
         'default': None,
         'layers': ('cycle',),
-        'summary': 'which model the sessions this line opens use (`provider/model`, carried whole '
-                   'to the opener; a call\'s own --model wins over it); unset means the call decides',
+        'summary': 'the model word this line carries on its record (free text); nothing in this '
+                   'tree reads it -- a session\'s model is answered on the spawner side '
+                   '(`DSH_CONDUCT_SPAWN_MODEL`, else the spawner\'s own default; the dsh spawner '
+                   'states none)',
     },
     'spawner': {
         'kind': 'word',

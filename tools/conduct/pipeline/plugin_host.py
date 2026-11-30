@@ -338,9 +338,10 @@ def _usable_offer(name: str, offer):
     cannot take back. Each field is checked against the type that edit will use it as, and a wrong
     one costs the plugin this pass (one warning naming the field), exactly like a raise.
 
-    `tags` is a list of strings and nothing else: a bare string would be read as one tag per
-    character by the graph tool's argv, so it is refused rather than wrapped -- a plugin that says
-    `"tags": "coding"` has a bug, and "coding" is not what it meant to write.
+    Absent is a legal answer for every field but the two the edit cannot run without: `title` and
+    `spec_of` must be stated (`fields`, `note`, `why`, `steps` read as their empty defaults), and
+    a field that IS present is checked against its reader's type -- `fields` a dict, `note` and
+    `why` strings, `steps` a list of strings.
 
     The steps an insertion action shows are the CORE's words (`actions._insertion_steps`: they carry
     the placeholder only `insertion.py` may spell, so an offer never has to state them). An offer that

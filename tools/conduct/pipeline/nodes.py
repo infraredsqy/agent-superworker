@@ -46,8 +46,8 @@ def dag_ready_nodes(project: Path, assume_completed=(), dag: dict | None = None)
         deps = n.get('dependencies', []) or []
         if all((nodes.get(d) or {}).get('status') == 'completed'
                 or d in assumed or d not in nodes for d in deps):
-            out.append({'id': uid, 'title': n.get('title', ''), 'mode': normalize_mode(n.get('mode')),
-                        'tags': [t for t in (n.get('tags') or []) if isinstance(t, str)]})
+            out.append({'id': uid, 'title': n.get('title', ''),
+                        'mode': normalize_mode(n.get('mode'))})
     return out
 
 

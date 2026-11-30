@@ -1,14 +1,15 @@
 """Standing instructions: the account and everything about "what is visible from where".
 
 Owns the account's vocabulary and read/write helpers, the position rules that decide which
-entries a reader sees from where the pipeline stands, and the `instruction` subcommands
+entries a reader sees from where it stands -- the reader's own dispatch claim, the node its
+dispatch named, and the line whose hand holds it -- and the `instruction` subcommands
 (add / list / resolve / rm / revive).
 """
 import json
 import sys
 
 from .store import (_holding_ids, _ledger_lock, _now, _read_instructions, _read_state,
-                    _write_instructions, ledger_dir_for)
+                    _write_instructions)
 from .pipeline_loader import _load_pipeline
 
 
@@ -153,37 +154,28 @@ def _cycle_of_node(running: list, node: str) -> str | None:
 
 
 def _position(project: str | None = None, node: str | None = None) -> tuple:
-    """`(current cycle id, current node id)` -- the line that carries work and the node in its hand.
+    """`(current cycle id, current node id)` -- the reader's position, and only what its own
+    claim pins.
 
     Read through the store's own door (`_read_state`) rather than the module-level `LEDGER_DIR`, so
     `--project` decides which workspace answers.
 
-    `node` is the reader saying where it stands (`instruction list --node <id>`), and it stands as
-    named: the node in the line's hand is not substituted for it. That is what the flag is for -- the
-    hand says where the LINE is, and the reader is saying which node it is the reader of. With one
-    running line the cycle half comes from state.json; with two or more side by side the named node
-    is what pins the line down as well (the running line holding it, when exactly one does).
+    The position is the reader's dispatch claim: the node its dispatch named it to work, said back
+    on the read line (`instruction list --node <id>`). Only that name pins anything -- the unique
+    line currently holding the node (`_cycle_of_node`, exactly one hit) is the line the read stands
+    on. The account invents no position out of the running book: a reader that cannot say which
+    node it works stands on no line, and nothing names it one for it -- with one line running or
+    with two, the answer to an unnamed read is the same silence.
 
-    When nothing says where the reader stands -- no running line, two of them and no node named, or
-    a named node no running line holds -- both halves come back None, and the reader judges each
-    entry by whether the line it is bound to still carries work (the wide reading, see
-    `instruction_in_scope`).
+    Both halves come back None when the claim pins nothing: no node named, or a named node that no
+    single running line holds (nobody's hand, or two lines holding the same node -- the same work
+    started by two lines at once).
     """
-    state = _read_state(project)
-    running = [c for c in state.get('cycles', []) if _holding_ids(c)]
-    if len(running) == 1:
-        cycle = running[0]
-    elif node:
-        cycle_id = _cycle_of_node(running, node)
-        if cycle_id is None:
-            return (None, None)
-        cycle = next(c for c in running if c['id'] == cycle_id)
-    else:
+    if not node:
         return (None, None)
-    if node:
-        return (cycle['id'], node)
-    holding = _holding_ids(cycle)
-    return (cycle['id'], holding[0] if holding else None)
+    running = [c for c in _read_state(project).get('cycles', []) if _holding_ids(c)]
+    cycle_id = _cycle_of_node(running, node)
+    return ((cycle_id, node) if cycle_id else (None, None))
 
 
 def _fold(entry: dict) -> dict:
@@ -222,17 +214,18 @@ def _instruct_empty_lines(total: int, scope: str | None, global_total: int) -> l
 
 
 def _nothing_visible_lines(total: int) -> list:
-    """The default view found nothing, on a project that has an account.
+    """The reader's view found nothing, on a project that has an account.
 
-    This is the dangerous silence: a session that reads it must be able to tell "there
-    is nothing for me here" from "there is nothing at all", and the second sentence is what keeps it
-    from reading as a green light.
+    This is the dangerous silence: a session that reads it must be able to tell "there is nothing
+    for me here" from "there is nothing at all", and the second sentence is what keeps it from
+    reading as a green light. It is also the gate's own sentence: an unnamed read lands here with
+    live entries on the account, and the sentence has to say why that is silence on purpose.
     """
     return ['No instruction is visible from this step.',
-            f'(The instruction record has {total} entries: they are bound to another line, or they '
-            f'are no longer in force. When the position cannot be pinned down '
-            f'these entries are still read out -- reading as empty means they really cannot reach '
-            f'this step.)']
+            f'(The instruction record has {total} entries: an entry reaches the session its '
+            f'dispatch named -- working the node its line holds, and saying so with --node. '
+            f'A reader that names no node stands on no line and carries not one byte. '
+            f'Reading as empty here means nothing really reaches this step.)']
 
 
 def _retired_scope_line(items: list) -> str | None:
@@ -380,19 +373,25 @@ def cmd_instruction_list(as_json: bool, live_only: bool, project: str | None = N
 
     Nothing is injected into a dispatch prompt, so this command is how a session learns
     what the user asked for: it runs it among its first commands and reads the answer. The default
-    view is therefore computed from WHERE the pipeline stands -- the line this session works on and
-    the node in its hand -- and not from the whole account: a view that is narrower than the truth is
-    a constraint that does not exist for the session reading it.
+    view is therefore the reader's own: the position is its dispatch claim -- the node its dispatch
+    named it to work, said back with `--node <id>` -- and the view is computed from there, not from
+    the whole account. A view narrower than the truth is a constraint that does not exist for the
+    session reading it; a view wider than the claim hands one line's working rule to a reader that
+    works nothing.
 
-    `--node <id>` is how a session says where it stands when the pointer cannot: that node stands as
-    named, and with two lines running side by side it is also what pins the line down -- a `cycle`
-    entry goes to the line whose hand holds that node and to nobody else. (It names a READER
-    position; no scope is measured against a node any more, so there is no `--node` on `add`.)
+    The gate is the unnamed read: naming no node is standing nowhere, and the answer is the
+    silence -- not even the globals. A record can only vouch for a session it dispatched and
+    noted (`meta/sessions/`, the `run` half); a consult, a hand-opened session, a session a node
+    was merely born in or discussed in was dispatched to no node, so nothing pins a line under
+    it, and nothing is read out to it. The `--node` half has no gate of its own: a named node
+    stands as named, and the unique line whose hand holds it is the line the read stands on --
+    a node nobody holds pins nothing, and the globals alone are what reach such a read.
 
     `--json` is the machine view of the same answer (a parseable array, `[]` when there is nothing).
     `--all`, `--live` and `--scope` are the account views: a caller asking for the raw rows gets the
     raw rows, with ids, marks and every entry of the account -- plus the retired rows counted in one
-    tail line, kept on disk and read by no view.
+    tail line, kept on disk and read by no view. The views are the owner's face and see everything;
+    the gate is the reader's, and the two do not mix.
     """
     rules = _scope_rules()
     if scope is not None and scope not in rules.SCOPES:
@@ -404,17 +403,15 @@ def cmd_instruction_list(as_json: bool, live_only: bool, project: str | None = N
     global_total = len([i for i in all_items if rules.entry_scope(i) == 'global'])
 
     if not all_entries and scope is None and not live_only:
-        # The default view: the position comes from `_position`, and whether an entry is read is
-        # the pipeline's one judgement (`instruction_in_scope`) -- closing out a node stands in the
-        # same position and uses the same judgement.
+        # The reader's view: the position comes from the reader's own claim (`_position`), and
+        # whether an entry is read is the pipeline's one judgement (`instruction_in_scope`).
+        # Naming no node pins no position, and the view answers empty before any entry is weighed.
         cur_cycle, cur_node = _position(project, node=node)
-        # The one thing the scope judgement needs (the lines that still carry work) is read on the
-        # judgement's side: this side does not piece together a second copy.
-        served = rules._scope_facts(ledger_dir_for(project).parent)
-        visible = [_fold(i) for i in all_items
-                   if _is_live(i)
-                   and not rules.instruction_is_retired(i)
-                   and rules.instruction_in_scope(i, served, cycle=cur_cycle)]
+        visible = [] if node is None else [
+            _fold(i) for i in all_items
+            if _is_live(i)
+            and not rules.instruction_is_retired(i)
+            and rules.instruction_in_scope(i, cycle=cur_cycle)]
         if as_json:
             print(json.dumps(visible, ensure_ascii=False, indent=2))
             return

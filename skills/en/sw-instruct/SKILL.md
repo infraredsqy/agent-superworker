@@ -17,11 +17,12 @@ All pipeline commands go through the `sw` CLI (`sw instruction --help` prints fu
 Copy the user's constraint **verbatim** into the list. `--scope` is required and controls who sees the entry:
 
 ```pwsh
-# global: visible to all future sessions that read the list, until removed
+# global: visible from any position a session can claim -- the session says where it stands
+# by naming its node on the read (`sw instruction list --node <id>`) -- until removed
 sw instruction add --text "<user's verbatim text>" --scope global
 
-# cycle: the sessions on this line see it while the line still carries work, and it fades
-# out once the line stands empty
+# cycle: the sessions working this line's nodes see it -- each names its node on the read --
+# and it goes out of sight with the line's hand: once the line holds no node, nobody reads it
 sw instruction add --text "<user's verbatim text>" --scope cycle --cycle <id>
 ```
 

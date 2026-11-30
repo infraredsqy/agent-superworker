@@ -109,6 +109,7 @@ disable-model-invocation: true
 sw instruction list --node <节点id> --project <项目根绝对路径>
 ```
 （当前工作目录确认为项目根时可省略 `--project`。）读出结果后全程遵守，不要猜测。
+- **`--node` 就是认领**：它锁定此刻握着该节点的那条线，`cycle` 指令只对该线生效；不点名读到的是空——始终带上派发给你的节点 id。只是创建过或讨论过该节点的会话没有派发认领，什么都不算。
 - 新增指令只能走 `/sw-instruct`，归档/恢复只能由用户操作，`scope: global` 指令长期有效无需核销。
 - 本线策略（`when_shelved`、`parallel`、`stop_after_nodes`、`model`、`spawner` 与维护阈值）在 `sw cycle current` 的 `Policy:` 行查看，或用 `sw config get <键> --cycle <cycle>` 读取，用 `sw config set <键> <值> --cycle <cycle>` 修改（用 `sw config unset <键> --cycle <cycle>` 取消）。
 

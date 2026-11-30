@@ -313,9 +313,10 @@ def main(argv=None) -> None:
     p_ins = sub.add_parser(
         'instruction', help='Standing user instructions (one account, two states)',
         description='Two scopes. Whether an entry can be read is decided by WHERE it was recorded, '
-                    'not by anyone remembering to resolve it: global = readable anywhere, by every '
-                    'session and on every line; cycle = readable while the line it was recorded on '
-                    'still carries work, and unreadable once that line stands empty. `add` binds '
+                    'not by anyone remembering to resolve it: global = readable from any position '
+                    'a reader can claim; cycle = readable from the sessions working the line it '
+                    'was recorded on -- the reader says where it stands with --node -- and from '
+                    'nowhere else. `add` binds '
                     'the line from the state, or takes the binding from `--cycle` when the state '
                     'cannot name one (two lines running side by side); a cycle entry with nothing '
                     'to bind to is refused, because an unbound entry is read as visible everywhere '
@@ -352,13 +353,16 @@ def main(argv=None) -> None:
         'list', help='What the user asked for, as seen from where you stand (the instruction '
                      'channel: nothing is injected into a prompt)',
         description='This is how an instruction reaches a session: run it among your first commands '
-                    'and read the answer. The default output is computed from WHERE the pipeline '
-                    'stands -- global entries always, a cycle entry while its line still carries '
-                    'work, and anything it cannot judge -- as plain sentences, with ids and '
+                    'and read the answer. The default output is computed from where YOU stand -- '
+                    'the node your dispatch named, said back with --node <id>: a cycle entry goes '
+                    'to the line whose hand holds that node and to nobody else, and naming no node '
+                    'reads as empty (the account invents no position, so a session the dispatch '
+                    'never named carries not one byte) -- as plain sentences, with ids and '
                     'bookkeeping folded away. `--json` is the same answer for a machine (an empty '
                     'array when there is nothing). `--all`, `--live` and `--scope` ask for the '
                     'ACCOUNT instead: the raw rows (archived entries included when `--all` says '
-                    'so), with rows carrying a retired scope word counted in one tail line.')
+                    'so), with rows carrying a retired scope word counted in one tail line -- the '
+                    'owner\'s face, and no gate applies to it.')
     p_il.add_argument('--json', action='store_true')
     p_il.add_argument('--live', action='store_true',
                       help='Account view: only the entries whose state is live')
@@ -372,9 +376,10 @@ def main(argv=None) -> None:
                            'your cwd may not be the project root -- the ledger root is resolved at '
                            'import time, so a wrong cwd silently reads an empty account')
     p_il.add_argument('--node', default=None,
-                      help='The DAG node you are working on: with two lines running side by side '
-                           'it is how this read knows which line you stand on (`cycle` entries go '
-                           'to their own line only). Default: not asked')
+                      help='The DAG node you work -- what your dispatch named you. It pins the '
+                           'line whose hand holds it (`cycle` entries go to that line only); a '
+                           'node nobody holds pins nothing, and without the flag the read answers '
+                           'empty. Default: not asked')
     p_ir = ins_sub.add_parser(
         'resolve', help='Archive one instruction (only the owner puts it out of force)')
     p_ir.add_argument('ins_id')

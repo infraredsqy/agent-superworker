@@ -11,10 +11,7 @@ two ways.
 
 from __future__ import annotations
 
-from pathlib import Path
-
-from .store import _state_module, load_dag, load_state
-from .planner import cycle_derived_state
+from .store import _state_module
 
 
 # ── instructions ─────────────────────────────────────────────────────────────
@@ -32,8 +29,9 @@ def instruction_is_live(ins: dict) -> bool:
 # ── scope: where an instruction can be seen from ───────────────
 # `scope` is the entry's main attribute, the way a declaration's scope is: it says WHERE the entry
 # is visible from, and nothing about whether it is still in force (`state` owns that). `global` is
-# visible anywhere; `cycle` while the line it was recorded on still carries work -- running, or
-# waiting on a human at its stop gate (`cycle_derived_state`).
+# visible from any position a reader can claim; `cycle` from the sessions working the line it was
+# recorded on -- the reader names the node its dispatch gave it, and the line whose hand holds that
+# node is the only line the entry is read on.
 SCOPES = ('global', 'cycle')
 #: The scope word an older account may still carry: `node` was a scope once, and it is retired, not
 #: refused. A retired row stays on disk exactly as it is, is skipped by every read that answers
@@ -77,54 +75,38 @@ def scope_binding(entry: dict) -> tuple:
     return (None, None)
 
 
-def _scope_facts(project: Path, dag: dict | None = None) -> set:
-    """The lines a `cycle`-scoped entry is measured against, read once per call: the lines that
-    carry work -- running (holding nodes), paused, or waiting on a human at a stop gate. An idle
-    line carries nothing, and neither does the derived archive: a milestone is history, and an
-    entry bound to it goes out of sight with the walk that finished.
-
-    `dag` is the graph the caller has already read: the close reads the whole graph once, and the
-    scope judgement reads the copy handed down instead of reading the disk again for itself. Left
-    out, it reads its own (the other entries have no ready copy).
-    """
-    nodes = (dag if dag is not None else load_dag(project)).get('nodes') or {}
-    return {c.get('id') for c in load_state(project).get('cycles', [])
-            if cycle_derived_state(c, nodes) not in ('idle', 'archived')}
-
-
-def instruction_in_scope(ins: dict, served: set, cycle: str | None = None) -> bool:
+def instruction_in_scope(ins: dict, cycle: str | None = None) -> bool:
     """Can this entry be seen from the step being built?
 
     `global` always can -- an entry with nothing to measure against, or a scope this reader does not
-    know, stays visible too: the direction of the error is "noisy", never "silently dropped".
+    know, stays visible: the direction of the error is "noisy", never "silently dropped". That is
+    about the entry's own scope word, not about the reader: it decides what an unclear entry means,
+    never who gets to read it.
 
     A `cycle` entry is read against **where the reader stands** (`cycle`, the line the reader works
-    on): the judgement is an exact comparison -- the entry's own binding against that line -- which
-    is the whole rule: a session running `instruction list` and the close settling a node stand in
-    the same place, so they read the same constraints. A constraint bound to another line is not
-    read at this one.
-
-    Left out, the entry falls back to the line it is bound to still carrying work (`served`, the
-    reading `_scope_facts` computes): that is the wide reading, and it exists for a reader whose
-    place nothing can pin down -- with two lines running side by side and no line named, "its line
-    still carries work" is true of every line the project runs, so the entry is read rather than
-    dropped. Missing a real constraint is the expensive mistake; carrying an extra line is not.
+    on -- the node its dispatch named, pinned to its line by the holding): the judgement is an exact
+    comparison, and that is the whole rule. A reader naming no node stands on no line, and the
+    entry is held back, not read out -- a working rule of one line is nobody else's business, and
+    silence costs the outside reader nothing. Reading the line's rule into a stranger's eyes is the
+    leak; missing the reader's place is not.
     """
     kind, bound = scope_binding(ins)
     if kind == 'cycle':
-        if cycle is not None:
-            return bound == cycle
-        return bound in served
+        if cycle is None:
+            return False
+        return bound == cycle
     return True
 
 
 # How an instruction reaches the session that has to obey it: the session runs
-# `state-manage.py instruct list` and reads what is visible from where the pipeline stands. Nothing
-# is injected into a prompt.
+# `state-manage.py instruct list` and reads what is visible from where IT stands -- the node its
+# dispatch named, said back with `--node`. Nothing is injected into a prompt, and the record grants
+# nothing to a session that says no node: the notes it keeps (`meta/sessions/`) are provenance, not
+# claims -- creating a node or talking about it is not working it.
 #
 # There is deliberately no "write `done` when the scope ends" step either. Visibility is a pure
-# derivation -- `scope` + the bound line + the records as they stand -- so an entry that has gone
-# out of sight is simply not read out, and `state: live` keeps its one meaning: declared, never
-# withdrawn. Writing an ending at the close would put "somebody has to remember to run this at that
-# moment" back into the guarantee, and it would leak the first time a node was closed by hand, a
-# cycle was abandoned, or the closing path was never reached -- while buying nothing.
+# derivation -- `scope` + the reader's claim + the records as they stand -- so an entry that has
+# gone out of sight is simply not read out, and `state: live` keeps its one meaning: declared,
+# never withdrawn. Writing an ending at the close would put "somebody has to remember to run this
+# at that moment" back into the guarantee, and it would leak the first time a node was closed by
+# hand, a cycle was abandoned, or the closing path was never reached -- while buying nothing.

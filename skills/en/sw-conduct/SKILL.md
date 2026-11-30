@@ -111,6 +111,7 @@ sw instruction list --node <node id>
 ```
 
 (Pass `--project <abs project root>` as well if your cwd might not be the project root.) Nothing is auto-injected by the host—running this command is how instructions reach the session.
+- **Your `--node` is the claim**: it pins the line whose hand holds that node, and `cycle` entries reach that line only. Naming no node reads as empty—always name the node your dispatch gave you; a session that merely created or discussed the node was dispatched to no node and claims nothing.
 - Instructions are added only via `/sw-instruct` and archived/restored only by the user; `scope: global` instructions remain active and need no sign-off.
 - Cycle policies (`when_shelved`, `parallel`, `stop_after_nodes`, `model`, `spawner`, plus maintenance thresholds) appear on the `Policy:` line of `sw cycle current` and are set via `sw config set <key> <value> --cycle <cycle>` (`sw config unset <key> --cycle <cycle>` clears them).
 

@@ -77,7 +77,7 @@ __all__ = [
 
     # instruct: the account, and the scope judgement
     'instruction_is_live', 'SCOPES', 'RETIRED_SCOPES', 'DEFAULT_SCOPE', 'entry_scope',
-    'instruction_is_retired', 'scope_binding', '_scope_facts', 'instruction_in_scope',
+    'instruction_is_retired', 'scope_binding', 'instruction_in_scope',
 
     # nodes: the ready set, the line's own subgraph, the pick
     'dag_ready_nodes', '_rank_ready_nodes', 'node_holders', '_free_ready', 'ranked_ready_nodes',

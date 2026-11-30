@@ -17,10 +17,10 @@ disable-model-invocation: true
 将调用行中的约束**原话照抄**写入清单，`--scope` 为必填项，决定该条指令的可见范围：
 
 ```pwsh
-# global：后续所有读取清单的会话均可见，持续生效
+# global：从任何认领得到的位置都可见——会话读清单时用 --node 报上自己手上的节点——持续生效
 sw instruction add --text "<用户原话>" --scope global
 
-# cycle：这条线上的会话看见，这条线手里还有活就一直在；线空了就读不到了
+# cycle：正在做这条线节点的会话看得见（各自读清单时报上节点）；线的手一空，就没人读得到了
 sw instruction add --text "<用户原话>" --scope cycle --cycle <id>
 ```
 

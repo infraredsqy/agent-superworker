@@ -2,10 +2,13 @@
 two states.
 
 Nothing is injected into a dispatch prompt any more, so `instruction list` IS the instruction channel
--- a session runs it among its first commands and reads where it stands. Everything here is about
-that account: what it keeps verbatim, which entries a reader can see from where, and what the owner
-can take back. The `node` scope is retired: an older account's rows carrying that word stay on disk,
-are read by no view, and are counted in the account views.
+-- a session runs it among its first commands and reads where it stands. Where it stands is its own
+dispatch claim: the node its dispatch named, said back with `--node`, and the read pins nothing the
+account cannot vouch for -- naming no node is standing nowhere, and the answer is the silence. The
+owner's views (`--all` / `--live` / `--scope`) see everything and carry no gate. Everything here is
+about that account: what it keeps verbatim, which entries a reader can see from where, and what the
+owner can take back. The `node` scope is retired: an older account's rows carrying that word stay on
+disk, are read by no view, and are counted in the account views.
 """
 
 from __future__ import annotations
@@ -16,11 +19,11 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
-from cases_base import Base, NODE, NODE2  # noqa: E402
+from cases_base import Base, NODE, NODE2, pipeline  # noqa: E402
 from harness import run_dag, run_state_manage  # noqa: E402
 
 __all__ = ['TestInstructionScope', 'TestInstructionTargets', 'TestInstructionAuthority',
-           'TestInstructionRemoval', 'TestInstructionRevival']
+           'TestInstructionClaimGate', 'TestInstructionRemoval', 'TestInstructionRevival']
 
 
 class TestInstructionScope(Base):
@@ -50,51 +53,60 @@ class TestInstructionScope(Base):
         return ins_id
 
     def test_a_global_entry_is_readable_anywhere(self):
+        """Anywhere a reader can claim a position: the read names the node it works, and the
+        global reaches it there -- on this line, on another, on no line in particular."""
         sb = self.with_cycle()
         sb.instruct('a global constraint')
 
-        visible = sb.instruct_visible_cli()
+        visible = sb.instruct_visible_cli(node=NODE)
         self.assertEqual([i['text'] for i in visible], ['a global constraint'])
 
     def test_a_cycle_entry_is_readable_while_its_line_carries_work(self):
-        """`cycle` is measured against the line still carrying work -- running, or waiting on a
-        human at a gate. The line going idle is what takes the entry out of sight; no status word
-        is involved, because no record carries one."""
+        """`cycle` is read where the reader names a node the line holds: the entry reaches that
+        line's workers exactly, and the node leaving the hand is what takes it out of their
+        sight. No status word is involved, because no record carries one."""
         sb = self.with_cycle()
         sb.instruct('a constraint for this line', scope='cycle')
 
         entry = sb.instruct_list()[0]
         self.assertEqual(entry['scope'], 'cycle')
         self.assertEqual(entry['cycle'], 'cyc')
-        self.assertEqual([i['text'] for i in sb.instruct_visible_cli()], ['a constraint for this line'])
+        self.assertEqual([i['text'] for i in sb.instruct_visible_cli(node=NODE)],
+                         ['a constraint for this line'])
 
         sb.write_signal('cyc', NODE, 'completed', 'done')
         sb.settle(NODE)
-        self.assertEqual(sb.instruct_visible_cli(), [],
-                         'the line went idle, and the entry went out of sight with it')
+        self.assertEqual(sb.instruct_visible_cli(node=NODE), [],
+                         'the node left the line\'s hand, and the entry went out of sight with it')
 
-    def test_a_cycle_entry_survives_at_a_gate(self):
-        """Waiting on a human is still carrying work: behind a checkpoint gate the line's cycle
-        entry is read as ever, and the approval that clears the gate does not change that -- what
-        ends the entry is the line going idle."""
+    def test_the_read_follows_the_hand_not_the_gate(self):
+        """A line paused at its unapproved checkpoint holds nothing: nobody works a node of its,
+        so the entry reaches no reader at all -- named or unnamed. The approval lets the line pin
+        its next node, and THAT is what puts the row back within reach: of the next worker the
+        line holds, not of the gate."""
         sb = self.make()
         sb.add_node(NODE, 'UI design', mode='checkpoint')
         sb.add_node(NODE2, 'what comes next', mode='auto', deps=[NODE])
         sb.start_cycle(nodes=[NODE, NODE2])
         sb.instruct('a constraint for this line', scope='cycle')
 
+        self.assertEqual([i['text'] for i in sb.instruct_visible_cli(node=NODE)],
+                         ['a constraint for this line'],
+                         'while the line holds the node, its worker reads the entry')
+
         sb.write_signal('cyc', NODE, 'completed', 'done')
         sb.settle(NODE)
-        self.assertEqual([i['text'] for i in sb.instruct_visible_cli()],
-                         ['a constraint for this line'],
-                         'the gate is waiting on a human, and the entry is still in force')
+        self.assertEqual(sb.instruct_visible_cli(node=NODE), [],
+                         'the hand is empty while the gate waits, so nobody stands on the line')
+        self.assertEqual(sb.instruct_visible_cli(), [],
+                         'and no unnamed read invents a position out of the waiting line')
 
         run_dag(sb.root, 'approve', NODE)
         sb.advance('cyc')
         self.assertEqual(sb.current_node(), NODE2)
-        self.assertEqual([i['text'] for i in sb.instruct_visible_cli()],
+        self.assertEqual([i['text'] for i in sb.instruct_visible_cli(node=NODE2)],
                          ['a constraint for this line'],
-                         'running again changes nothing about the reading')
+                         'the approval put the line back to work, and its worker reads again')
 
     def test_an_entry_records_the_node_the_line_held_as_provenance(self):
         """`add` still writes WHICH node the line held when the sentence was said -- provenance,
@@ -126,7 +138,7 @@ class TestInstructionScope(Base):
         ins_id = self.forge_node_row(sb)
         before = sb.read_instructions()
 
-        self.assertEqual([i['text'] for i in sb.instruct_visible_cli()],
+        self.assertEqual([i['text'] for i in sb.instruct_visible_cli(node=NODE)],
                          ['a constraint this tool wrote'],
                          'the retired row is not read out beside the live ones')
         self.assertNotIn(ins_id, [r['id'] for r in sb.instruct_list_cli()],
@@ -176,13 +188,13 @@ class TestInstructionScope(Base):
         self.assertIn('invalid choice', proc.stderr)
         self.assertIn("'global', 'cycle'", proc.stderr)
 
-    def test_two_lines_side_by_side_read_the_wide_way_when_nothing_names_your_place(self):
-        """When the position cannot be pinned, lean to the noisy side.
+    def test_an_unnamed_read_stands_on_no_line_and_reads_no_lines_entries(self):
+        """No name, no position: the read invents nothing out of the running book.
 
-        With two lines running side by side and nothing saying which node is in hand, the pointer
-        cannot tell which line is asking, so `cycle`-scoped entries are read out as they stand --
-        missing a real constraint costs far more than reading one unrelated entry too many. Say
-        which node is in hand, and the read follows that line."""
+        With two lines running side by side and nothing naming the reader's node, no line is the
+        reader's -- and a working rule of one line is nobody else's business, so it is held back
+        rather than read out. Silence costs the outside reader nothing; a line's rule in a
+        stranger's eyes is the leak. Naming the node pins the line down, and the read follows it."""
         sb = self.make()
         sb.add_node(NODE, 'UI design', mode='auto')
         sb.add_node(NODE2, 'another line', mode='auto')
@@ -190,17 +202,18 @@ class TestInstructionScope(Base):
         sb.start_cycle('two', nodes=[NODE2])
         sb.instruct('constraint of one', scope='cycle', cycle='one')
 
-        self.assertEqual([i['text'] for i in sb.instruct_visible_cli()], ['constraint of one'])
+        self.assertEqual(sb.instruct_visible_cli(), [])
         self.assertEqual([i['text'] for i in sb.instruct_visible_cli(node=NODE)], ['constraint of one'])
         self.assertEqual(sb.instruct_visible_cli(node=NODE2), [])
 
-    def test_the_default_view_is_computed_from_where_the_pipeline_stands(self):
-        """Both scopes at once, and the answer is the union of what is live from here."""
+    def test_the_default_view_is_computed_from_where_the_reader_stands(self):
+        """Both scopes at once, read from the node the reader names: the answer is the union of
+        what is live from there."""
         sb = self.with_cycle()
         sb.instruct('the global constraint')
         sb.instruct('the constraint for this line', scope='cycle')
 
-        self.assertEqual({i['text'] for i in sb.instruct_visible_cli()},
+        self.assertEqual({i['text'] for i in sb.instruct_visible_cli(node=NODE)},
                          {'the global constraint', 'the constraint for this line'})
 
     def test_an_unbound_cycle_entry_is_refused(self):
@@ -250,7 +263,7 @@ class TestInstructionScope(Base):
         sb = self.with_cycle()
         sb.instruct('a global constraint')
         rows = sb.instruct_list_cli()
-        folded = sb.instruct_visible_cli()
+        folded = sb.instruct_visible_cli(node=NODE)
 
         self.assertEqual(rows[0]['text'], 'a global constraint')
         self.assertIn('id', rows[0])
@@ -270,7 +283,7 @@ class TestInstructionTargets(Base):
         targets = {i['text']: i['target'] for i in sb.instruct_list()}
         self.assertEqual(targets, {'a constraint every stage reads': 'stage', 'a constraint read only at the close': 'boundary'})
         # Both are part of the same read: the target says WHO cares, not whether it is live.
-        self.assertEqual({i['text'] for i in sb.instruct_visible_cli()},
+        self.assertEqual({i['text'] for i in sb.instruct_visible_cli(node=NODE)},
                          {'a constraint every stage reads', 'a constraint read only at the close'})
 
     def test_a_target_outside_the_two_is_refused(self):
@@ -295,7 +308,7 @@ class TestInstructionAuthority(Base):
         sb, ins_id = self.seeded()
         sb.instruct_resolve(ins_id, 'withdrawn')
 
-        self.assertEqual(sb.instruct_visible_cli(), [])
+        self.assertEqual(sb.instruct_visible_cli(node=NODE), [])
         rows = sb.instruct_list_cli()
         self.assertEqual(rows[0]['state'], 'withdrawn')
         self.assertEqual(rows[0]['text'], 'a global constraint')
@@ -326,7 +339,7 @@ class TestInstructionAuthority(Base):
         rows = {r['id']: r for r in sb.instruct_list_cli()}
         self.assertEqual(rows[ins_id]['state'], 'withdrawn')
         self.assertEqual(rows[ins_id]['text'], 'a constraint for this line')
-        self.assertEqual([i['text'] for i in sb.instruct_visible_cli()], ['a new constraint'])
+        self.assertEqual([i['text'] for i in sb.instruct_visible_cli(node=NODE)], ['a new constraint'])
 
     def test_the_account_has_only_one_move_left(self):
         """Two states, one of them written by the owner: anything else `resolve` is asked for is
@@ -344,7 +357,8 @@ class TestInstructionAuthority(Base):
         sb.instruct('the constraint that stays')
         sb.instruct_resolve(ins_id, 'withdrawn')
 
-        self.assertEqual([i['text'] for i in sb.instruct_visible_cli()], ['the constraint that stays'])
+        self.assertEqual([i['text'] for i in sb.instruct_visible_cli(node=NODE)],
+                         ['the constraint that stays'])
 
     def test_a_prompt_carries_no_instruction_text(self):
         """The channel is `instruction list`, run by the session itself; a box assembled into the
@@ -375,11 +389,79 @@ class TestInstructionAuthority(Base):
         sb, ins_id = self.seeded()
         other = self.make()
 
-        proc = run_state_manage(other.root, 'instruction', 'list', '--project', str(sb.root))
+        proc = run_state_manage(other.root, 'instruction', 'list', '--project', str(sb.root),
+                                '--node', NODE)
 
         self.assertEqual(proc.returncode, 0, proc.stderr)
         self.assertIn('a global constraint', proc.stdout)
         self.assertTrue((sb.root / '.superworker' / 'instructions.json').exists())
+
+
+class TestInstructionClaimGate(Base):
+    """The visibility gate on the reader's view: an entry reaches the session its dispatch named,
+    working the node its line holds, and saying so with `--node`. Nothing else reads out -- not to
+    a reader that names no node, not on the strength of a note -- and the owner's views still see
+    everything."""
+
+    def with_line(self):
+        """One line holding one node, with a standing rule and the line's own rule on the account."""
+        sb = self.make()
+        sb.add_node(NODE, 'UI design', mode='auto')
+        sb.start_cycle()
+        sb.instruct('a rule the whole project counts by')
+        sb.instruct('the working rule of this line', scope='cycle')
+        return sb
+
+    def test_a_reader_that_names_no_node_reads_empty(self):
+        """No name, no position: the live read is the silence -- both scopes -- while the account
+        holds live entries. The gate is the reader's, so `--json` answers the same empty."""
+        sb = self.with_line()
+
+        self.assertEqual(sb.instruct_visible_cli(), [])
+        human = sb._tool('instruction', 'list', cli=True)
+        self.assertEqual(human.returncode, 0, human.stderr)
+        self.assertIn('No instruction is visible from this step.', human.stdout)
+        self.assertIn('(The instruction record has 2 entries', human.stdout,
+                      'the count is what keeps the silence from reading as a green light')
+
+    def test_the_dispatched_reader_reads_its_line_and_the_globals(self):
+        """The claim: naming the node the dispatch gave you -- and that the line holds -- is what
+        opens the read, and it opens onto the globals and the line's own rule, exactly there."""
+        sb = self.with_line()
+
+        visible = sb.instruct_visible_cli(node=NODE)
+        self.assertEqual([i['text'] for i in visible],
+                         ['a rule the whole project counts by', 'the working rule of this line'])
+
+    def test_a_note_claims_nothing(self):
+        """The record's session notes are provenance, not claims: a node whose note names a birth
+        conversation and a run still grants nothing to an unnamed read. Creating or talking about
+        a node is not working it, and no note stands in for the name the read never got."""
+        sb = self.with_line()
+        pipeline.note_session(sb.root, NODE, 'discussion', 'sess-born')
+        pipeline.note_session(sb.root, NODE, 'run', 'sess-run')
+        noted = pipeline.session_note(sb.root, NODE)
+        self.assertEqual(['sess-born'], [e['session'] for e in noted['discussion']])
+        self.assertEqual(['sess-run'], [e['session'] for e in noted['run']])
+
+        self.assertEqual(sb.instruct_visible_cli(), [],
+                         'notes on the account open no read; only the name does')
+
+    def test_the_owner_views_are_not_gated(self):
+        """`--all`, `--live` and `--scope` are the account: raw rows with ids, everything in force
+        -- while the reader's view beside them answers the silence."""
+        sb = self.with_line()
+
+        self.assertEqual(sb.instruct_visible_cli(), [])
+        rows = sb.instruct_list_cli()
+        self.assertEqual({r['text'] for r in rows},
+                         {'a rule the whole project counts by', 'the working rule of this line'})
+        live = json.loads(run_state_manage(sb.root, 'instruction', 'list', '--json',
+                                           '--live').stdout)
+        self.assertEqual(len(live), 2, '`--live` is an account view: every live row, gate or no gate')
+        globals_ = json.loads(run_state_manage(sb.root, 'instruction', 'list', '--json',
+                                               '--scope', 'global').stdout)
+        self.assertEqual([r['text'] for r in globals_], ['a rule the whole project counts by'])
 
 
 class TestInstructionRemoval(Base):
@@ -404,7 +486,7 @@ class TestInstructionRemoval(Base):
 
         self.assertEqual([e['id'] for e in sb.instruct_list()], [ids[1]])
         self.assertEqual([e['id'] for e in sb.instruct_list_cli()], [ids[1]])       # --all --json
-        self.assertEqual([e['id'] for e in sb.instruct_visible_cli()], [ids[1]])    # the default view
+        self.assertEqual([e['id'] for e in sb.instruct_visible_cli(node=NODE)], [ids[1]])  # the reader's view
         human_all = sb._tool('instruction', 'list', '--all', cli=True).stdout
         self.assertNotIn(ids[0], human_all)
         self.assertNotIn('constraint 1', human_all)
@@ -500,8 +582,9 @@ class TestInstructionRevival(Base):
         self.assertEqual('live', entry['state'])
         self.assertIsNone(entry['resolved_at'])
         self.assertNotIn('resolved_by', entry)
-        self.assertEqual([ins_id], [i['id'] for i in sb.instruct_visible_cli()])
-        self.assertIn('a global constraint', sb._tool('instruction', 'list', cli=True).stdout)
+        self.assertEqual([ins_id], [i['id'] for i in sb.instruct_visible_cli(node=NODE)])
+        self.assertIn('a global constraint',
+                      sb._tool('instruction', 'list', '--node', NODE, cli=True).stdout)
 
     def test_an_entry_that_is_already_live_is_refused(self):
         sb, ins_id = self.archived()

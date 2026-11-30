@@ -1,11 +1,12 @@
 """The line's life cycle over an explicit subgraph: the doors that color work in, the gates that
 keep ownership exclusive, and the readings derived from the records.
 
-Eight cases, one per contract corner this alignment pins: the required `--nodes`, the two-step
+Nine cases, one per contract corner this alignment pins: the required `--nodes`, the two-step
 intake, the exclusivity gate and the delivered-node refusals, the derived archive (with the old
 record's smooth reading), the pause bit, the width read off the whole settings chain, and the
-tolerant read of old keys. The pick's view of the subgraph (scope drops rows, the three stop
-reasons) lives in `cases_select.py`; the close end lives in `cases_node.py`.
+tolerant read of old keys (a bare `holding` row included). The pick's view of the subgraph (scope
+drops rows, the three stop reasons) lives in `cases_select.py`; the close end lives in
+`cases_node.py`.
 
     python conduct/tests/cases_subgraph.py         # run this file alone
     python conduct/tests/test_conduct_pipeline.py  # with the whole suite
@@ -221,7 +222,7 @@ class TestCompatReads(Base):
         state = sb.state()
         state['cycles'][0]['tags'] = self.OLD_TAGS
         state['cycles'][0]['status'] = self.OLD_STATUS
-        state['cycles'][0]['holding'] = [{'id': NODE, 'since': None}]   # the bare-shape reading too
+        state['cycles'][0]['holding'] = [{'id': NODE, 'since': None}]   # the canonical claim row
         sb.rewrite_state(state)
 
         # every reader answers as if the keys were not there, and the keys stay on disk
@@ -234,6 +235,27 @@ class TestCompatReads(Base):
         self.assertEqual(0, listed.returncode, listed.stderr)
         self.assertNotIn('coding', listed.stdout,
                          'the retired range word is nobody\'s reading any more')
+
+    def test_a_bare_holding_row_reads_as_the_canonical_claim(self):
+        """An old line's `holding` may be bare id strings. The read canonicalizes on the fly -- a
+        bare string is `{'id': ..., 'since': None}` -- and every reader of the claim answers on it:
+        the claim order, the derived state, the plan. The record keeps its bare shape on disk."""
+        sb = self.make()
+        sb.add_node(NODE, 'UI design', mode='auto')
+        sb.start_cycle()
+        state = sb.state()
+        state['cycles'][0]['holding'] = [NODE]          # the bare shape an old line wrote
+        sb.rewrite_state(state)
+
+        self.assertEqual([{'id': NODE, 'since': None}], pipeline._holding_of(sb.cycle()),
+                         'the bare string reads as the canonical claim row, its since unknown')
+        self.assertEqual([NODE], sb.holding_ids())
+        self.assertEqual('running', pipeline.cycle_derived_state(sb.cycle(), sb.dag()['nodes']),
+                         'the claim reads, so the line is running, not empty-handed')
+        action = sb.plan()
+        self.assertEqual('dispatch', action['action'], 'the plan hands the held node out again')
+        self.assertEqual([NODE], sb.cycle()['holding'],
+                         'a read migrates nothing: the bare rows stay bare on disk')
 
 
 if __name__ == '__main__':

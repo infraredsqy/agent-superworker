@@ -5,6 +5,10 @@ The five questions the drain seam hands this plugin, in the order the implementa
 file level (`meta/host.json` and `meta/routes/<line>.json` written by hand into a temp project).
 No session is ever opened: what is pinned is the criterion, never the wording.
 
+Before the five stands the switch: this tree's declaration ships it off at the factory, so a code
+line that states nothing is never asked at all -- the code-line scenes below state it on at the
+line, which is where a real line's own switch word lands.
+
 How to run (either works):
 
     python -m unittest discover -s plugins/review/tools/tests -t plugins/review/tools
@@ -113,6 +117,10 @@ class JudgementCase(unittest.TestCase):
                            'ended_at': '2020-01-01T00:00:03Z', 'result': 'completed'}]}
         return Ctx(self.root, cycle, nodes, node_id=closed or self.WORK, knobs=knobs)
 
+    #: The switch stated on at the line: the way a real line opens the door now that the factory
+    #: ships it off (`sw config set review_auto on --cycle <line>` writes exactly this cell).
+    SWITCH_ON = {'review_auto': 'on'}
+
     def offer(self, ctx: Ctx):
         return review.offer(ctx)
 
@@ -126,16 +134,29 @@ class TestTheJudgementChain(JudgementCase):
         silent = self.offer(self.scene(kind='none'))
         self.assertIsNone(silent, 'a none line without its own switch got a round')
 
-        stated = self.scene(kind='none', policies={'review_auto': 'on'})
+        stated = self.scene(kind='none', policies=self.SWITCH_ON)
         made = self.offer(stated)
         self.assertTrue(made, 'a none line that states the switch on got no round')
+
+    def test_a_plain_code_line_ships_silent_the_factory_default_is_off(self):
+        """This tree ships the switch off at the factory: a code line that states nothing resolves
+        the host's one gate to off, so the judgement is never asked and the drain reads as an
+        archive -- no review node, no WARNING, the line gone quiet. The gate and the chain it reads
+        are the core's (conduct's own suite drives them at every layer); what is pinned here is
+        this plugin's own half of that silence, the declaration beside this implementation."""
+        decl = review.declaration()
+        self.assertEqual(decl['enable_knob'], 'review_auto',
+                         'the factory cell pinned here is not the live switch')
+        cell = decl['knobs']['review_auto']
+        self.assertEqual(cell['kind'], 'switch')
+        self.assertEqual(cell['default'], 'off', 'the factory ships the switch on again')
 
     def test_the_rounds_run_one_after_another_and_a_passed_one_ends_the_job(self):
         """A fresh drain names round 1; the next drain names round 2 and the node it follows. When
         the just-closed node is one of this plugin's own, the work was judged and passed -- the
         drain without a new insert is the archive."""
         self.grounds()
-        first = self.offer(self.scene())
+        first = self.offer(self.scene(policies=self.SWITCH_ON))
         self.assertTrue(first, 'a drained line with grounds got no round')
         self.assertEqual(f'Review round 1: cycle c1', first['title'])
         self.assertIn('acceptance review round 1', first['why'])
@@ -147,7 +168,7 @@ class TestTheJudgementChain(JudgementCase):
         # name, which is what the dedupe question reads back
         self.assertNotIn('identity', first)
 
-        second = self.offer(self.scene(rounds=1))
+        second = self.offer(self.scene(rounds=1, policies=self.SWITCH_ON))
         self.assertTrue(second, 'a second drain got no round')
         self.assertEqual('Review round 2: cycle c1', second['title'])
         two = second['spec_of']('uuid-2')
@@ -155,21 +176,23 @@ class TestTheJudgementChain(JudgementCase):
         self.assertIn('report.md', two)
 
         # an open round of this identity still blocks the next one (the belt to the suspenders)
-        blocked = self.scene(open_review=True)
+        blocked = self.scene(open_review=True, policies=self.SWITCH_ON)
         self.assertIsNone(self.offer(blocked), 'a round was offered while one is still open')
 
         # and the passed round: the node the settle just closed is one of this plugin's own
-        passed = self.scene(rounds=1, closed='review-1')
+        passed = self.scene(rounds=1, closed='review-1', policies=self.SWITCH_ON)
         self.assertIsNone(self.offer(passed), 'a passed round asked for another one')
 
     def test_the_ceiling_and_the_last_allowed_round(self):
         """A line that has had its last allowed round archives; the round AT the cap is offered, and
         it says so -- in the title, the why, and a completion rule that forbids adding nodes."""
         self.grounds()
-        spent = self.scene(rounds=1, knobs={'max_review_rounds': 1})
+        spent = self.scene(rounds=1, knobs={'max_review_rounds': 1},
+                           policies=self.SWITCH_ON)
         self.assertIsNone(self.offer(spent), 'the ceiling did not stop the line')
 
-        at_cap = self.scene(rounds=0, knobs={'max_review_rounds': 1})
+        at_cap = self.scene(rounds=0, knobs={'max_review_rounds': 1},
+                            policies=self.SWITCH_ON)
         made = self.offer(at_cap)
         self.assertTrue(made, 'the cap round itself was not offered')
         self.assertIn('the last allowed round', made['why'])
@@ -178,15 +201,16 @@ class TestTheJudgementChain(JudgementCase):
         self.assertIn('hand in `failed`', text)
 
     def test_missing_fork_grounds_let_the_line_archive_out_loud(self):
-        """No capability file, or no anchor for this line: the plugin raises, so the door prints the
-        one WARNING a skip has -- the sentence names the piece that is missing."""
-        ctx = self.scene()
+        """The switch stated on at the line -- the only way the door opens now -- and no capability
+        file, or no anchor for this line: the plugin raises, so the door prints the one WARNING a
+        skip has, and the line archives. The sentence names the piece that is missing."""
+        ctx = self.scene(policies=self.SWITCH_ON)
         with self.assertRaises(RuntimeError) as raised:
             self.offer(ctx)
         self.assertIn('host.json', str(raised.exception))
 
         self.grounds(fork=True, anchor=False)
-        ctx = self.scene()
+        ctx = self.scene(policies=self.SWITCH_ON)
         with self.assertRaises(RuntimeError) as raised:
             self.offer(ctx)
         self.assertIn('routes/c1.json', str(raised.exception))

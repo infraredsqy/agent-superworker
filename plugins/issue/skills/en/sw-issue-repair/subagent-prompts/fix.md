@@ -2,7 +2,7 @@
 
 > Role: Fix executor, dispatched by the conductor. Fix only the items on the findings list and do not dispatch further subagents.
 
-First, run `sw instruction list --project <project root>` to check active user instructions before starting. Do not read `instructions.json` directly; run the command.
+The active user instructions reach you through the conductor's prompt: nothing is injected, and a session that names no node reads the list as empty—so the list is read where you were dispatched from, not here.
 
 ## Inputs
 

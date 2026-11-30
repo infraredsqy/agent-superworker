@@ -6,7 +6,7 @@
 >
 > 1. **一个轴一套词。** 同一个词形不许出现在两个轴上。
 > 2. **异义必分，同义可留。** 跨轴复用只在两处说的是**同一件事**时才允许：`completed`（交付了），以及 `running`（活在跑 —— 一个节点在某条线手里、一条线手里有活，同一件事的两个粗细）。
-> 3. **派生词带 `-ing`，盘上的词不带。** 看到 `running` / `ready` / `waiting` 就知道它是算出来的，不在档案里。（线上的 `paused` / `archived` 同为推导，词形是这一条的两个例外：一个是显式位的读法，一个是里程碑的读法。）
+> 3. **派生词带 `-ing`，盘上的词不带。** 看到 `running` / `ready` / `waiting` 就知道它是算出来的，不在档案里。（线上的 `paused` / `archived` 与节点上的 `unassigned` 同为推导，词形是这一条的例外：一个是显式位的读法，一个是里程碑的读法，一个是没有主人的读法。）
 
 ## 一、轴 ① 节点的状态
 
@@ -36,7 +36,7 @@
 | `policies.when_shelved` | 搁置时怎么办 | 自己的节点没交付（于是被搁置）时：`stop`（缺省，停下等人）还是 `continue`（接着挑下一个）。**两种取值下节点都标 `shelved`** |
 | `policies.parallel` | 同时持有几个节点 | 正整数；线不写就沿链继承（项目层 → 机器层 → 出厂 1） |
 | `policies.stop_after_nodes` | 跑够几个节点就停 | 正整数；不写就没有这个停点，也放宽不了节点自己的 mode |
-| `policies.model` | 会话用什么模型 | `provider/model`，原样交给 opener；不写就由调用当场定 |
+| `policies.model` | 会话用什么模型 | `provider/model`，落在线记录上的一个词旋钮；派发链不读它 —— 会话的模型归 spawner 一侧当场定 |
 | `policies.spawner` | 会话由谁开 | `dsh` / `zcode` |
 
 这些名字收 `cycle` 层（`parallel` 连项目与全局两层一起收）：`policies.` 是策略的落点，`kind`
@@ -79,6 +79,7 @@
 |---|---|---|
 | `running` | 在手 | 节点是 `todo`，**且**它在 cycle 的 `holding` 里 |
 | `ready` | 可开工 | 节点是 `todo`、每个依赖都 `completed`、**且没有任何线持有它** |
+| `unassigned` | 无主 | 节点未完成、不在任何线的 `nodes` 子图里、也没有任何线握着它（判据见 [`./conduct-node-tags.md`](./conduct-node-tags.md) 的「`unassigned`」一节）。它说「有没有主人」，`ready` 说「能不能开工」，两个读法互不替代 |
 
 判定 `ready` 的三条缺一不可。少了第一条，被搁置的节点会装成可开工；少了第三条，别人手里正做的节点会装成可开工。
 

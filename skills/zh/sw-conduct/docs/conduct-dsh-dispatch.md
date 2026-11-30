@@ -22,7 +22,7 @@
 3. **本机环境变量**：机器级覆盖。
 4. **宿主自认**：探测当前 shell 所属宿主，答不上来时默认回退到 `dsh`。
 
-会话使用的模型同样走线层策略：`sw config set model <provider/model> --cycle <cycle>`（不在 `sw advance` / `sw dispatch` 命令行上另开模型参数）。
+会话使用的模型归 spawner 一侧当场定（ZCode 的 `--model` / `DSH_CONDUCT_SPAWN_MODEL` 环境变量）；`sw advance` / `sw dispatch` 的命令行上没有模型参数。
 
 ## 3. DSH 通路（`dsh-spawn.ps1`）
 

@@ -2,12 +2,12 @@
 
 > Role: Executor, dispatched by the conductor. Do not dispatch further subagents; if the spec or a method skill asks you to split batches or spawn agents, stop and report back.
 
-First, run `sw instruction list --project <project root>` to check active user instructions before starting. Do not read `instructions.json` directly; run the command.
+The active user instructions reach you through the conductor supplement: nothing is injected, and a session that names no node reads the list as empty—so the list is read where you were dispatched from, not here.
 
 ## Inputs
 
 - Node `spec.md`: absolute path provided by the conductor, containing goals, scope, and done criteria.
-- Conductor supplement: test tier for this round, project doc conventions, node-specific cautions, and priority docs to read first.
+- Conductor supplement: test tier for this round, active instructions, project doc conventions, node-specific cautions, and priority docs to read first.
 
 ## Requirements
 

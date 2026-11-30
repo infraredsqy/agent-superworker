@@ -5,8 +5,9 @@ English | [中文](README.zh.md)
 `agent-superworker` (`sw`) is a command that keeps a project's todo graph, and a pipeline that
 hands one node of it at a time to a coding agent.
 
-Ideas go into a DAG: a node is a piece of work, an edge is a dependency. A **cycle** takes the
-node that matters most right now, gives it to a fresh agent session, and records what came back.
+Ideas go into a DAG: a node is a piece of work, an edge is a dependency. A **cycle** owns an
+explicitly colored subgraph of nodes and takes from it the one that matters most right now, gives
+it to a fresh agent session, and records what came back.
 The session works under the `sw-conduct` skill — prepare, execute, independent review, fix, close
 — and hands back one line saying whether it delivered.
 
@@ -53,15 +54,15 @@ In the project you want to work on:
 
 ```pwsh
 sw init                                        # put .superworker/ in place, register the merge driver
-sw dag add "billing page" --tags coding
+sw dag add "billing page"
 sw dag add "rate-limit the API" --depends-on <uuid>
 sw dag list                                    # sorted by urgency × importance
 ```
 
-Then start a line and let it open the first session:
+Then start a line over those nodes and let it open the first session:
 
 ```pwsh
-sw cycle start billing --title "billing" --tags coding
+sw cycle start billing --title "billing" --nodes <uuid>,<uuid>
 sw advance
 ```
 

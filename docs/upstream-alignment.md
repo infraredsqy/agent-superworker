@@ -21,21 +21,50 @@
 | 层 | 有哪些 | 两边关系 |
 |---|---|---|
 | 记录形状 | `.superworker/` 下的每个文件：`ideas.json` 的节点格子、`state.json` 的线记录与 `policies`、`instructions.json` 的条目、`sparks.json` 的脑洞池、`nodes/<id>/` 下的节点文本与报告集、交接单；插件自带记录（如 `file-split/veto.json`）与两台机器本地的 `meta/` 下层文件 | **必须一致**。同一份记录两边都要读得懂，格子少一个、多一个、改名，另一边就读歪了 |
-| 词面 | `sw dag` / `sw conduct` / `sw cycle` 等命令组与它们的动词、参数、退出码、印出来的读数形状 | **必须一致**。技能与文档引用的调用行、脚本里的管道都在读它 |
+| 词面 | 命令组与它们的动词、参数、退出码、印出来的读数形状（`dag` / `cycle` / `instruction` / `config` 这几组是共享的；本树的词挂在 `sw` 下，A 的词挂在宿主里） | **必须一致**。技能与文档引用的调用行、脚本里的管道都在读它 |
 | agent 读的文本 | `skills/` 下的技能、角色卡、反模式、`shared/superworker/` 的公共卡、`docs/` 的契约 | **口径一致，措辞各自成文**。判据只有一份，笔法可以不同 |
 
-宿主那一层不在这条线上：Web 面板、`answer` 旋钮、宿主进程内开会话、`~/.dsh/skills` 的安装清单，
-都是 DSH 那边才有的东西。这份仓的会话是本机 shell 起的，走 `spawn/` 下的脚本，那层照它自己的样子
-留着。有两样机器本地的文件要单说：`meta/host.json`（宿主能力声明）与 `meta/routes/<线>.json`
-（线锚，记「哪条会话路由了这条线」）——形状两边同判（`review` 插件按同一条判定读它们），但**写入
-半边是宿主专属的**：本树的 `sw` 命令行拿不到调用方会话的身份，spawn 链开出的也是全新会话，没有
-会话 fork，所以这两份文件在本树只读、不写；纯本树的线永远缺 fork 根据地，`review` 走它自己的
-降级路径（线归档 + 一句 WARNING）。验收会话的 fork 与逐轮 compact，整层是那边才有的。
+宿主那一层不在这条线上，下面这份清单把差异记全——每条附一句为什么不搬：
+
+**本树自己的一侧（B 的会话开幕归 spawn 链）：**
+
+- `advance` / `dispatch` 经 `spawn/conduct_spawn.py` 调 `dsh-spawn.ps1` / `zcode-spawn.ps1` 开会话，
+  选路是「调用点名 `--spawner` > 线自己的 `spawner` 策略 > 机器环境变量 > 宿主自认」。不搬 A 的
+  宿主开幕，因为本树跑在普通 shell 里，面前没有宿主进程可托付；`DSH_CONDUCT_SPAWN_DRY_RUN=1`
+  那把演练开关也是这条链自己的词，A 那边没有。
+
+**A 那边才有的（刻意不搬）：**
+
+- **`--model` 路由**：A 的派发按「调用点名 > 线 `model` 策略 > `DSH_CONDUCT_MODEL` > 宿主缺省」把
+  `provider/model` 整格交给执行者；本树的会话模型归 spawner 一侧当场定，派发链不读 `model` 旋钮
+  ——会话由各自宿主的 spawner 脚本开，模型是那个宿主自己的参数面。
+- **noOpener / `spawn_error` 的宿主语义**：A 的进程没有原生 opener 时，`advance` / `dispatch` 回
+  `spawn_error` 且不认领任何节点；本树的会话一半背后永远站着一份 spawner 脚本，失败面是降级标记
+  加非零退出——「无 opener 的进程」这个状态在本树不存在，搬来只会指一件不会发生的事。
+- **面板全部**（milestone cards/tab、spark pane、overview map、settings pages）：它们画在 DSH 的
+  Web 面板上；本树没有面板，读者看的是 `sw cycle list` / `sw dag list` / `sw doctor` 的文本。
+- **宿主 fork、线锚写入、逐轮 compact**：验收轮在 A 由宿主从路由会话 fork 开出，宿主写
+  `meta/host.json` 与 `meta/routes/<线>.json`，会话由宿主逐轮 compact 续着开；本树的会话由 spawn
+  链全新开出，`sw` 命令行拿不到调用方会话的身份，没有诚实的落点能记下「哪条会话路由了这条线」
+  ——锚认的必须是当初路由那条线的会话，把 spawn 链开出的工人写成锚，等于让记录认错人。这三样
+  因此整层不搬（`review` 插件为此走它自己的降级，见下一条）。
+- **指令宿主注入**：A 的宿主每轮按位置把可见清单注进上下文（`injectInstructions`，缺省开）；本树
+  无宿主可托，会话起手自己跑 `sw instruction list` 读。所以 A 的技能可以说「约束已在上下文里」，
+  本树的技能必须写清读哪道命令、读哪个面——同一条「现读」判据，各自的动作句不一样。
+
+**两边同判、写入半边只在 A 的两份文件（`review` 的忠实降级）：**
+
+- `meta/host.json`（宿主能力声明，`fork: true` 那一格）与 `meta/routes/<线>.json`（线锚，记「哪条
+  会话路由了这条线」）是机器本地的，形状两边同判：`review` 插件照同样两份文件的形状读。纯本树的
+  线永远缺 fork 根据地——两份缺任何一份，线归档并出一句声（stderr 一行 `WARNING:`，沉默的跳过
+  不存在）；写入半边留在 A，理由就是上一条的「没有诚实的落点」。验收会话的 fork 与逐轮 compact
+  也整层留在 A。
 
 ## 2. 记录形状
 
-节点记录只有名字与几个格子：`title`、`mode`、`weight`、`status`、`dependencies`，加两处
-会话 id；插件插进来的节点还留着一个 `inserted_by` 格子（dedupe 身份的落点）。**节点要什么、怎么
+节点记录只有名字与几个格子：`title`、`mode`、`weight`、`status`、`dependencies`，加 `inserted_by`
+（插件插进来的节点才带，落 dedupe 身份）与 `approved_at`（批一次交付的资格，按交付算）；会话 id
+另有住处——本机的 `meta/sessions/<节点 id>.json`，`dag info` 把它并进读数。**节点要什么、怎么
 算过，住在 `nodes/<id>/` 的两份文件里**，记录里没有第二个格子装它：
 
 | 文件 | 写什么 | 谁能改 |
@@ -90,11 +119,13 @@
 - `spark` 的四个词（`add <title>` / `promote <id> --node <id>|--cycle <名>` / `drop <id>` /
   `list`，各带 `--json`；`--status` 只收 `open` / `promoted` / `dropped`）：**升级只记录去向**，
   去向是调用方的原话，一字不改地落进 `promoted_to`；创建节点或开线是调用者自己的另一步
-- 这条线自己的旋钮（`when_shelved` / `parallel` / `stop_after_nodes` / `model` / `spawner`）走
-  `config set <键> <值> --cycle <线>`：词面与落点（线记录的 `policies`）两边一致；插件的旋钮
-  （`review_auto`、`max_review_rounds`、`file_split`、`split_line_threshold`）走同一条链，细参
-  除外——`file-split` 的五样细参（排除清单、单次上限、两扇 regrow 门）刻意不进设置链，只从
-  `.superworker/config.json` 直读，形状不对的值读作出厂默认
+- 这条线自己的旋钮走 `config set <键> <值> --cycle <线>`，两边的词面一致、`parallel` 的落点也一致
+  （线自己的格子坐在最窄处，沿链向下继承到项目层、机器层、出厂 1）；`when_shelved` /
+  `stop_after_nodes` / `model` 三个名字两边都在，`spawner` 是本树的词（A 的宿主自己开会话，没有
+  「谁去开」可选），而 `model` 的**读者**两边不同：A 的派发把它路由给执行者，本树的派发链不读它
+  （见第 1 节的差异清单）。插件的旋钮（`review_auto`、`max_review_rounds`、`file_split`、
+  `split_line_threshold`）走同一条链，细参除外——`file-split` 的五样细参（排除清单、单次上限、
+  两扇 regrow 门）刻意不进设置链，只从 `.superworker/config.json` 直读，形状不对的值读作出厂默认
 - 退出码分得出「这行字收不了」与「跑了但没过」：收不了的走 2（用法不对、记录读不出、`dag update`
   没点名任何改动），跑过但答案是失败走 1。同一个词在两份实现里报同一种结果，脚本才能照码分流
 

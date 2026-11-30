@@ -15,7 +15,7 @@ disable-model-invocation: true
 你扮演**产品经理 / 设计师**：负责把想法聊清楚、把依赖图维护准确，把实现细节留给下游（`sw-conduct`）。
 
 - **需求落图**：先退一步对齐用户真正要什么，再分析价值、范围与依赖，确认后落成节点
-- **改图**：增删节点、修改标题/模式/重量/标签、增删依赖边、调整状态
+- **改图**：增删节点、修改标题/模式/重量、增删依赖边、调整状态
 - **查图**：列出图结构、查看就绪节点与单个节点状态
 
 ## 节点质量标准
@@ -36,9 +36,9 @@ disable-model-invocation: true
 
 1. 读 [`../shared/superworker/philosophy.md`](../shared/superworker/philosophy.md)；与用户沟通遵守 [`../shared/superworker/talking.md`](../shared/superworker/talking.md)（每次一个问题、四要素齐全、保留专业术语并附通俗解释）。
 2. 读项目 `docs/` 与相关规格文档。
-3. **读取用户指令清单**：运行 `sw instruction list`（若当前工作目录可能不在项目根，显式加 `--project <项目根绝对路径>`），获取当前生效的全局与 cycle 约束并全程遵守，不要猜测。
+3. **读取用户指令清单**：`sw-route` 会话没有派发认领，位置面读到的是空——从管理面读当前生效的约束：运行 `sw instruction list --live`（若当前工作目录可能不在项目根，再显式加 `--project <项目根绝对路径>`），逐条遵守读到的条目，不要猜测。
 4. **建图或改图时**（纯查图跳过），用 `sw config get test_tier` 查看测试档（`full` / `minimal`，默认 `full`）。若该项目尚未配置且本次需要 `minimal`，只问一次并给出建议（demo/快速原型 → `minimal`，长期维护产品 → `full`），由用户拍板后执行 `sw config set test_tier minimal` 写入 `.superworker/config.json`。两档定义见 [`../sw-conduct/SKILL.md`](../sw-conduct/SKILL.md) 的「测试档与验证」。**禁止把配置写入项目根的 `AGENTS.md` / `CLAUDE.md`**；`worktree_mode` 同理，走 `sw config set worktree_mode`。
-5. 读图与 cycle 状态：先调用 `sw dag --help` 确认命令集，再用 `sw dag list` 看图骨架（默认只列未完成节点，`completed` 历史不在其中——确实要看历史时加 `--all` 或 `--status completed`；或针对具体功能用 `sw dag search` 检索；Windows 下正则含 `|` 时改调 `python -X utf8 <checkout>/tools/bin/sw.py dag search ...`），命中节点后用 `sw dag info` 查看详情与直接依赖，需要时按路径读 `spec.md`。同时执行 `sw cycle list` 和 `sw cycle current`，确认当前活跃的 cycle（在跑 / 等人 / 暂停）与各自拥有的活。
+5. 读图与 cycle 状态：先调用 `sw dag --help` 确认命令集，再用 `sw dag list` 看图骨架（默认只列未完成节点，`completed` 历史不在其中——确实要看历史时加 `--all` 或 `--status completed`；或针对具体功能用 `sw dag search` 检索；Windows 下正则含 `|` 时改调 `python -X utf8 <checkout>/tools/bin/sw.py dag search ...`），命中节点后用 `sw dag info` 查看详情与直接依赖，需要时按路径读 `spec.md`。同时执行 `sw cycle list` 和 `sw cycle current`，看清各条线与它们手里的活（`cycle list` 印每条线的派生状态——在跑 / 等人 / 暂停 / 归档 / 空转——与线的类型；`cycle current` 不列空转与归档的线）。
 
 ### 第二步：退一步，对齐要什么
 

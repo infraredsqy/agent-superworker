@@ -25,7 +25,7 @@ sw settle <node> --json
 
 ## 2. Advancing the Pipeline (Close Step 9)
 
-After Close Step 7 (commit) and Step 8 (push) succeed, **the conductor itself runs** `sw advance --cycle <cycle> --json` (optional `--spawner <dsh|zcode|path>`; model is set on the line via `sw config set model <provider/model> --cycle <cycle>`). Handle the returned `action`:
+After Close Step 7 (commit) and Step 8 (push) succeed, **the conductor itself runs** `sw advance --cycle <cycle> --json` (optional `--spawner <dsh|zcode|path>`; a session's model is decided at the spawner, not on this command line). Handle the returned `action`:
 
 | `action` / Case | Handling |
 |---|---|

@@ -4,7 +4,7 @@
 
 `agent-superworker`（`sw`）由一条命令与一条执行管线构成：前者维护项目的待办依赖图，后者按节点将工作逐个交付给一个 agent 会话。
 
-想法以节点形式记录在一张有向无环图（DAG）中：节点代表一项待办，边代表依赖关系。一条 **cycle**（执行线）选取当前优先级最高的节点，交由一个新开的会话处理，并记录其返回的结果。会话在 `sw-conduct` 技能下完成准备、执行、独立复审、修复与收尾各阶段，最后提交一行结论，说明是否完成交付。
+想法以节点形式记录在一张有向无环图（DAG）中：节点代表一项待办，边代表依赖关系。一条 **cycle**（执行线）显式染有自己的节点子图，并从中选出当前优先级最高的节点，交由一个新开的会话处理，记录其返回的结果。会话在 `sw-conduct` 技能下完成准备、执行、独立复审、修复与收尾各阶段，最后提交一行结论，说明是否完成交付。
 
 管线所掌握的全部状态均存放于 `.superworker/` 目录。
 
@@ -39,15 +39,15 @@ sw doctor      # 检查本仓库与当前项目的状态
 
 ```pwsh
 sw init                                        # 创建 .superworker/，并登记合并驱动
-sw dag add "billing page" --tags coding
+sw dag add "billing page"
 sw dag add "rate-limit the API" --depends-on <uuid>
 sw dag list                                    # 按 urgency × importance 排序
 ```
 
-随后创建一条执行线，并由其启动首个会话：
+随后围绕这些节点创建一条执行线，并由其启动首个会话：
 
 ```pwsh
-sw cycle start billing --title "billing" --tags coding
+sw cycle start billing --title "billing" --nodes <uuid>,<uuid>
 sw advance
 ```
 

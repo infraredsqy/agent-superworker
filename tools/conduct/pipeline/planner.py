@@ -405,9 +405,9 @@ def _settle_plan(project: Path, cycle: dict, node_id: str, sig: dict,
     decision ("is there something to carry on to") and the close seam's target.
 
     This closing pass **reads the graph once** (the `dag` below) and hands it down as an argument:
-    the stop rule (the node's own mode, plus the instruction pass's scope judgement), the list the
-    decision reads, the blocked reason, the plugins' insertion judgement and the attention list all
-    read it that one time.
+    the stop rule (the node's own mode and the line's own policies), the list the decision reads,
+    the blocked reason, the plugins' insertion judgement and the attention list all read it that
+    one time.
     """
     dag = load_dag(project)
     delivered = sig.get('status') == 'completed'

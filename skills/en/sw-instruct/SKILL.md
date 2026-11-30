@@ -14,7 +14,7 @@ If invoked outside a pipeline session, inform the user and do not write to the l
 
 All pipeline commands go through the `sw` CLI (`sw instruction --help` prints full usage).
 
-Copy the user's constraint **verbatim** into the list. `--scope` is required and controls who sees the entry:
+Copy the user's constraint **verbatim** into the list. `--scope` controls who sees the entry (it defaults to `global`—spell it out all the same, so the recorded call reads as the decision it is):
 
 ```pwsh
 # global: visible from any position a session can claim -- the session says where it stands

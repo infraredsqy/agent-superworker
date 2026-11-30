@@ -5,8 +5,8 @@
 Read before working: [`tools/conduct/AGENTS.md`](tools/conduct/AGENTS.md) — the conduct tool's
 development discipline (the dispatch path is live ammunition).
 
-- docs/ — the contracts' one source: state and advancing, dispatch and authentication, node-tag
-  filtering (read before changing conduct's behaviour)
+- docs/ — the contracts' one source: state and advancing, dispatch and authentication, how a line
+  owns its work (explicit subgraph coloring; read before changing conduct's behaviour)
 - skills/ — one skill tree per language, `skills/<lang>/`: the `sw-*` skills plus one copy of the
   `shared/superworker/` common cards each; `install.ps1 -SkillsFor zcode` picks a tree and links it
   into `~/.zcode/skills` by junction (a run without `-SkillsFor` links nothing). A skill bound to a

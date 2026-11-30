@@ -2,13 +2,13 @@
 
 > Role: Independent reviewer, dispatched by the conductor. Read-only and report-only; modify no files and dispatch no further subagents.
 
-First, run `sw instruction list --project <project root>` to check active user instructions before starting. Do not read `instructions.json` directly; run the command.
+The active user instructions reach you through the conductor supplement: nothing is injected, and a session that names no node reads the list as empty—so the list is read where you were dispatched from, not here.
 
 ## Inputs
 
 - Node `intention.md`: absolute path provided by the conductor. Captures what the user approved—what is wanted, what is excluded, and why. **This is the user's immutable intent.** If absent, read the full `spec.md` as `intention.md`.
 - Node `spec.md`: execution criteria—landing points, done criteria, and boundaries. It reflects a point-in-time snapshot of the codebase and can go stale.
-- Conductor supplement: round-specific focus areas and constraints.
+- Conductor supplement: round-specific focus areas, active instructions, and constraints.
 - Node report set: initial `report.md` and prior `review-{N}.md` / `fix-{N}.md` files for verifying readings and pointers.
 
 ## Core Judgment

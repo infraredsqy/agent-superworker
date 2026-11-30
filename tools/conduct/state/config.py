@@ -185,34 +185,54 @@ def write_value(key: str, value, layer: str = 'project', project: str | None = N
 
 # ── the command line ───────────────────────────────────────────────────────
 
-def cmd_config_list(project: str | None = None, cycle=None, node: str | None = None) -> None:
-    """Every knob's effective value and the layer it came from -- the whole chain, one line each."""
-    record = _cycle_of(project, cycle)
-    effective = knobs.resolve(project, cycle=record, node=node)
+def cmd_config_list(project: str | None = None, cycle=None, node: str | None = None,
+                    global_: bool = False) -> None:
+    """Every knob's effective value and the layer it came from -- the whole chain, one line each.
+
+    `--global` names the machine layer alone (`knobs.resolve_machine`): the person's own default,
+    before any project states anything -- the project file and the records are not part of that
+    reading, and no cycle id is looked up, unknown or not.
+    """
+    record = None
+    if global_:
+        effective = knobs.resolve_machine(project)
+    else:
+        record = _cycle_of(project, cycle)
+        effective = knobs.resolve(project, cycle=record, node=node)
     width = max(len(key) for key in effective)
     for key, (value, source) in effective.items():
         print(f'{key.ljust(width)} = {_shown(value)} '
               f'({knobs.source_label(source, cycle=record, node=node)})')
 
 
-def cmd_config_get(key: str, project: str | None = None, cycle=None, node: str | None = None) -> None:
+def cmd_config_get(key: str, project: str | None = None, cycle=None, node: str | None = None,
+                   global_: bool = False) -> None:
     """It prints the value alone: this one line is what a caller (a skill, a script) gets.
 
     A knob whose narrowest layer is a record (`cycle` / `node`) cannot be read without naming that
     record: a wide reading of it is a value nothing would ever be in force from (`resolve` leaves
     it out of a wide reading for exactly that reason), so this refuses and says what is missing
     instead of printing `-`. A knob that takes a wide layer answers from it, whatever else it also
-    takes.
+    takes. `--global` reads the machine layer alone: a knob that layer cannot carry has no answer
+    here, and the refusal is the one sentence every verb gives a layer a knob does not take.
     """
     spec = knobs.specs().get(key)
-    if spec is not None and not cycle and not node:
+    if spec is not None and global_:
+        if 'global' not in knobs.layers_of(spec):
+            print(f'Error: {key} does not take the global layer (it takes: '
+                  f'{", ".join(knobs.layers_of(spec))}); nothing was read', file=sys.stderr)
+            sys.exit(1)
+    elif spec is not None and not cycle and not node:
         allowed = set(knobs.layers_of(spec))
         if not allowed & {'project', 'global'}:
             narrow = 'cycle' if 'cycle' in allowed else 'node'
             print(f'Error: {key} takes the {narrow} layer only -- name the record to read it on '
                   f'(sw config get {key} --{narrow} <id>)', file=sys.stderr)
             sys.exit(1)
-    effective = resolve_config(project, cycle, node)
+    if global_:
+        effective = {k: v for k, (v, _source) in knobs.resolve_machine(project).items()}
+    else:
+        effective = resolve_config(project, cycle, node)
     if key not in effective:
         print(f'Error: unknown key {key!r}; configurable: {", ".join(sorted(knobs.specs()))}',
               file=sys.stderr)

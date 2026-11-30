@@ -162,8 +162,8 @@ _ROUTES = {
     ('instruction', 'rm'): lambda a: cmd_instruction_rm(a.ins_id, a.project),
     ('instruction', 'revive'): lambda a: cmd_instruction_revive(a.ins_id, a.project),
 
-    ('config', 'list'): lambda a: cmd_config_list(a.project, a.cycle, a.node),
-    ('config', 'get'): lambda a: cmd_config_get(a.key, a.project, a.cycle, a.node),
+    ('config', 'list'): lambda a: cmd_config_list(a.project, a.cycle, a.node, a.global_),
+    ('config', 'get'): lambda a: cmd_config_get(a.key, a.project, a.cycle, a.node, a.global_),
     ('config', 'set'): lambda a: cmd_config_set(a.key, a.value, _target_layer(a), a.project,
                                                 a.cycle, a.node),
     ('config', 'unset'): lambda a: cmd_config_unset(a.key, _target_layer(a), a.project,
@@ -451,6 +451,9 @@ def main(argv=None) -> None:
     p_cfg_list.add_argument('--node', default=None,
                             help='Read this node\'s layer too (a node id): what that node\'s run '
                                  'sees')
+    p_cfg_list.add_argument('--global', dest='global_', action='store_true',
+                            help='Read the machine layer alone (~/.superworker/config.json): the '
+                                 'person\'s own default, before any project states anything')
     p_cfg_get = cfg_sub.add_parser('get', help='Print one effective value, and nothing else')
     p_cfg_get.add_argument('key', choices=knob_choices)
     p_cfg_get.add_argument('--project', default=None, help='Project root (default: current directory)')
@@ -458,6 +461,8 @@ def main(argv=None) -> None:
                            help='Read this line\'s layer too (a cycle id)')
     p_cfg_get.add_argument('--node', default=None,
                            help='Read this node\'s layer too (a node id)')
+    p_cfg_get.add_argument('--global', dest='global_', action='store_true',
+                           help='Read the machine layer alone (~/.superworker/config.json)')
     p_cfg_set = cfg_sub.add_parser('set',
                                    help='Write one value into exactly one layer (the project layer '
                                         'by default)')

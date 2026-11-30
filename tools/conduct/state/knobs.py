@@ -477,6 +477,23 @@ def resolve(project: str | None = None, cycle=None, node: str | None = None) -> 
     return out
 
 
+def resolve_machine(project: str | None = None) -> dict:
+    """The machine layer alone: `{key: (value, source)}` for what `~/.superworker/config.json` carries.
+
+    `--global` on `list` / `get` names this reading: it stops the chain at the machine layer -- the
+    person's own default, before any project states anything -- so neither the project file nor a
+    line's or a node's layer takes part. The knobs answered are the ones the layer can carry: a
+    folded knob (the cycle layer is all it takes) is left out, the same rule a wide reading applies
+    to the line's own knobs, and a knob the layer takes but nobody states rests on its factory value.
+    """
+    all_specs = specs()
+    out = {key: (_default_of(key, spec, project), 'builtin')
+           for key, spec in all_specs.items() if 'global' in layers_of(spec)}
+    for key, value in read_layer('global', project).items():
+        out[key] = (value, 'global')
+    return out
+
+
 def resolve_knob(project: str | None = None, key: str | None = None, cycle=None,
                  node: str | None = None):
     """One knob's effective value alone (`None` when nothing states it and it has no factory value)."""

@@ -21,6 +21,8 @@ What is worth a case here, because each fails silently otherwise:
     and a wide `get` refuses naming the flag that is missing
   * `list` prints `key = value (layer)`; `get` prints the value alone (that one line is what a skill
     reads), and `-` when no layer states it and there is no factory value
+  * `--global` reads the machine layer alone: the person's own default, before any project states
+    anything -- the chain stops there, and a knob the layer cannot carry is refused
   * a kind's boundary is refused loudly -- on the command line and off disk -- so a broken setting
     never reads as "never configured"; the refusal names the key and what the kind takes
   * `off` is a value for a switch and a refused word for the other kinds (`unset` is how an entry is
@@ -346,6 +348,50 @@ class TestConfig(unittest.TestCase):
         self.assertEqual(0, self.unset('sandbox_number', '--global').returncode)
         self.assertEqual(('-', 'factory default'), self.effective()['sandbox_number'],
                          'a knob with no factory value steps back to "not configured"')
+
+    def test_a_global_get_answers_the_machine_layer_alone(self):
+        """`config get --global` stops the chain at the machine layer: the person's own default,
+        before any project states anything. The project layer's word and a line's own slot are not
+        part of that reading, and a knob the machine layer cannot carry is refused, not guessed."""
+        self.assertEqual(0, self.set_('max_agents', '4', '--global').returncode)
+        self.assertEqual(0, self.set_('max_agents', '5').returncode,
+                         'the project layer states the same name too')
+        self.assertEqual(0, self.state('cycle', 'create', 'c1').returncode)
+        self.assertEqual(0, self.set_('parallel', '2', '--cycle', 'c1').returncode)
+
+        self.assertEqual('4\n', self.state('config', 'get', 'max_agents', '--global').stdout,
+                         'the machine layer answers, not the project one that covers it')
+        self.assertEqual('1\n', self.state('config', 'get', 'parallel', '--global').stdout,
+                         'the line\'s own slot does not join: the factory 1 shows')
+        self.assertEqual('2\n', self.state('config', 'get', 'parallel', '--cycle', 'c1').stdout,
+                         'the same knob still answers on the layer that carries it')
+
+        refused = self.state('config', 'get', 'when_shelved', '--global')
+        self.assertNotEqual(0, refused.returncode,
+                            'a folded knob takes the cycle layer only: the machine layer has '
+                            'no answer for it')
+        self.assertIn('does not take the global layer', refused.stderr)
+        self.assertIn('it takes: cycle', refused.stderr)
+
+    def test_a_global_list_names_the_machine_layer_alone(self):
+        """`config list --global` lists what the machine layer carries, and nothing any narrower
+        layer states on top: the layer's word where it states one, the factory value where it does
+        not, and the line's own knobs left out (they are behind `--cycle`)."""
+        self.assertEqual(0, self.set_('test_tier', 'minimal', '--global').returncode)
+        self.assertEqual(0, self.set_('test_tier', 'full').returncode)
+        self.assertEqual(0, self.state('cycle', 'create', 'c1').returncode)
+        self.assertEqual(0, self.set_('sandbox_number', '2', '--cycle', 'c1').returncode)
+        self.assertEqual(0, self.set_('sandbox_number', '7', '--node', NODE).returncode)
+
+        values = self.effective('--global')
+        self.assertEqual(('minimal', 'global ~/.superworker/config.json'), values['test_tier'],
+                         'the machine layer\'s word, though the project one states it too')
+        self.assertEqual(('3', 'factory default'), values['max_agents'],
+                         'a knob the layer takes but does not state rests on the factory value')
+        self.assertEqual(('-', 'factory default'), values['sandbox_number'],
+                         'a knob with no factory value reads as not configured here')
+        self.assertNotIn('when_shelved', values,
+                         'the line\'s own knobs take the cycle layer, not the machine one')
 
     def test_a_write_lands_on_exactly_one_layer(self):
         """`set` names one layer and writes it; everything else stays as it was."""

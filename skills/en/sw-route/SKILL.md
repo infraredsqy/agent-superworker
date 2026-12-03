@@ -52,6 +52,8 @@ Present three things together for confirmation:
 
 **Do not write nodes until alignment is reached**, especially on the first turn. Leave unsettled details open rather than guessing.
 
+If an **unformed idea not ready to scope now** comes up in the discussion, you may suggest parking it for later; **run the command that registers a parked idea only once the user raises it or confirms it** (a light record: it never enters the graph and buys no scheduling; read the command's face from `sw --help`). Formed ideas this pass explicitly excludes belong under "Explicit non-goals," rather than parked for later.
+
 ### Step 3: Split Work, Pick Paths, and Assign a Cycle
 
 Once aligned, break the request into concrete items and present the full proposal—along with the pre-write compression results—for one-shot confirmation (value, merges/splits, dependencies, execution path, cycle assignment, `mode`, and `weight`). Offer explicit options (e.g., Draft A/B) rather than stating them as fait accompli. If the user interrupts, treat the discussion as still open and re-confirm.

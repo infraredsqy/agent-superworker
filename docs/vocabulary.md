@@ -110,7 +110,6 @@
 | cycle / 线 | cycle / line | |
 | 交接单 | the note | 工具散文里也叫 the ticket / the signal，同一个记录 |
 | 记录目录 | the ledger | |
-| 本地档 / 提交档 | local / commit | `.superworker/` 这个记录目录自己的档：项目仓库 track 它就是提交档，没 track 就是本地档 |
 | 判决 | the status | 轴 ③ 那个字段 |
 | 持有 | hold / holding | 轴 ② |
 | 拥有 / 子图 | own / the subgraph | 轴 ② 的 `nodes` 名单；「染色」（color / coloring）是把节点写进名单的那个动作 |

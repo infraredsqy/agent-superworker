@@ -1185,8 +1185,8 @@ class TestTheCloseReadsTheGraphOnce(Base):
         action = sb.plan('cyc')
 
         self.assertEqual('stop_pipeline', action['action'], action)
-        self.assertEqual('the DAG has no ready node left', action['reason'],
-                         'an empty subgraph has nothing of its own to pick')
+        self.assertIn('cycle "cyc" has no nodes in its subgraph', action['reason'],
+                      'an empty subgraph has nothing of its own to pick, and says so')
         self.assertEqual({'plan'}, set(callers),
                          f'the graph readers: {callers} -- the entry is now literally the one '
                          f'reader: the pick reads the graph handed down to it')

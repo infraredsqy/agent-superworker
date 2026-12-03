@@ -67,7 +67,7 @@ class HalfLandedInsertion(RuntimeError):
 
 # ── the declaration: what goes in, where it goes ────────────────────────────
 
-def insert(project, *, title: str, spec_of, after: str | None = None,
+def insert(project, *, title: str, spec_of, after: str | list | None = None,
            before: str | None = None, close_commands: list | None = None,
            inserted_by: str | None = None) -> dict:
     """The whole graph edit as one package: the node, its edges, and the commands that run them.
@@ -77,13 +77,16 @@ def insert(project, *, title: str, spec_of, after: str | None = None,
     leaves nothing behind, once more in `mint` with the real uuid) because the uuid does not exist
     until `add` has run.
 
-    `after` / `before` is the place: the new node becomes `after`'s direct dependent, and `before`
+    `after` / `before` is the place: the new node becomes each named `after`'s direct dependent
+    (one name, or a list of them -- the drain seam names every sink of the subgraph it re-opens, so
+    the landed node reads as the line's downstream rather than a stray nothing owes), and `before`
     (when named) stops being `after`'s dependent and waits for the new node instead. `before`'s old
     direct edge is dropped first and only if it is there (`undepend` on an edge that is not present
     is a no-op), because while it is still in place `after -> new -> before` closes a cycle through
     it and the graph tool refuses a graph with a cycle in it. Dropping the edge is also what makes
     the insertion VOID the close's current pick: whatever `before` was going to be, it now waits.
-    Both left out -- the drain's landing -- wires nothing: the node enters the graph ready.
+    The other end is wired only when exactly one node is named -- with a list there is no single
+    edge to re-hang. Both left out wires nothing: the node enters the graph ready.
 
     `close_commands` is the mechanical close this insertion rides on. It goes FIRST, and never the
     other way round: the judgement that decided to insert read the graph as it is on disk, so the
@@ -103,11 +106,12 @@ def insert(project, *, title: str, spec_of, after: str | None = None,
         raise TypeError(f'`spec_of` must return the node\'s text as a string, got {type(spec).__name__}')
     add = ['add', *_add_argv(title, inserted_by)]
     commands = [*(close_commands or []), [ADD_MARKER]]
-    if after and before:
-        commands.append(seam.dag('undepend', before, after))
-    if after:
-        commands.append(seam.dag('depend', NEW_NODE, '--on', after))
-    if after and before:
+    behind = [] if after is None else ([after] if isinstance(after, str) else list(after))
+    if behind and before:
+        commands.append(seam.dag('undepend', before, behind[0]))
+    for name in behind:
+        commands.append(seam.dag('depend', NEW_NODE, '--on', name))
+    if len(behind) == 1 and before:
         commands.append(seam.dag('depend', before, '--on', NEW_NODE))
     return {
         'title': title, 'spec_path': node_spec_path(project, NEW_NODE),

@@ -62,11 +62,16 @@ def cycle_nodes_of(record: dict) -> list:
     return out
 
 
-def cycle_unfinished(record: dict, nodes: dict) -> list:
+def cycle_unfinished(record: dict, nodes: dict, exclude: str | None = None) -> list:
     """The ids of this line's subgraph that are still unfinished (not `completed` on the graph); an
-    id no longer on the graph reads as finished -- a removed node cannot hold a line open."""
+    id no longer on the graph reads as finished -- a removed node cannot hold a line open.
+
+    The one reading of that rule: the archive and drain gates and the planner's stopping reasons
+    all ask it. `exclude` is the closing reading's one exception -- the node a close is about has
+    not been written back to its status yet, and there it reads as delivered."""
     return [node_id for node_id in cycle_nodes_of(record)
-            if node_id in nodes
+            if node_id != exclude
+            and node_id in nodes
             and (nodes.get(node_id) or {}).get('status', 'todo') != 'completed']
 
 
@@ -88,7 +93,12 @@ def cycle_archived(record: dict, nodes: dict) -> bool:
     subgraph is archived when the subgraph is fully delivered and nothing is held; an old line
     without a `nodes` key is archived when nothing is held and every node it walked is delivered
     (the smooth reading of a pre-coloring account). A line that never colored anything and never
-    walked anything is not archived: there is nothing finished to have archived."""
+    walked anything is not archived: there is nothing finished to have archived.
+
+    A step naming a node the graph no longer holds reads as delivered: `dag rm` takes such steps
+    out of the account (`drop_node_from_cycles`), so what reaches this fallback is a record
+    written before that tidy-up or one edited by hand -- a step with nothing behind it cannot hold
+    a line open."""
     if _holding_ids(record):
         return False
     colored = cycle_nodes_of(record)
@@ -110,6 +120,71 @@ def cycle_drain_ready(record: dict, nodes: dict) -> bool:
     if not cycle_nodes_of(record):
         return False
     return not _holding_ids(record) and not cycle_unfinished(record, nodes)
+
+
+def cycle_sink_ids(record: dict, nodes: dict) -> list:
+    """The ends of one line's subgraph: the colored nodes no other colored node depends on -- what
+    the drain's insertions hang behind, so a landed round is downstream of the whole delivered
+    bundle rather than of one step."""
+    colored = cycle_nodes_of(record)
+    depended = set()
+    for node_id in colored:
+        for dep in (nodes.get(node_id) or {}).get('dependencies') or []:
+            depended.add(dep)
+    return [node_id for node_id in colored if node_id not in depended]
+
+
+def cycle_empty_subgraph_reason(record: dict) -> str:
+    """The honest stopping reason when a cycle's subgraph (`nodes`) is empty: either a legacy line
+    written before cycles declared their subgraph (`path` non-empty, no `nodes` key), or a line
+    whose subgraph has no nodes colored in yet. Kept separate from `cycle_schedule_block` because
+    dispatch and the pick share that gate."""
+    cycle_id = str(record.get('id'))
+    path = record.get('path') or []
+    if not isinstance(record.get('nodes'), list) and path:
+        return (f'cycle "{cycle_id}" walked {len(path)} step(s) but colors no nodes into its '
+                f'subgraph (a line written before cycles declared their subgraph): it picks '
+                f'nothing until work is colored in with `cycle add {cycle_id} <node…>`')
+    return (f'cycle "{cycle_id}" has no nodes in its subgraph: it picks nothing until work is '
+            f'colored in with `cycle add {cycle_id} <node…>` or `dag add <title> --cycle {cycle_id}`')
+
+
+def drop_node_from_cycles(state: dict, node_id: str) -> list:
+    """Take one node id out of the line account: every subgraph that colored it loses it, every
+    roster holding it lays the claim down, and every `path` step naming it is dropped -- the line
+    side of "this node is gone". The graph tool's `rm` calls it under the same lock as its own
+    write, so no line is left coloring, holding or citing an id the graph no longer has (the
+    tidy-up `split` performs through `_swap_colored_node`, for a node that has a replacement).
+
+    A path step is history, and a history entry that names a node the graph no longer holds is a
+    reference to nothing: it is dropped with the rest. A line whose only evidence of work was such
+    a step therefore reads as "nothing finished to archive" rather than as archived -- what is
+    gone is gone from the account too.
+
+    Hands back the ids of the lines it changed. The document is not written here: the caller hands
+    the state to `_write_state` when the list is not empty."""
+    changed = []
+    for record in state.get('cycles', []):
+        colored = cycle_nodes_of(record)
+        held = _holding_of(record)
+        path = record.get('path') or []
+        kept_colored = [x for x in colored if x != node_id]
+        kept_held = [item for item in held if item.get('id') != node_id]
+        kept_path = [step for step in path if (step or {}).get('node') != node_id]
+        colored_changed = len(kept_colored) != len(colored)
+        held_changed = len(kept_held) != len(held)
+        path_changed = len(kept_path) != len(path)
+        if not colored_changed and not held_changed and not path_changed:
+            continue
+        if colored_changed:
+            _set_nodes(record, kept_colored)
+        if held_changed:
+            _set_holding(record, kept_held)
+        if path_changed:
+            record['path'] = kept_path
+        record['updated_at'] = _now()
+        changed.append(record.get('id') or '')
+    return changed
 
 
 def cycle_schedule_block(record: dict, nodes: dict) -> str | None:

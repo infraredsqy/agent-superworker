@@ -17,6 +17,7 @@ import os
 import subprocess
 import sys
 import textwrap
+import types
 from pathlib import Path
 
 #: The tools this command fronts. `HERE` is `<repo>/tools/bin`, so the tool tree is one level up --
@@ -466,6 +467,40 @@ def _report_plugins() -> int:
     return len(problems) + len(shadows) + len(clashes)
 
 
+def _state_cycles():
+    """`conduct/state/cycles.py`, loaded by path under its own package name: the one reader of a
+    line's subgraph (`cycle_nodes_of`), borrowed, so the doctor cannot disagree with the tools
+    about what a line colors in. The package has to be registered first -- `cycles.py` opens with
+    `from .store import ...` -- the same dance `dag-manage.py` does."""
+    state_dir = CONDUCT / 'state'
+    pkg = 'sw_doctor_state_source'
+    if pkg not in sys.modules:
+        package = types.ModuleType(pkg)
+        package.__path__ = [str(state_dir)]
+        sys.modules[pkg] = package
+    return _loader().load_by_path(f'{pkg}.cycles', state_dir / 'cycles.py',
+                                  register=True, reuse=True)
+
+
+def _subgraph_dangling(ledger: Path) -> list:
+    """The ids one line colors in that the graph no longer holds: `(cycle id, node id)` pairs, read
+    off the borrowed readings (`cycle_nodes_of`) against the graph as it stands. A record that
+    cannot be read raises -- the caller says so in its own words."""
+    jsonio = _loader().load_shared('jsonio')
+    state = jsonio.read_json_strict(ledger / 'state.json', 'state.json') or {}
+    graph = jsonio.read_json_strict(ledger / 'ideas.json', 'ideas.json') or {}
+    nodes = graph.get('nodes') or {}
+    cycles = _state_cycles()
+    dangling = []
+    for record in state.get('cycles', []):
+        if not isinstance(record, dict):
+            continue
+        for node_id in cycles.cycle_nodes_of(record):
+            if node_id not in nodes:
+                dangling.append((str(record.get('id') or ''), node_id))
+    return dangling
+
+
 def cmd_doctor(fix: bool = False) -> int:
     """Read the health of the checkout and the project; with --fix, run the setup act once."""
     problems = 0
@@ -529,6 +564,21 @@ def cmd_doctor(fix: bool = False) -> int:
                 print(f'  ✓ {gap} -- filled in')
     else:
         print('  (`sw doctor --fix` can fill them in)')
+
+    # The records themselves: an id a line colors in that the graph no longer holds is a dangling
+    # reference to nothing -- named here by the line and the id, the way the graph's own checks
+    # name a dangling dependency. (`dag rm` takes such ids out of the subgraphs on its writes, so
+    # what reaches this report is a record written by hand or by an older tool.)
+    try:
+        dangling = _subgraph_dangling(ledger)
+        for cycle_id, node_id in dangling:
+            print(f'  ✗ cycle "{cycle_id}" colors {node_id}, which is not on the graph')
+        problems += len(dangling)
+        if not dangling:
+            print('  · the line account colors only nodes the graph holds')
+    except Exception as e:                     # noqa: BLE001 -- a health check must answer, not die
+        print(f'  ✗ the line account could not be read against the graph: {e}')
+        problems += 1
 
     done = not problems and (not gaps or fix)
     print('every health check passed.' if done else f'{problems + len(gaps)} item(s) left to do.')

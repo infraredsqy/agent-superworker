@@ -14,6 +14,8 @@ drops rows, the three stop reasons) lives in `cases_select.py`; the close end li
 from __future__ import annotations
 
 import json
+import os
+import subprocess
 import sys
 import unittest
 from pathlib import Path
@@ -23,6 +25,9 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from cases_base import NODE, NODE2, NODE3, Base, pipeline  # noqa: E402
 
 __all__ = ['TestSubgraphLifecycle', 'TestCompatReads']
+
+#: The graph's own entry, for the one case that removes a node the way a caller does (`sw dag rm`).
+DAG_MANAGE = Path(__file__).resolve().parents[2] / 'dag' / 'dag-manage.py'
 
 
 class TestSubgraphLifecycle(Base):
@@ -212,6 +217,43 @@ class TestCompatReads(Base):
         self.assertEqual('stop_pipeline', action['action'])
         self.assertIn('archived', action['reason'])
         self.assertIn('cycle add old', action['reason'])
+
+    def test_taking_the_only_walked_node_away_clears_the_milestone_with_it(self):
+        """`dag rm` keeps the account free of ids the graph no longer holds, and a `path` step is
+        the account too: the line's one evidence of work goes with the node. So a nodes-less line
+        whose whole walk was that node reads as a line with nothing finished to archive
+        afterwards -- the deliberate reading, never the coincidence of an empty path."""
+        sb = self.make()
+        sb.add_node(NODE, 'the one walked node', status='completed')
+        state = {'cycles': [
+            {'id': 'walked', 'title': 'an old line with one step', 'holding': [],
+             'path': [{'node': NODE, 'started_at': '2026-01-01T00:00:00Z',
+                       'ended_at': '2026-01-01T00:01:00Z', 'result': 'completed'}]},
+        ]}
+        (sb.root / '.superworker' / 'state.json').write_text(
+            json.dumps(state, indent=2), encoding='utf-8')
+        nodes = sb.dag()['nodes']
+        self.assertTrue(pipeline.cycle_archived(sb.cycle('walked'), nodes),
+                        'the milestone reading stands while the walked node is still on the graph')
+
+        env = dict(os.environ, PYTHONIOENCODING='utf-8')
+        env.pop('DSH_SESSION_ID', None)
+        proc = subprocess.run(
+            [sys.executable, '-X', 'utf8', str(DAG_MANAGE), 'rm', NODE], cwd=str(sb.root),
+            capture_output=True, text=True, encoding='utf-8', errors='replace', env=env)
+        self.assertEqual(0, proc.returncode, proc.stderr or proc.stdout)
+
+        # The step went with the node: the record on disk does not cite the id any more, and the
+        # line no longer carries the milestone -- still a stop, but its own.
+        self.assertEqual([], sb.cycle('walked').get('path'))
+        self.assertNotIn(NODE, json.dumps(sb.state()), 'the account still cites the removed id')
+        nodes = sb.dag()['nodes']
+        self.assertFalse(pipeline.cycle_archived(sb.cycle('walked'), nodes),
+                         'a line with nothing finished left reads as not archived')
+        stopped = sb.plan('walked')
+        self.assertEqual('stop_pipeline', stopped['action'])
+        self.assertNotIn('archived', stopped['reason'],
+                         'the line no longer carries the milestone')
 
     def test_old_keys_are_skipped_not_migrated_and_never_refuse_a_read(self):
         """An old record's retired keys (`tags`, a `status` word) ride along untouched: unknown keys

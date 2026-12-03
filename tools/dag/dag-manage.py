@@ -28,8 +28,10 @@ Ownership:
     Which line owns which node lives in the cycle book (`state.json`): a line's `nodes` subgraph is
     the set it schedules from, and only work colored into some line ever runs. This tool reads that
     record for `list` / `info` (marking what no line owns as `unassigned`) and writes it for
-    `add --cycle` (a node colored in at birth) and `split` (a replaced node's slot passes to the
-    whole batch). The readings are the conduct side's own (`conduct/state/cycles.py`), borrowed, so
+    `add --cycle` (a node colored in at birth; with `--from-file`, the whole batch into one line),
+    `split` (a replaced node's slot passes to the whole batch) and `rm` (the removed id leaves
+    every subgraph, roster and `path` step that named it -- with the graph write, as one
+    transaction). The readings are the conduct side's own (`conduct/state/cycles.py`), borrowed, so
     the two tools cannot disagree about who owns what.
 
     Node-level tags are retired: the graph record carries no filter vocabulary, and ownership is the
@@ -847,12 +849,20 @@ def cmd_add_many(args):
     The rows are read and checked first (fields, refs, edges, cycles), then every node and its edges
     land in one `_write`. A refusal happens before the write, so a batch that cannot stand leaves
     the graph exactly as it was -- no partial set of nodes for a later step to trip over.
+
+    With `--cycle`, the whole batch is born into one line's subgraph: the line is this call's
+    operand and not a row's cell (one batch names one line, the way one `add` names one line), it is
+    resolved before anything lands -- an unknown cycle id refuses the batch with not one byte
+    written -- and the two records land as one transaction (`jsonio.record_transaction`): the graph
+    write, then the line account's own write under the same lock, so a batch is never on the graph
+    while its line still reads the rows as `unassigned`.
     """
     rows = _batch_rows(args.from_file)
     if not rows:
         print('Error: a batch needs a non-empty array of rows (one object per node)',
               file=sys.stderr)
         sys.exit(2)
+    jsonio = _loader().load_shared('jsonio')
     with _ledger_lock():
         data = _read()
         now = _now()
@@ -888,22 +898,88 @@ def cmd_add_many(args):
             print(f'Error: cycle detected: {" → ".join(path)}', file=sys.stderr)
             sys.exit(2)
 
-        data['nodes'].update(upcoming)
-        _write(data)
+        # The line is read under this same lock and before anything lands: a batch born into a line
+        # that is not on the account is refused whole, and the graph is not touched.
+        cycle_id = (args.cycle or '').strip() or None
+        if cycle_id is not None:
+            _cycle_or_refuse(cycle_id)
+
+        def land():
+            # Only now does anything land: one directory per node, one write of the whole
+            # document, then -- when the batch named a line -- that line account's own write.
+            for uid, _n, _w, _r in planned:
+                (NODES_DIR / uid).mkdir(parents=True, exist_ok=True)
+            data['nodes'].update(upcoming)
+            _write(data)
+            # The line account's write, under this same lock and after the graph's: the batch
+            # colors into the line resolved above, in row order.
+            if cycle_id is not None:
+                _color_batch_into(cycle_id, [p[0] for p in planned])
+
+        # The two records land as one transaction (`jsonio.record_transaction`): a second write
+        # that fails puts the graph back by byte and takes the directories this round set up away
+        # with it. The session notes come after, best effort, as they always have.
+        jsonio.record_transaction(
+            [IDEAS_JSON, STATE_JSON],
+            land,
+            dirs=[NODES_DIR],
+            discard=lambda name: _discard_node_artifacts(name),
+        )
 
         session = os.environ.get('DSH_SESSION_ID')
-        for uid, node, _wanted, _ref in planned:
-            (NODES_DIR / uid).mkdir(parents=True, exist_ok=True)
         if session:
             for uid, _n, _w, _r in planned:
                 _note_session(uid, session)
 
+    lines = []
+    if cycle_id is not None:
+        lines.append(f'Colored into cycle: {cycle_id}  ({len(planned)} node(s))')
     for uid, node, _wanted, ref in planned:
         line = f'Node created: {uid}'
         if ref is not None:
             line += f'  (ref {ref})'
-        print(line)
-        print(f'Node dir: {Path(_spec_path(uid)).parent.as_posix()}')
+        lines.append(line)
+        lines.append(f'Node dir: {Path(_spec_path(uid)).parent.as_posix()}')
+    print('\n'.join(lines))
+
+
+def _cycle_or_refuse(cycle_id: str) -> dict:
+    """One line by the exact id the caller named, or the refusal: an unknown cycle id ends the
+    command with exit 2 -- the same coded refusal the single-node birth coloring gives. The record
+    is not written here; the caller that found this line writes it."""
+    state = _read_state()
+    record = next((c for c in state.get('cycles', []) if c.get('id') == cycle_id), None)
+    if record is None:
+        print(f'Error: cycle "{cycle_id}" not found in state.json', file=sys.stderr)
+        sys.exit(2)
+    return record
+
+
+def _color_batch_into(cycle_id: str, node_ids: list) -> None:
+    """The batch coloring behind `add --from-file --cycle`: color the whole batch into one line's
+    subgraph, in row order. The line was resolved before the graph landed (`_cycle_or_refuse`), so
+    this only appends -- every node of a batch is freshly minted, so the exclusivity gate has
+    nothing to hit."""
+    _store, cycles = _state_side()
+    state = _read_state()
+    record = next((c for c in state.get('cycles', []) if c.get('id') == cycle_id), None)
+    if record is None:
+        print(f'Error: cycle "{cycle_id}" not found in state.json', file=sys.stderr)
+        sys.exit(2)
+    cycles._set_nodes(record, cycles.cycle_nodes_of(record) + list(node_ids))
+    record['updated_at'] = _state_now()
+    _write_state(state)
+
+
+def _discard_node_artifacts(name: str) -> None:
+    """Take one node's directory and session note away on a transaction's rollback: the round set
+    them up, the round's records went back by byte, so nothing that names them is left. A directory
+    and whatever hangs beside it are not records -- the caller that knows the shape of its own tree
+    removes them."""
+    node_dir = NODES_DIR / name
+    if node_dir.exists():
+        shutil.rmtree(node_dir, ignore_errors=True)
+    _forget_session(name)
 
 
 def _link_once(nodes: dict, uid: str, dep: str) -> None:
@@ -943,9 +1019,11 @@ def cmd_split(args):
     lands with the old node's status (todo or shelved); a node that has already started --
     delivered, held by a line, or walked in a line's `path` -- is refused before a byte moves.
     The whole seam is wired in memory and checked for cycles as a whole, because the edge-level
-    check cannot judge a half-rewired graph; then both records land under this one lock: the
-    graph first, then the line account (the lines that colored the old node in color the batch in
-    instead), and the old node's directory and session note go with it, the way `rm` takes them.
+    check cannot judge a half-rewired graph; then both records land as one transaction under this
+    one lock (`jsonio.record_transaction`, the same guarantee `rm` gives): the graph first, then
+    the line account (the lines that colored the old node in color the batch in instead), and the
+    old node's directory and session note go with it only once both records are on disk, the way
+    `rm` takes them.
     """
     graph = _graph()
     rows = _batch_rows(args.from_file)
@@ -1045,22 +1123,35 @@ def cmd_split(args):
             print(f'Error: cycle detected: {" → ".join(cycle_path)}', file=sys.stderr)
             sys.exit(2)
 
-        # Only now does anything land: the batch's directories, one write of the graph, then the
-        # old node's directory and session note taken with it -- the same departure `rm` gives a
-        # node.
-        for row_uid, _node, _wanted, _ref in planned:
-            (NODES_DIR / row_uid).mkdir(parents=True, exist_ok=True)
-        _write(data)
+        # Only now does anything land: the batch's directories, then the two records as one
+        # transaction (`jsonio.record_transaction`, the same guarantee `rm` gives) -- the graph
+        # write, then the lines that colored the old node in color the batch in instead (in
+        # place, keeping the order they had). The graph lands first, so nobody is ever pointed at
+        # a node that is not on the table; a second write that fails puts both records back by
+        # byte and takes the directories this round set up away with it. The old node's directory
+        # and session note go only once both records are on disk -- the same departure `rm` gives
+        # a node.
+        changed: list = []
+        jsonio = _loader().load_shared('jsonio')
+
+        def land():
+            for row_uid, _node, _wanted, _ref in planned:
+                (NODES_DIR / row_uid).mkdir(parents=True, exist_ok=True)
+            _write(data)
+            changed[:] = _swap_colored_node(state, uid, [row[0] for row in planned])
+            if changed:
+                _write_state(state)
+
+        jsonio.record_transaction(
+            [IDEAS_JSON, STATE_JSON],
+            land,
+            dirs=[NODES_DIR],
+            discard=lambda name: _discard_node_artifacts(name),
+        )
         old_dir = NODES_DIR / uid
         if old_dir.exists():
             shutil.rmtree(old_dir)
         _forget_session(uid)
-        # The second record's write, under this same lock: the lines that colored the old node in
-        # color the batch in instead (in place, keeping the order they had). The graph landed
-        # first, so nobody is ever pointed at a node that is not on the table.
-        changed = _swap_colored_node(state, uid, [row[0] for row in planned])
-        if changed:
-            _write_state(state)
         # The session this batch was born in is noted per node, best effort (as `add --from-file`
         # does).
         session = os.environ.get('DSH_SESSION_ID')
@@ -1085,6 +1176,18 @@ def cmd_split(args):
 
 
 def cmd_rm(args):
+    """Take one node off the graph, and let the line account let go with it.
+
+    The two records land as one transaction (`jsonio.record_transaction`) under the one lock: the
+    graph first, then the line account -- the id out of every subgraph, roster and `path` step
+    that still names it (`drop_node_from_cycles`, borrowed from the readings this tool already
+    reads ownership by). A second write that fails puts both records back by byte, so the node is
+    never removed from one record and left standing in the other; the node's own directory and
+    session note are not records, and go only once both writes are done. The line account is read
+    before a byte moves: taking the id out of the lines is part of taking the node away, and a
+    record that cannot be read refuses the whole call here.
+    """
+    jsonio = _loader().load_shared('jsonio')
     with _ledger_lock():
         data = _read()
         uid = _resolve_uuid(args.uuid, data)
@@ -1103,6 +1206,10 @@ def cmd_rm(args):
             print('Use --force to remove anyway.', file=sys.stderr)
             sys.exit(1)
 
+        # The lines are read under this same lock, before anything lands: a node removed with its
+        # lines still naming it is a dangling record `sw doctor` would go on reporting.
+        state = _read_state()
+
         # Remove this UUID from every other node's dependencies
         for node in data['nodes'].values():
             deps = node.get('dependencies', [])
@@ -1110,7 +1217,17 @@ def cmd_rm(args):
                 deps.remove(uid)
 
         del data['nodes'][uid]
-        _write(data)
+
+        def land():
+            _write(data)
+            # The line account lands with the graph write, under the same lock, as one
+            # transaction: the id leaves every subgraph, roster and `path` step that still names
+            # it (a step pointing at a node the graph no longer has is a reference to nothing).
+            _store, cycles = _state_side()
+            if cycles.drop_node_from_cycles(state, uid):
+                _write_state(state)
+
+        jsonio.record_transaction([IDEAS_JSON, STATE_JSON], land)
 
         node_dir = NODES_DIR / uid
         if node_dir.exists():
@@ -1696,11 +1813,14 @@ def _build_parser() -> argparse.ArgumentParser:
     # it as one (`unrecognized arguments`) instead of folding it into a cell the record no longer has.
     p.add_argument('title', nargs='?', default=None, help='Node title')
     p.add_argument('--from-file', default=None, metavar='FILE',
-                   help='Register a batch from a JSON file instead of a title: one node per row. A '
-                        'row may carry a `ref` (a name for use inside this batch, so rows can '
+                   help='Register a batch from a JSON file instead of a title: one node per row. '
+                        'A row may carry a `ref` (a name for use inside this batch, so rows can '
                         'depend on each other), `title`, `mode`, `weight` and `depends_on`. '
                         'The whole batch is one graph write: any bad row, unknown dependency or '
-                        'cycle refuses all of it and not a byte is written')
+                        'cycle refuses all of it and not a byte is written. `--cycle` colors the '
+                        'whole batch into one line\'s subgraph (the line is the call\'s, never a '
+                        'row\'s cell). Store temporary batch files under '
+                        '`.superworker/meta/batch/` and delete them after running')
     p.add_argument('--depends-on', default=None,
                    help='Comma-separated dependency UUIDs')
     p.add_argument('--mode', choices=VALID_MODES, default=None,
@@ -1714,11 +1834,13 @@ def _build_parser() -> argparse.ArgumentParser:
                         'review alone; standard = it dispatches Execute as usual')
     p.add_argument('--cycle', default=None, metavar='CYCLE',
                    help='Color the fresh node into this cycle\'s subgraph right at birth (its '
-                        '`nodes` set). Two serial writes: the graph first, then the coloring -- a '
+                        '`nodes` set). With a title: two serial writes, the graph first -- a '
                         'refused coloring (an unknown cycle id, or the node already belonging to '
                         'another line) leaves the node on the graph, reading `unassigned`, taken '
-                        'in later with `cycle add`. A node added without the flag stays '
-                        '`unassigned` too: visible in `list`, scheduled by nothing')
+                        'in later with `cycle add`. With `--from-file`: the whole batch, one '
+                        'lock, the graph first, and an unknown cycle id refuses the batch with '
+                        'not one byte written. A node added without the flag stays `unassigned` '
+                        'too: visible in `list`, scheduled by nothing')
     p.add_argument('--inserted-by', dest='inserted_by', default=None, metavar='IDENTITY',
                    help='The dedupe identity a plugin-inserted node carries (its `inserted_by` '
                         'cell): the insertion package hands it over; a person-added node lands '
@@ -1885,7 +2007,9 @@ def main():
         return
     if args.command == 'add':
         # A batch carries the rows' own fields, so a per-node option alongside it has nothing to
-        # shape: one title or one file, and the rows' cells instead of the flags.
+        # shape: one title or one file, and the rows' cells instead of the flags. The one exception
+        # is `--cycle`, which is not a row cell but the line the whole batch is born into -- one
+        # batch names one line, exactly as one `add` names one line.
         if args.from_file is not None and args.title is not None:
             p = parser._subparsers._group_actions[0].choices['add']
             p.error('give either a title or --from-file')
@@ -1893,7 +2017,7 @@ def main():
             alongside = [flag for flag, value in (
                 ('--depends-on', args.depends_on), ('--mode', args.mode),
                 ('--weight', args.weight),
-                ('--cycle', args.cycle), ('--inserted-by', args.inserted_by))
+                ('--inserted-by', args.inserted_by))
                 if value is not None]
             if alongside:
                 p = parser._subparsers._group_actions[0].choices['add']

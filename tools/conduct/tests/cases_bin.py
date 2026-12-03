@@ -63,7 +63,8 @@ from harness import (GIT, TOOLS_DIR, _child_env, _run_command, git, init_markers
                      run_argv, write_skill)
 
 __all__ = ['TestSwCmdShim', 'TestSwShimInPowerShell', 'TestSwShimInWindowsPowerShell',
-           'TestDoctorRoot', 'TestDoctorPlugins', 'TestPluginCommands', 'TestCommandList']
+           'TestDoctorRoot', 'TestDoctorPlugins', 'TestDoctorRecords', 'TestPluginCommands',
+           'TestCommandList']
 
 PYTHON = sys.executable
 BIN = TOOLS_DIR / 'bin'
@@ -652,6 +653,66 @@ class TestDoctorPlugins(unittest.TestCase):
         self.assertIn("'boom'", proc.stdout, 'the problem names the plugin')
         self.assertIn('raised on a stand-in project', proc.stdout,
                       'the sentence says the code answered with an exception')
+
+
+class TestDoctorRecords(unittest.TestCase):
+    """`doctor`'s record check: a line account read against the graph. `dag rm` takes the removed
+    id out of every subgraph on its own writes, so an id a line colors in that the graph no longer
+    holds is a record written by hand or by an older tool -- a dangling reference to nothing, and
+    the doctor is where it is named."""
+
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory(prefix='sw-doctor-records-')
+        self.addCleanup(tmp.cleanup)
+        base = Path(tmp.name)
+        self.project = base / 'project'
+        ledger = init_markers(self.project)
+        (ledger / 'AGENTS.md').write_text('# ledger\n', encoding='utf-8')
+        self.plugins = base / 'plugins'
+        self.plugins.mkdir()
+        self.home = base / 'home'
+        self.home.mkdir()
+
+    def write_records(self, cycles: list, nodes: dict):
+        ledger = self.project / '.superworker'
+        (ledger / 'state.json').write_text(json.dumps({'cycles': cycles}, ensure_ascii=False),
+                                           encoding='utf-8')
+        (ledger / 'ideas.json').write_text(json.dumps({'nodes': nodes}, ensure_ascii=False),
+                                           encoding='utf-8')
+
+    def doctor(self):
+        env = _child_env()
+        env['SUPERWORKER_PLUGINS_DIR'] = str(self.plugins)
+        env['SUPERWORKER_HOME_DIR'] = str(self.home)
+        return run_argv([SW, 'doctor'], cwd=self.project, env=env, check=False)
+
+    def test_a_colored_id_not_on_the_graph_is_reported_by_line_and_id(self):
+        ghost = '77777777-7777-4777-8777-777777777777'
+        on_graph = 'aaaaaaaa-1111-4111-8111-111111111111'
+        self.write_records(
+            [{'id': 'main', 'title': 'one line', 'nodes': [ghost, on_graph],
+              'holding': [], 'path': []}],
+            {on_graph: {'title': 'on the graph', 'status': 'todo', 'mode': 'auto',
+                        'dependencies': []}})
+
+        proc = self.doctor()
+
+        self.assertNotEqual(0, proc.returncode, proc.stdout)
+        self.assertIn(f'cycle "main" colors {ghost}', proc.stdout,
+                      'the report names the line and the id')
+        self.assertIn('not on the graph', proc.stdout)
+        self.assertNotIn(f'cycle "main" colors {on_graph}', proc.stdout,
+                         'an id the graph holds is not reported')
+
+        # The same account with the dangling id taken out reads clean: the check is a reading of
+        # the records, not of this checkout.
+        self.write_records(
+            [{'id': 'main', 'title': 'one line', 'nodes': [on_graph], 'holding': [], 'path': []}],
+            {on_graph: {'title': 'on the graph', 'status': 'todo', 'mode': 'auto',
+                        'dependencies': []}})
+        clean = self.doctor()
+        self.assertEqual(0, clean.returncode, clean.stdout)
+        self.assertIn('the line account colors only nodes the graph holds', clean.stdout)
 
 
 class TestPluginCommands(unittest.TestCase):

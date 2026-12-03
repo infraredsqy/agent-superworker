@@ -9,12 +9,13 @@ from __future__ import annotations
 from pathlib import Path
 
 from . import plugin_host, seam
-from .store import (_holding_ids, cycle_drain_ready, cycle_nodes_of, cycle_parallel, cycle_policy,
-                    cycle_schedule_block, cycle_unfinished, cycle_paused, cycle_archived,
+from .store import (_holding_ids, cycle_drain_ready, cycle_empty_subgraph_reason, cycle_nodes_of,
+                    cycle_parallel, cycle_policy, cycle_schedule_block, cycle_sink_ids,
+                    cycle_unfinished, cycle_paused, cycle_archived,
                     find_cycle, load_dag, load_signal, load_state, normalize_mode, running_cycles)
 from .nodes import holding_ready_nodes, mode_for, node_holders, node_row, ranked_ready_nodes
 from .prompts import started_marker
-from .actions import (_ask, _close_commands, _dispatch_many, _insertions_due,
+from .actions import (_ask, _close_commands, _dispatch_many, _holding_tail, _insertions_due,
                       _retry_wait, _sessions_wait, _ticket_wait,
                       _stop_action, attention_items)
 
@@ -342,6 +343,10 @@ def _pick_next(project: Path, cycle: dict, scope: list, nodes: dict, dag: dict) 
     gate = line_stop_gate(cycle, nodes)
     if gate is not None:
         return _stop_action(project, cycle, gate['reason'], [], node_id=gate['node_id'], dag=dag)
+    if not scope:
+        # An empty subgraph says so itself: "the DAG has no ready node left" would blame the graph
+        # for what is the line's own empty coloring -- the honest reason names the way back.
+        return _stop_action(project, cycle, cycle_empty_subgraph_reason(cycle), [], dag=dag)
     parallel = cycle_parallel(project, cycle)
     ready = ranked_ready_nodes(project, limit=parallel, scope=scope, dag=dag)
     if ready:
@@ -494,11 +499,15 @@ def _settle_plan(project: Path, cycle: dict, node_id: str, sig: dict,
         row['status'] = 'completed'
     nodes_after[node_id] = row
     if cycle_drain_ready(cycle_after, nodes_after):
+        # The drain has no "next node" to splice in front of: its insertions hang behind every sink
+        # of the subgraph instead, so a landed round is the delivered bundle's downstream -- the
+        # line judged as one -- and the map draws it off the line's ends rather than adrift.
+        sinks = cycle_sink_ids(cycle_after, nodes_after)
         drain_offers = _plugin_drain_insertions(project, cycle_after, nodes_after, node_id,
                                                 preview=preview)
         if drain_offers:
             inserted = _insertions_due(project, cycle, None, drain_offers, {},
-                                       close_commands=settled_cmds)
+                                       close_commands=settled_cmds, sinks=sinks)
             if inserted is not None:
                 titles = ', '.join(item.get('title') or '(untitled)'
                                    for item in inserted.get('insertions') or [])
@@ -517,8 +526,7 @@ def _settle_plan(project: Path, cycle: dict, node_id: str, sig: dict,
         # the derived state stays `running` and the baton is on their own closes -- the note says
         # so, and no word on the line's own record marks any of it.
         cmds = settled_cmds
-        open_notes = (f' (still holding {", ".join(x[:8] for x in others)}, their notes are '
-                      f'collected as they arrive)' if decision == 'stop' and others else '')
+        open_notes = _holding_tail(others, True) if decision == 'stop' else ''
         if not delivered and not policy_carries:
             slipped = sig.get('summary') or '(no reason written)'
             reason = (f'this node did not deliver ({outcome}): {slipped}; to carry on: '
@@ -546,7 +554,10 @@ def _settle_plan(project: Path, cycle: dict, node_id: str, sig: dict,
                 # just unblocked are the work the reader is looking for. A list close reads the
                 # graph as it stands on disk. The two honest reasons keep their own words: a ready
                 # row of this subgraph that another line occupies, or unfinished rows still
-                # waiting on their dependencies.
+                # waiting on their dependencies. The close commands have not run yet: a delivered
+                # node is read as done here, a not-delivered one is still unfinished, exactly as
+                # it will stand after the mark lands -- the closing reading's one exception,
+                # `cycle_unfinished`'s `exclude`.
                 blocked_assumed = assumed if not several else ()
                 holding = holding_ready_nodes(project, exclude=node_id, exclude_many=others,
                                               assume_completed=blocked_assumed, scope=scope,
@@ -554,11 +565,8 @@ def _settle_plan(project: Path, cycle: dict, node_id: str, sig: dict,
                 if holding:
                     reason = _held_elsewhere_reason(project, holding)
                 else:
-                    # The close commands have not run yet: a delivered node is read as done here
-                    # (its dependents are the work the reader is looking for), a not-delivered one
-                    # is still unfinished, exactly as it will stand after the mark lands.
-                    unfinished = [x for x in cycle_unfinished(cycle, dag.get('nodes') or {})
-                                  if not (x == node_id and delivered) and x not in others]
+                    unfinished = cycle_unfinished(cycle, dag.get('nodes') or {},
+                                                  exclude=node_id if delivered else None)
                     reason = ('this cycle\'s subgraph still has '
                               f'{len(unfinished)} unfinished node(s) waiting on their dependencies: '
                               f'{", ".join(x[:8] for x in unfinished)}.'

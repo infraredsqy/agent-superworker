@@ -14,13 +14,15 @@ How to run (either works):
 from __future__ import annotations
 
 import json
+import types
 import unittest
 from pathlib import Path
+from unittest import mock
 
 try:                                         # discovery: the package's own sibling
-    from dag.tests.test_cli import ProjectCase, run
+    from dag.tests.test_cli import ProjectCase, load_module, run
 except ImportError:                          # direct run: same folder on sys.path
-    from test_cli import ProjectCase, run
+    from test_cli import ProjectCase, load_module, run
 
 
 #: Three slots one graph can be built from: the coarse middle is the one a split replaces, with a
@@ -282,20 +284,154 @@ class TestTheInsertedByCell(LineAccountCase):
         self.assertNotIn('inserted_by', self.graph()['nodes'][uid],
                          'a person-added node has no signature')
 
-    def test_the_batch_takes_no_signature_and_no_cycle(self):
-        """A batch carries the rows' own fields; the per-node flags have nothing to shape."""
+    def test_the_batch_takes_no_signature(self):
+        """A batch carries the rows' own fields; the per-node flags have nothing to shape. `--cycle`
+        is not one of them any more: it is the call's line, not a row's cell (see
+        `TestTheBatchColoring`)."""
         rows = self.batch([{'title': 'a row'}])
 
         code, out, err = run(self.root, 'add', '--from-file', rows, '--inserted-by', 'issue')
 
         self.assertEqual(2, code, out or err)
         self.assertIn('drop --inserted-by', err)
+        self.assertEqual({}, self.nodes_or_empty())
+
+
+class TestTheBatchColoring(LineAccountCase):
+    """`add --from-file --cycle`: the whole batch colors into one line's subgraph -- the line is
+    the call's, never a row's cell, and the two records land as one transaction."""
+
+    def test_a_batch_colors_into_the_line_in_row_order(self):
+        """The receipt names the line first, then the same two lines per node a plain batch
+        prints; the line's `nodes` are the batch in row order, and the batch's own edges are
+        still the rows' -- coloring changed the line account, not the graph."""
+        self.write_state([{'id': 'web', 'holding': [], 'path': []}])
+        rows = self.batch([{'ref': 'a', 'title': 'first of the batch'},
+                           {'ref': 'b', 'title': 'second of the batch', 'depends_on': ['a']}])
 
         code, out, err = run(self.root, 'add', '--from-file', rows, '--cycle', 'web')
 
+        self.assertEqual(0, code, err or out)
+        lines = out.splitlines()
+        self.assertEqual('Colored into cycle: web  (2 node(s))', lines[0])
+        created = [line.split(': ', 1)[1].split()[0]
+                   for line in lines if line.startswith('Node created:')]
+        self.assertEqual(2, len(created))
+        self.assertEqual(created, self.state()['cycles'][0]['nodes'],
+                         'the batch must color in row order')
+        nodes = self.graph()['nodes']
+        self.assertEqual([], nodes[created[0]]['dependencies'])
+        self.assertEqual([created[0]], nodes[created[1]]['dependencies'],
+                         'coloring changed the line account, not the graph')
+
+    def test_an_unknown_line_refuses_the_batch_whole(self):
+        """The line is resolved before anything lands: a batch born into a line that is not on
+        the account is refused with not one byte written -- the graph and the directories stay
+        as they were."""
+        self.write_state([{'id': 'web', 'holding': [], 'path': []}])
+        existing = 'aaaaaaaa-1111-4111-8111-111111111111'
+        self.write_graph({existing: {'title': 'already on the graph', 'status': 'todo',
+                                     'dependencies': []}})
+        before = (self.root / '.superworker' / 'ideas.json').read_text(encoding='utf-8')
+        rows = self.batch([{'ref': 'a', 'title': 'first of the batch'}])
+
+        code, out, err = run(self.root, 'add', '--from-file', rows, '--cycle', 'ghost')
+
         self.assertEqual(2, code, out or err)
-        self.assertIn('drop --cycle', err)
-        self.assertEqual({}, self.nodes_or_empty())
+        self.assertIn('cycle "ghost" not found', err)
+        self.assertEqual(before, (self.root / '.superworker' / 'ideas.json').read_text(
+            encoding='utf-8'), 'a refused batch left the graph as it was')
+        # No directory of the batch was set up either: the refusal happened before anything landed.
+        nodes_dir = self.root / '.superworker' / 'nodes'
+        laid = [p.name for p in nodes_dir.iterdir()] if nodes_dir.is_dir() else []
+        self.assertNotIn('a', laid)
+
+    def test_a_row_carrying_a_cycle_cell_is_still_an_unknown_field(self):
+        """The row keys are a closed set: a row writing `cycle` is the typo it is -- the line is
+        the call's, never a row's cell."""
+        self.write_state([{'id': 'web', 'holding': [], 'path': []}])
+        rows = self.batch([{'title': 'one row', 'cycle': 'web'}])
+
+        code, out, err = run(self.root, 'add', '--from-file', rows)
+
+        self.assertEqual(2, code, out or err)
+        self.assertIn("unknown field 'cycle'", err)
+        self.assertFalse((self.root / '.superworker' / 'ideas.json').exists())
+
+
+class TestRemovingColoredWork(LineAccountCase):
+    """`dag rm` lets the line account go with the node: the id out of every subgraph, roster and
+    `path` step, both records as one transaction."""
+
+    COLORED = 'aaaaaaaa-1111-4111-8111-111111111111'
+
+    def stage_colored(self):
+        """A node colored in and held by one line."""
+        self.write_graph({self.COLORED: {'title': 'colored and held', 'status': 'todo',
+                                         'dependencies': []}})
+        self.make_node_dir(self.COLORED)
+        self.write_state([{'id': 'web', 'nodes': [self.COLORED],
+                           'holding': [{'id': self.COLORED, 'since': None}], 'path': []}])
+
+    def test_the_removed_id_leaves_subgraphs_rosters_and_path_steps(self):
+        """No line colors it, no line holds it, and no step cites it: the history is history, but
+        a step naming a node the graph no longer holds is a reference to nothing."""
+        self.stage_colored()
+        self.write_state([{'id': 'web', 'nodes': [self.COLORED],
+                           'holding': [{'id': self.COLORED, 'since': None}],
+                           'path': [{'node': self.COLORED, 'result': 'completed'}]}])
+
+        code, out, err = run(self.root, 'rm', self.COLORED)
+
+        self.assertEqual(0, code, err or out)
+        line = self.state()['cycles'][0]
+        self.assertNotIn('nodes', line, 'a line that colored nothing keeps no `nodes` key')
+        self.assertEqual([], line['holding'])
+        self.assertEqual([], line['path'], 'the walked history lets go too')
+        self.assertNotIn(self.COLORED,
+                         (self.root / '.superworker' / 'state.json').read_text(encoding='utf-8'))
+
+    def test_a_failed_line_write_puts_the_graph_back_by_byte(self):
+        """The two records land as one transaction: a line write that fails mid-way puts the
+        graph back by byte, and the node stays on the graph, colored and held -- its own
+        directory was not taken away either (it goes only once both writes are done)."""
+        self.stage_colored()
+        mod = load_module()
+        mod.configure(self.root)
+        ideas_before = (self.root / '.superworker' / 'ideas.json').read_text(encoding='utf-8')
+        state_before = (self.root / '.superworker' / 'state.json').read_text(encoding='utf-8')
+
+        class Exploding(Exception):
+            pass
+
+        writes = {'left': 1}
+        real_write_state = mod._write_state
+
+        def exploding_write_state(data):
+            if writes['left'] > 0:
+                writes['left'] -= 1
+                raise Exploding('state write failed on purpose (rollback test double)')
+            return real_write_state(data)
+
+        with mock.patch.object(mod, '_write_state', exploding_write_state):
+            with self.assertRaises(Exploding):
+                mod.cmd_rm(types.SimpleNamespace(uuid=self.COLORED, force=False))
+
+        self.assertEqual(ideas_before,
+                         (self.root / '.superworker' / 'ideas.json').read_text(encoding='utf-8'),
+                         'the graph went back by byte')
+        self.assertEqual(state_before,
+                         (self.root / '.superworker' / 'state.json').read_text(encoding='utf-8'))
+        self.assertIn(self.COLORED, self.graph()['nodes'])
+        self.assertTrue((self.root / '.superworker' / 'nodes' / self.COLORED).is_dir(),
+                        'the node\'s own directory goes only once both writes are done')
+
+        # The same call with the write working lands both records and takes the directory with it.
+        code, out, err = run(self.root, 'rm', self.COLORED)
+        self.assertEqual(0, code, err or out)
+        self.assertNotIn(self.COLORED, self.graph()['nodes'])
+        self.assertEqual([], self.state()['cycles'][0]['holding'])
+        self.assertFalse((self.root / '.superworker' / 'nodes' / self.COLORED).exists())
 
 
 if __name__ == '__main__':

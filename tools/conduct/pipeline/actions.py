@@ -34,6 +34,18 @@ def _ask(question: str, **extra) -> dict:
     return {'action': 'ask_user', 'cycle': None, 'question': question, 'commands': [], **extra}
 
 
+def _holding_tail(others, closed: bool) -> str:
+    """The tail a wait sentence or a stop reason ends with when the line still has other nodes in
+    hand: `closed` says whether those nodes' own closes are what will collect their notes (the
+    ticket is on disk and the node is being closed) or whether their sessions simply keep running.
+    One wording, one pair of brackets, one home."""
+    others = list(others)
+    if not others:
+        return ''
+    state = ('their notes are collected as they arrive' if closed else 'they keep running')
+    return f' (still holding {", ".join(x[:8] for x in others)}, {state})'
+
+
 def _node_entry(project: Path, cycle: dict, row: dict, mode: str) -> dict:
     """One node's entry inside a dispatch-shaped action.
 
@@ -108,7 +120,8 @@ def _insert_node(cycle: dict, edit: dict, note: str, steps, fields: dict | None 
     }
 
 
-def _insertion_steps(project: Path, closed: str | None, target: dict) -> list:
+def _insertion_steps(project: Path, closed: str | list | None, target: dict,
+                     sinks: list | None = None) -> list:
     """What this action does, in the order a reader needs it: it is a graph edit, not a session.
 
     The words are the core's, not a plugin's: they name the mechanism's own place (the generated
@@ -117,11 +130,17 @@ def _insertion_steps(project: Path, closed: str | None, target: dict) -> list:
 
     `closed` is the node this insertion rides on at a CLOSE, or `None` at a DRAIN -- where no node
     was closed at all and there is no picked one either, so the words must not claim one was: the
-    new node enters the graph with no edges, ready the moment it exists.
+    new node hangs behind every sink of the drained subgraph (`sinks`), the delivered bundle's
+    downstream, ready the moment it exists.
     """
     target_id = (target or {}).get('id') or ''
-    if closed:
+    if isinstance(closed, list):
+        where = 'between ' + ' and '.join(closed) + f' and {target_id}'
+    elif closed:
         where = f'between {closed} and {target_id}'
+    elif sinks:
+        where = ('behind every sink of the drained subgraph ('
+                 + ', '.join(sinks) + ')')
     elif target_id:
         where = f'in front of {target_id}'
     else:
@@ -171,8 +190,9 @@ def _own_fields(name: str, fields) -> dict:
     return kept
 
 
-def _insertions_due(project: Path, cycle: dict, closed: str | None, offers: list, target: dict,
-                    close_commands: list, extra_note: str = '') -> dict | None:
+def _insertions_due(project: Path, cycle: dict, closed: str | list | None, offers: list,
+                    target: dict, close_commands: list, extra_note: str = '',
+                    sinks: list | None = None) -> dict | None:
     """The action that inserts one node per offer, between the node just closed and the one it picked.
 
     An insertion source (a plugin's `offer`) says what it wants in the graph and the words around
@@ -203,8 +223,10 @@ def _insertions_due(project: Path, cycle: dict, closed: str | None, offers: list
     `fields`, which travels and is not interpreted.
 
     `closed` is `None` for a DRAIN-time insertion (the line's subgraph finished and nothing is held,
-    so there is no closed node and no picked one): no edges at all -- the node enters the graph ready,
-    colored into the line's subgraph, and the next pick takes it by the usual ranking.
+    so there is no closed node and no picked one): no edge to tear, and the new node hangs behind
+    `sinks` instead -- every sink of the drained subgraph, so the landed node reads as the delivered
+    bundle's downstream rather than a stray nothing owes. `sinks` is the drain's behind-list; a
+    close-time insertion never carries one.
 
     The node the insertion stands in front of is named in `before_node`: it is still the next thing
     this line will do, just not yet -- the new node stands ahead of it. What does NOT happen here is a
@@ -217,7 +239,7 @@ def _insertions_due(project: Path, cycle: dict, closed: str | None, offers: list
                 project,
                 title=offer['title'],
                 spec_of=_text_of(offer),
-                after=closed,
+                after=closed if closed is not None else (sinks or []),
                 before=(target or {}).get('id'),
                 # The close runs once, however many insertions ride on it: the first one that
                 # really lands carries it (an offer skipped above has no command list of its own).
@@ -233,7 +255,7 @@ def _insertions_due(project: Path, cycle: dict, closed: str | None, offers: list
         edit['fields'] = _own_fields(offer.get('plugin') or '?', offer.get('fields'))
         edit['note'] = str(offer.get('note') or '')
         edit['why'] = str(offer.get('why') or '')
-        edit['steps'] = _insertion_steps(project, closed, target)
+        edit['steps'] = _insertion_steps(project, closed, target, sinks=sinks)
         edits.append(edit)
 
     if not edits:
@@ -280,8 +302,7 @@ def _ticket_wait(cycle: dict, node_id: str, holding=None) -> dict:
     """
     close_with = f'sw settle {node_id} --json'
     others = [x for x in (holding or []) if x != node_id]
-    tail = (f' (still holding {", ".join(x[:8] for x in others)}, their notes are collected as they '
-            f'arrive)' if others else '')
+    tail = _holding_tail(others, True)
     return {
         'action': 'wait', 'cycle': cycle['id'], 'node_id': node_id, 'commands': [],
         'close_with': close_with,
@@ -302,8 +323,7 @@ def _sessions_wait(cycle: dict, node_ids: list, holding=None) -> dict:
     answers `wait`.
     """
     others = [x for x in (holding or []) if x not in node_ids]
-    tail = (f' (still holding {", ".join(x[:8] for x in others)}, they keep running)'
-            if others else '')
+    tail = _holding_tail(others, False)
     names = ', '.join(x[:8] for x in node_ids)
     return {'action': 'wait', 'cycle': cycle['id'], 'node_id': node_ids[0], 'commands': [],
             'note': f'{names}: their sessions are already open (the `started` stamp is on disk) -- '
@@ -320,8 +340,7 @@ def _retry_wait(cycle: dict, node_id: str, holding=None) -> dict:
     `plan` answering `wait` forever (this has stalled a line before).
     """
     others = [x for x in (holding or []) if x != node_id]
-    tail = (f' (still holding {", ".join(x[:8] for x in others)}, they keep running)'
-            if others else '')
+    tail = _holding_tail(others, False)
     return {'action': 'wait', 'cycle': cycle['id'], 'node_id': node_id, 'commands': [],
             'note': f'The note for {node_id[:8]} is still pending (no verdict yet, or somebody '
                     f'cleared the note to retry); do not poll. Three commands unwind it: '

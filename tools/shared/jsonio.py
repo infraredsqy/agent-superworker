@@ -42,7 +42,7 @@ import time
 from pathlib import Path
 
 __all__ = ['JsonReadError', 'atomic_write_bytes', 'atomic_write_json', 'json_bytes',
-           'read_json_strict', 'replace_with_retry', 'unlink_with_retry']
+           'read_json_strict', 'record_transaction', 'replace_with_retry', 'unlink_with_retry']
 
 
 class JsonReadError(ValueError):
@@ -118,6 +118,57 @@ def atomic_write_json(path, data, *, sort_keys: bool = False) -> None:
     See those two for the payload, the temp file, the fsync, and what a failure leaves behind.
     """
     atomic_write_bytes(path, json_bytes(data, sort_keys=sort_keys))
+
+
+def _listing_of(directory: Path) -> set:
+    """The names in one directory, for the rollback readings of `record_transaction`: an absent
+    directory reads as an empty listing (the round added nothing there, because there was nothing
+    there to add to), and a location that is not a directory at all -- a plain file where a
+    directory is expected -- fails loudly through `os.scandir` (`ENOTDIR`) instead of quietly
+    reading as "no names". The probe is a bare `exists`, deliberately not something that swallows
+    permission errors: the rollback only needs "did names appear", and hiding a real read failure
+    behind an empty listing would eat the very error a caller has to see.
+    """
+    if not directory.exists():
+        return set()
+    return {entry.name for entry in os.scandir(directory)}
+
+
+def record_transaction(files, body, *, dirs=(), discard=None):
+    """Run one round of record writes as a transaction: the named record files are snapshotted
+    before the body runs, the named directories' listings are taken with them, and a body that
+    raises puts the files back by byte and hands every name the body added to `discard` -- no
+    half record is left behind.
+
+    `files` is the record files the round writes: each one's bytes are taken before the body runs
+    and put back by byte if it throws. `dirs` is the directories the round may add names to (a
+    node directory, with the session note beside it): a name that appeared during the round is the
+    round's own, and `discard` takes it away on rollback. The record files are restored by their
+    snapshots; a directory and whatever hangs beside it are not records, so the caller that knows
+    the shape of its own tree removes them.
+
+    The rollback list is the caller's declaration, not a hand-kept list inside the round: a round
+    that grows another landing point names its files and directories in one place, and the restore
+    covers them all without a second edit.
+    """
+    snapshots = []
+    for path in files:
+        path = Path(path)
+        if path.exists():
+            snapshots.append((path, path.read_bytes()))
+    listings = [(Path(directory), _listing_of(directory)) for directory in dirs]
+    try:
+        return body()
+    except BaseException:
+        for path, payload in snapshots:
+            atomic_write_bytes(path, payload)
+        for directory, names in listings:
+            for name in _listing_of(directory):
+                if name in names:
+                    continue
+                if discard is not None:
+                    discard(name)
+        raise
 
 
 def read_json_strict(path, label: str):

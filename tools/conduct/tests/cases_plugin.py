@@ -1161,16 +1161,17 @@ class TestTheDrainTiming(PluginBase):
     The seam is the settle's third step and it is gated twice: only a line whose subgraph is colored,
     finished and empty-handed reaches it (`cycle_drain_ready`), and only a round the close seam
     inserted nothing into -- any close-time insertion ends the round there, and the drain is not
-    asked. A drain offer lands with no edges at all: the node enters the graph ready, colored into
-    the line's subgraph, and the next pick takes it by the usual ranking. A round that inserted
-    nothing leaves the drained line reading as archived -- the derived reading, not a byte.
+    asked. A drain offer hangs behind every sink of the drained subgraph: the landed node reads as
+    the delivered bundle's downstream, colored into the line's subgraph, and the next pick takes it
+    by the usual ranking. A round that inserted nothing leaves the drained line reading as archived
+    -- the derived reading, not a byte.
     """
 
     def test_a_drain_plugin_inserts_a_ready_node_and_reopens_the_subgraph(self):
         """The settle that drains the subgraph asks the drain seam: the offered node enters the
-        graph with no edges (ready the moment it exists), nothing is pinned, no prompt is written,
-        and the line's subgraph owns it from the byte it lands -- so the line reads `running` again,
-        not archived."""
+        graph wired behind the one sink there is (the node just delivered is the subgraph's end),
+        nothing is pinned, no prompt is written, and the line's subgraph owns it from the byte it
+        lands -- so the line reads `running` again, not archived."""
         sb = self.drained_line()
         write_plugin(self.plugins(), 'drainfix', insert_decl('drainfix', timing='cycle_drain'),
                       insert_impl())
@@ -1182,8 +1183,9 @@ class TestTheDrainTiming(PluginBase):
         made = action['inserted_node']
         nodes = sb.dag()['nodes']
         self.assertEqual(2, len(nodes), f'the drain inserted no node: {nodes}')
-        self.assertEqual([], nodes[made]['dependencies'],
-                         'a drain insertion has no edges: it is ready when it exists')
+        self.assertEqual([NODE], nodes[made]['dependencies'],
+                         'a drain insertion hangs behind every sink of the subgraph: with one '
+                         'colored node, that node is the one sink')
         self.assertEqual(FIXTURE_IDENTITY, nodes[made].get('inserted_by'),
                          'the offer\'s dedupe identity is what the node\'s `inserted_by` cell '
                          'carries')
@@ -1199,6 +1201,32 @@ class TestTheDrainTiming(PluginBase):
                       'the inserted node never reached the ranking')
         self.assertEqual('open_node', sb.plan('cyc')['action'])
         self.assertEqual(made, sb.plan('cyc')['node_id'])
+
+    def test_a_drain_insertion_hangs_behind_every_sink(self):
+        """The line judged as one: two delivered rows with no edge between them are two ends, and
+        the landed round is downstream of the whole delivered bundle -- both edges land, so the
+        map draws it off the line's ends rather than adrift."""
+        sb = self.make()
+        sb.add_node(NODE, 'Write code A', mode='auto')
+        sb.add_node(NODE2, 'Write copy B', mode='auto')      # no edge: two independent ends
+        sb.config('set', 'parallel', '2')                    # the line takes both in hand
+        sb.start_cycle(nodes=[NODE, NODE2])
+        sb.write_signal('cyc', NODE, 'completed', 'done', {'deliverable': 'x'})
+        sb.settle(NODE)                                       # NODE delivered, NODE2 still open
+        sb.write_signal('cyc', NODE2, 'completed', 'done', {'deliverable': 'y'})
+        write_plugin(self.plugins(), 'drainfix', insert_decl('drainfix', timing='cycle_drain'),
+                      insert_impl())
+
+        action = sb.settle(NODE2)
+
+        self.assertEqual('settle', action['action'], action)
+        self.assertTrue(action.get('insertions'), action)
+        made = action['inserted_node']
+        nodes = sb.dag()['nodes']
+        self.assertEqual([NODE, NODE2], sorted(nodes[made]['dependencies']),
+                         'the drain insertion hangs behind every sink of the drained subgraph')
+        self.assertIn('behind every sink', ' '.join(action.get('steps') or []),
+                      'the steps say where the node went')
 
     def test_an_insertion_at_the_close_ends_the_round_and_the_drain_is_not_asked(self):
         """Any close-time insertion terminates the round: the drain seam is not asked, even on a

@@ -62,7 +62,7 @@ __all__ = [
     'POLICY_DEFAULTS', 'POLICY_VALUES', 'POLICY_NUMBERS', 'POLICY_COUNTS',
     'POLICY_WORDS', 'POLICY_WORD_CHOICES', 'cycle_policy',
     'cycle_nodes_of', 'cycle_unfinished', 'cycle_archived', 'cycle_drain_ready', 'cycle_paused',
-    'cycle_kind_of',
+    'cycle_kind_of', 'cycle_sink_ids', 'cycle_empty_subgraph_reason', 'drop_node_from_cycles',
     'cycle_schedule_block', 'default_cycle_id', 'resolve_default_cycle', 'cycle_parallel',
     '_holding_of', '_holding_ids',
     'session_note', 'session_notes', 'note_session', 'SESSION_NOTE_PY',

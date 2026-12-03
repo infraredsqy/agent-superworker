@@ -177,9 +177,12 @@ class TestSubgraphScope(Base):
         self.assertEqual(waiting['node_id'], node)
 
     def test_an_empty_subgraph_reads_as_nothing_of_its_own_to_pick(self):
-        """A line that owns nothing stops with the plain reason: the uncolored work on the graph is
-        real, but it is nobody's to run -- `unassigned` reads as "waiting for a line to take it
-        in", and no background collector line exists."""
+        """A line that owns nothing stops with the honest reason: the uncolored work on the graph
+        is real, but it is nobody's to run -- `unassigned` reads as "waiting for a line to take it
+        in", and no background collector line exists. "The DAG has no ready node left" would blame
+        the graph for what is the line's own empty coloring, so the reason names the way back (a
+        legacy line -- walked steps, no `nodes` key -- gets its own words for the same empty
+        subgraph)."""
         sb = self.make()
         sb.add_node(self.W, 'Write copy', mode='auto')
         sb.create_cycle('cyc')
@@ -187,9 +190,28 @@ class TestSubgraphScope(Base):
         action = sb.plan('cyc')
 
         self.assertEqual(action['action'], 'stop_pipeline')
-        self.assertEqual('the DAG has no ready node left', action['reason'])
+        self.assertIn('cycle "cyc" has no nodes in its subgraph', action['reason'])
+        self.assertIn('cycle add cyc', action['reason'])
+        self.assertNotIn('the DAG has no ready node left', action['reason'])
         self.assertEqual(sb.dag_status(self.W), 'todo',
                          'uncolored work is not shelved, not blocked -- it is just not owned')
+
+        # A legacy line: no `nodes` key, walked steps, the hand empty. The subgraph is the same
+        # empty, and the reason says which line and which walk -- never the graph's fault.
+        state = sb.state()
+        state['cycles'].append({
+            'id': 'legacy', 'title': 'an old line', 'holding': [],
+            'path': [{'node': self.W, 'started_at': '2026-01-01T00:00:00Z',
+                      'ended_at': '2026-01-01T01:00:00Z', 'result': 'failed'}],
+        })
+        sb.rewrite_state(state)
+
+        legacy = sb.plan('legacy')
+
+        self.assertEqual(legacy['action'], 'stop_pipeline')
+        self.assertIn('cycle "legacy" walked 1 step(s) but colors no nodes into its subgraph',
+                      legacy['reason'])
+        self.assertNotIn('the DAG has no ready node left', legacy['reason'])
 
     def test_a_running_node_is_never_interrupted_by_the_subgraph(self):
         """The scope is read only at the pick: this line's node already in hand runs to the end,

@@ -85,6 +85,13 @@ VALID_SOURCES = {'scan', 'manual', 'conduct'}
 SEVERITY_WEIGHTS = {'P0': 8, 'P1': 4, 'P2': 2, 'P3': 1}
 
 
+class RecordUnreadable(Exception):
+    """The pool's own record does not read (bad bytes, unparsable text, not the pool's shape): the
+    word this run carries was well formed, the record under it says no. The runner answers this
+    with the record-refusal's own exit code (2) and one `Nothing was run` sentence -- the word
+    never touched a byte."""
+
+
 # ═══════════════════════════════════════════════════════════════════════════════
 #  Low-level helpers
 # ═══════════════════════════════════════════════════════════════════════════════
@@ -111,20 +118,24 @@ def _auto_id(item: dict) -> str:
 
 
 def _read() -> dict:
-    """The pool, or an empty one. Bytes that are not UTF-8 and text that is not JSON are refused.
+    """The pool, or an empty one. Bytes that are not UTF-8 and text that is not JSON raise
+    `RecordUnreadable` -- the runner answers it with exit 2 and one `Nothing was run` sentence, the
+    same answer a record this tree cannot read gets everywhere else.
 
-    The read, and the words each failure gets, are `tools/shared/jsonio.py`'s -- the same reader the
-    conduct side and dag-manage use, so one pool is read the same way by all three. This layer is the
-    CLI: a record that cannot be read ends the command with that message.
+    The read itself is `tools/shared/jsonio.py`'s -- the same reader the conduct side and
+    dag-manage use, so one pool is read the same way by all three.
     """
     jsonio = _loader().load_shared('jsonio')
     _require_configured()
     try:
         data = jsonio.read_json_strict(ISSUES_JSON, 'issues.json')
     except jsonio.JsonReadError as e:
-        print(f'Error: {e}', file=sys.stderr)
-        sys.exit(1)
-    return {'version': 1, 'issues': {}} if data is None else data
+        raise RecordUnreadable(f'the record does not read ({e}).') from e
+    if data is None:
+        return {'version': 1, 'issues': {}}
+    if not isinstance(data, dict) or not isinstance(data.get('issues'), dict):
+        raise RecordUnreadable('the record is not one pool: an object carrying an "issues" table.')
+    return data
 
 
 def _write(data: dict) -> None:

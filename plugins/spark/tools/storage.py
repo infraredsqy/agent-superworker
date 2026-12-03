@@ -76,6 +76,14 @@ class SparkError(Exception):
     record that does not read: the line was well formed, the pool says no -- exit 1."""
 
 
+class RecordUnreadable(Exception):
+    """The pool's own record does not read (bad bytes, unparsable text, not the pool's shape): the
+    word this run carries was well formed, the record under it says no. The runner answers this
+    with the record-refusal's own exit code (2) and one `Nothing was run` sentence -- the word
+    never touched a byte. A state refusal (`SparkError`) stays exit 1: there the record read fine
+    and refused the move."""
+
+
 def missing_spark(spark_id: str) -> SparkError:
     return SparkError(f'spark "{spark_id}" not found')
 
@@ -100,23 +108,24 @@ def pool_lock(root: Path):
 
 def read_sparks(root: Path) -> dict:
     """Read the pool: absent means an empty pool. A file that exists but does not read -- bad bytes,
-    unparsable text, an object that carries no `sparks` table -- raises `SparkError`: the record is
-    this pool's own shape, and a reader that guessed at it would park a spark into something else."""
+    unparsable text, an object that carries no `sparks` table -- raises `RecordUnreadable`: the
+    record is this pool's own shape, and a reader that guessed at it would park a spark into
+    something else. The runner answers it with exit 2 and one `Nothing was run` sentence."""
     path = sparks_path(root)
     jsonio = _shared('jsonio')
     try:
         data = jsonio.read_json_strict(path, 'sparks.json')
     except jsonio.JsonReadError as e:
-        raise SparkError(str(e)) from e
+        raise RecordUnreadable(f'the record does not read ({e}).') from e
     if data is None:
         return {'version': 1, 'sparks': {}}
     if not isinstance(data, dict):
-        raise SparkError('sparks.json is not an object (one pool per file)')
+        raise RecordUnreadable('sparks.json is not an object (one pool per file).')
     sparks = data.get('sparks')
     if sparks is None:
         data['sparks'] = {}
     elif not isinstance(sparks, dict):
-        raise SparkError('sparks.json holds no "sparks" table')
+        raise RecordUnreadable('sparks.json holds no "sparks" table.')
     return data
 
 

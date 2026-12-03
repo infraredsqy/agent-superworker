@@ -24,12 +24,12 @@
   "knobs": {
     "issue_pool": {
       "kind": "switch",
-      "default": "on",
+      "default": "off",
       "summary": "whether a crossed issue-pool line inserts a node at the close"
     },
     "issue_pool_weight_limit": {
       "kind": "number",
-      "default": null,
+      "default": 40,
       "summary": "the issue pool's weighted sum the next close must read below"
     }
   },

@@ -8,21 +8,26 @@ may touch arrives in the `ctx` it is handed (`plugin_host.Context`) --
     ctx.reading(key)          the number one declared reading answers: the ticket's
     ctx.nodes_inserted_by(id) the ids of the still-open nodes one identity inserted (the dedupe
                               question, read off the node record's `inserted_by` cell)
+    ctx.declaration(__file__) this folder's own declaration, parsed by the engine
     ctx.spec_path(node_id)    where a node's own `spec.md` lands (this tree's layout, not ours)
     ctx.project / ctx.cycle / ctx.node_id / ctx.sig / ctx.dag / ctx.target
 
-**This copy is this plugin's alone.** Reading the declaration, pairing it with the prose below,
-comparing the number against the line, assembling the offer and writing the node's title and spec
-all live here, and the sibling plugin that watches the issue pool carries its own copy of the same
-mechanism: nothing of this is shared between plugins or lifted into the core. The core merges the
-names and looks for clashes, and it is the core's `insertion.py` that turns the offer into a node.
-Whether this plugin is asked at all is the host's two gates (`enable_knob`, and the declaration's
-`applies_to` against the line's `kind`) -- no judgement of that lives here.
+**This copy is this plugin's alone.** Pairing the declaration with the prose table below, comparing
+the number against the line, assembling the offer, writing the node's title and body -- all of it
+is here; the other one in the same batch of plugins (the one watching the issue pool) carries its
+own copy of the same machinery: this thing is not shared between plugins, and it is not lifted into
+the core either. The one piece that comes from outside is the declaration reading: it is the
+engine's (`ctx.declaration(__file__)` -- the folder asks with its own implementation file and the
+engine answers the parsed `plugin.json`, once per process), so this folder keeps no reader of its
+own and the shape test below only reads the tables it takes out of that declaration. The core merges
+names, looks for collisions, and turns an offer into a node in `insertion.py`. Whether this plugin
+is asked at all is the host's two gates (`enable_knob`, and the declaration's `applies_to` against
+the line's `kind`) -- no judgement of that lives here.
 
 `offer(ctx)` is the whole of its contract with the core: it answers the insertion this plugin wants
 now (a title, the dedupe identity, a text builder and the sentence saying why), or `None` -- the
-common case. It never writes a file, never opens a session, and never raises for a missing number: a
-project that configured no line gets `None` here, which is what keeps a close without knobs
+common case. It never writes a file, never opens a session, and never raises for a missing number:
+no readable number this pass answers `None`, which is what keeps a close without a crossing
 byte-for-byte what it was before this plugin existed.
 
 **The number is optional, and a garbled one reads as "not known this pass".** The line lives in the
@@ -33,34 +38,12 @@ look paid off, so it is read as absent instead.
 
 from __future__ import annotations
 
-import json
-from pathlib import Path
-
-# ── the declaration beside this file ─────────────────────────────────────────
+# ── the declaration beside it ────────────────────────────────────────────────
 # The names (which reading is taken, which line it is compared against, what the dedupe method is
-# called) live in `plugin.json` and are never copied a second time here; this is where it is read. A
-# declaration that cannot be read equals no judgement this round for this plugin (the same path as
-# blowing up inside `offer`).
-
-_HERE = Path(__file__).resolve().parent
-DECLARATION = _HERE / 'plugin.json'
-
-_DECL = None
-_DECL_ERROR = None
-
-
-def declaration() -> dict | None:
-    """This plugin's declaration, read once per process. `None` when it cannot be read."""
-    global _DECL, _DECL_ERROR
-    if _DECL is None and _DECL_ERROR is None:
-        try:
-            loaded = json.loads(DECLARATION.read_text(encoding='utf-8'))
-            _DECL = loaded if isinstance(loaded, dict) else None
-            if _DECL is None:
-                _DECL_ERROR = 'plugin.json is not an object'
-        except (OSError, ValueError) as e:
-            _DECL_ERROR = str(e)
-    return _DECL
+# called) live in `plugin.json` and are never copied a second time here; the engine reads it
+# (`ctx.declaration(__file__)`, the one seam every plugin folder takes its own declaration from) and
+# this file only pairs the answer with the prose below. A declaration that cannot be read equals no
+# judgement this round for this plugin (the same path as blowing up inside `offer`).
 
 
 #: What this plugin's reading measures, in the words the generated spec shows a reader. The
@@ -104,7 +87,12 @@ def _number(value) -> float | None:
 def metrics(decl: dict) -> list:
     """The declared metric, merged with the prose above, in the declaration's own order.
 
-    A metric whose reading has no prose here cannot be written into a node and is left out.
+    A metric whose reading has no prose here cannot be written into a node and is left out. The
+    source cell is checked for its shape only, the same half the sibling plugin (the one watching
+    the issue pool) checks: a reading that names no source is not served (the doctor reports it),
+    so this metric is not judged. No fallback source is invented, and the cell rides on nothing:
+    the metric answers `reading` / `line` / `method`. Whether the core serves the word the cell
+    does name is the registry's question, and it is the doctor's to report.
     """
     readings = decl.get('readings') or {}
     declared = decl.get('metrics') or {}
@@ -114,9 +102,9 @@ def metrics(decl: dict) -> list:
         if not isinstance(spec, dict) or prose is None:
             continue
         reading = readings.get(key) if isinstance(readings.get(key), dict) else {}
-        out.append({**prose, **spec,
-                    'reading': key,
-                    'source': reading.get('source') or 'ticket'})
+        if not isinstance(reading.get('source'), str):
+            continue
+        out.append({**prose, **spec, 'reading': key})
     return out
 
 
@@ -147,7 +135,7 @@ def offer(ctx):
     declaration's `applies_to` against the line's `kind`) are answered before this door is knocked
     on.
     """
-    decl = declaration()
+    decl = ctx.declaration(__file__)
     if not decl:
         return None
     declared = metrics(decl)
@@ -159,8 +147,9 @@ def offer(ctx):
         if value is not None:
             lines[metric['line']] = value
     if not lines:
-        # Nothing configured: the close's answer is `None`. This is the regression floor -- a
-        # project that never configured a line closes as it always did.
+        # No line in force anywhere on the chain: the close's answer is `None`. (The declaration's
+        # own `default` is the chain's last layer, so a project that states nothing still reads the
+        # shipped line here.)
         return None
     values = {}
     for metric in declared:

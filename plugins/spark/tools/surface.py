@@ -7,8 +7,10 @@ assembled `main` as its command entry point.
 A refusal about how the line was written (an unknown verb, a flag the verb does not take, the wrong
 positional count, a value outside a closed set, a line that names no target) is a `UsageError`: it
 carries `code: 2` -- the same code the core's own parser answers a refused line with -- and is
-answered with the usage page. Any other failure is about the record rather than the line, and is
-the runner's to raise (`SparkError` and friends, exit 1).
+answered with the usage page. A failure about the record splits in two, and the runner tells the
+two apart: a record that does not read is the record-refusal's own code (2, one `Nothing was run`
+sentence), while a state the record is already in (`not found`, `already promoted`) is the word
+having run and lost -- exit 1.
 
 A writing verb's own-content checks run after the line is parsed and BEFORE the lock is taken: a
 refused line reaches no record, so it cannot bring the lock's own directory into being on its way.
@@ -16,10 +18,19 @@ refused line reaches no record, so it cannot bring the lock's own directory into
 
 from __future__ import annotations
 
+import json
+
 #: The line ending of the text a command hands back to a person (stdout and the usage page). The
 #: answers are printed through a text pipe, which carries the platform's own ending; a record on
 #: disk is LF on every platform.
 EOL = '\n'
+
+
+def json_text(value) -> str:
+    """One structured answer, spelled the record's way: two-space indent and this surface's line
+    ending. The surface skeleton owns the answer's text shape -- the verbs only pick what goes into
+    it -- so every `--json` answer this word prints is one spelling."""
+    return f'{json.dumps(value, ensure_ascii=False, indent=2)}{EOL}'
 
 
 class UsageError(Exception):

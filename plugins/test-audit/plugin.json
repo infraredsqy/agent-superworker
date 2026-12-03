@@ -13,7 +13,7 @@
     },
     "test_seconds_limit": {
       "kind": "number",
-      "default": null,
+      "default": 60,
       "summary": "the project test suite's full wall clock (seconds) the next close must read below"
     }
   },

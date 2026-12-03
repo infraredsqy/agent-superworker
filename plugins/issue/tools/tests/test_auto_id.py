@@ -1,11 +1,12 @@
-"""Automatic ids and the id assignment of one batch pool entry: a duplicate inside the batch yields,
-and a duplicate of an entry already in the pool is de-duplicated the same way.
+"""Automatic ids and the id assignment of one batch pool entry: a duplicate yields, inside the
+batch and against the pool alike.
 
 An automatic id is "module + the first 40 characters of the title's slug", so in one scan several
 rows with the same title prefix compute one id -- each of them is a real entry. This case watches
-two things: a duplicate yields inside the batch (`-2`, `-3`, and the row is named in the output),
-and "the pool already has this id" still takes the skip branch. The two situations have their own
-answers and share no branch.
+the yielding: a duplicate inside the batch yields (`-2`, `-3`, and the row is named in the output),
+and so does a duplicate of an id the pool already holds -- the pool's own ids sit in the same table
+the batch's do, so a generated id stays free across the whole pool and a re-run of one scan never
+comes back as a silent "already exists" skip.
 
 How to run (either works):
 
@@ -119,17 +120,19 @@ class TestOneBatchOfAutoIds(BatchCase):
         self.assertEqual(code, 0, err or out)
         self.assertEqual(['demo-untitled', 'demo-untitled-2'], self.ids())
 
-    def test_an_id_already_in_the_pool_is_skipped_and_never_suffixed(self):
+    def test_an_id_already_in_the_pool_yields_like_any_duplicate(self):
+        """The pool's own ids sit in the same table the batch's do: an automatic id that computes
+        to one the pool holds yields a suffix, and the row is named -- a generated duplicate never
+        comes back as a silent skip."""
         code, out, err = self.cli('add', '--id', 'demo-old', '--title', 'old', '--module', 'demo')
         self.assertEqual(code, 0, err or out)
 
         code, out, err = self.add_batch([{'module': 'demo', 'title': 'old'}])
 
         self.assertEqual(code, 0, err or out)
-        self.assertEqual(['demo-old'], self.ids())
-        self.assertIn('Batch import: 0 created, 1 skipped', out)
-        self.assertIn('already exists, skipping', err)
-        self.assertNotIn('disambiguated', out)
+        self.assertIn('Auto-id disambiguated: row 1 "demo-old" -> "demo-old-2"', out)
+        self.assertEqual(['demo-old', 'demo-old-2'], self.ids())
+        self.assertIn('Batch import: 1 created, 0 skipped', out)
 
     def test_a_skipped_explicit_id_still_holds_its_name_for_the_next_row(self):
         """Row 1's explicit id collides with the pool's entry → that row skips; row 2 computes the
@@ -146,7 +149,9 @@ class TestOneBatchOfAutoIds(BatchCase):
         self.assertIn('issue "demo-old" already exists, skipping', err)
         self.assertEqual(['demo-old', 'demo-old-2'], self.ids())
 
-    def test_the_same_file_a_second_time_skips_every_entry(self):
+    def test_the_same_file_a_second_time_yields_new_ids(self):
+        """A re-run of one scan is a new pass, and its ids stay free against the pool: every
+        generated duplicate yields a suffix rather than silently skipping."""
         items = [{'module': 'demo', 'title': f'{X} alpha'},
                  {'module': 'demo', 'title': f'{X} beta'}]
         code, out, err = self.add_batch(items)
@@ -155,8 +160,9 @@ class TestOneBatchOfAutoIds(BatchCase):
         code, out, err = self.add_batch(items)
 
         self.assertEqual(code, 0, err or out)
-        self.assertIn('Batch import: 0 created, 2 skipped', out)
-        self.assertEqual(2, len(self.ids()))
+        self.assertIn('Batch import: 2 created, 0 skipped', out)
+        self.assertIn('-> "demo-x', out, 'the yielded ids are named with their rows')
+        self.assertEqual(4, len(self.ids()))
 
 
 if __name__ == '__main__':

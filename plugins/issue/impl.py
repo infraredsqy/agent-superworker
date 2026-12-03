@@ -11,20 +11,25 @@ may touch arrives in the `ctx` it is handed (`plugin_host.Context`) --
                               pool's own number comes through
     ctx.nodes_inserted_by(id) the ids of the still-open nodes one identity inserted (the dedupe
                               question, read off the node record's `inserted_by` cell)
+    ctx.declaration(__file__) this folder's own declaration, parsed by the engine
     ctx.capture(argv)         run one command, hand back its stdout
     ctx.spec_path(node_id)    where a node's own `spec.md` lands (this tree's layout, not ours)
     ctx.project / ctx.cycle / ctx.node_id / ctx.sig / ctx.dag / ctx.target
 
-**This copy is this plugin's alone.** Reading the declaration, pairing it with the prose below,
-comparing the number against the line, assembling the offer and writing the node's title and spec
-all live here, and the sibling plugin that watches the test suite carries its own copy of the same
-mechanism: nothing of this is shared between plugins or lifted into the core. The core merges the
-names and looks for clashes, and it is the core's `insertion.py` that turns the offer into a node.
+**This copy is this plugin's alone.** Pairing the declaration with the prose below, comparing the
+number against the line, assembling the offer and writing the node's title and spec all live here,
+and the sibling plugin that watches the test suite carries its own copy of the same mechanism:
+nothing of this is shared between plugins or lifted into the core. The one piece that comes from
+outside is the declaration reading: it is the engine's (`ctx.declaration(__file__)` -- the folder
+asks with its own implementation file and the engine answers the parsed `plugin.json`, once per
+process), so this folder keeps no reader of its own and the shape test below only reads the tables
+it takes out of that declaration. The core merges the names and looks for clashes, and it is the
+core's `insertion.py` that turns the offer into a node.
 
 `offer(ctx)` is the whole of its contract with the core: it answers the insertion this plugin wants
 now (a title, the dedupe identity, a text builder and the sentence saying why), or `None` -- the
 common case. It never writes a file, never opens a session, and never raises for a missing number:
-a project that configured no line gets `None` here, which is what keeps a close without knobs
+no readable number this pass answers `None`, which is what keeps a close without a crossing
 byte-for-byte what it was before this plugin existed.
 
 Whether this plugin is asked at all is not this file's judgement: the host's two gates (the
@@ -34,44 +39,26 @@ before this door is knocked on.
 **The pool's weight is not a number a session reports.** This plugin claims the source it draws on
 (`plugin.json`'s `sources`) and names the function below that computes it, so the number arrives
 through the reading door (`ctx.reading`) -- which is what makes the tool that owns the pool this
-folder's own business and not the core's. The child process is started LAST, and only when this line
-really carries a line (see `offer`): a line with no line configured does not start it, and neither
-does a plugin that was turned off. A missing or garbled number reads as "not known this pass", never
+folder's own business and not the core's. The child process is started LAST, and only when a line
+is really in force (see `offer`): a close without one starts no child, and neither does a plugin
+that was turned off. A missing or garbled number reads as "not known this pass", never
 as 0 -- reading it as 0 would make a real debt look paid off.
 """
 
 from __future__ import annotations
 
-import json
 import subprocess
 import sys
 from pathlib import Path
 
+_HERE = Path(__file__).resolve().parent
+
 # ── the declaration beside this file ─────────────────────────────────────────
 # The names (which reading, which line, which method) live in `plugin.json`, never a second time
-# here; this reads it. A declaration that cannot be read leaves the plugin with no judgement at all
-# -- the runtime's answer for "this plugin is broken this pass", the same as an exception inside
-# `offer`.
-
-_HERE = Path(__file__).resolve().parent
-DECLARATION = _HERE / 'plugin.json'
-
-_DECL = None
-_DECL_ERROR = None
-
-
-def declaration() -> dict | None:
-    """This plugin's declaration, read once per process. `None` when it cannot be read."""
-    global _DECL, _DECL_ERROR
-    if _DECL is None and _DECL_ERROR is None:
-        try:
-            loaded = json.loads(DECLARATION.read_text(encoding='utf-8'))
-            _DECL = loaded if isinstance(loaded, dict) else None
-            if _DECL is None:
-                _DECL_ERROR = 'plugin.json is not an object'
-        except (OSError, ValueError) as e:
-            _DECL_ERROR = str(e)
-    return _DECL
+# here; the engine reads it (`ctx.declaration(__file__)`, the one seam every plugin folder takes its
+# own declaration from). A declaration that cannot be read (`None`) leaves the plugin with no
+# judgement at all -- the runtime's answer for "this plugin is broken this pass", the same as an
+# exception inside `offer`.
 
 
 #: What this plugin's reading measures, in the words the generated spec shows a reader. The
@@ -152,7 +139,12 @@ def pool_weight(ctx) -> float | None:
 def metrics(decl: dict) -> list:
     """The declared metric, merged with the prose above, in the declaration's own order.
 
-    A metric whose reading has no prose here cannot be written into a node and is left out.
+    A metric whose reading has no prose here cannot be written into a node and is left out. The
+    source cell is checked for its shape only: a reading that names no source is not served (the
+    doctor reports it), so this metric is not judged -- no fallback source is invented here, and
+    the number never comes from the ticket by accident. Whether the core *serves* the word it does
+    name is the registry's question, and this file sees no registry: the half it can make is this
+    one.
     """
     readings = decl.get('readings') or {}
     declared = decl.get('metrics') or {}
@@ -162,9 +154,9 @@ def metrics(decl: dict) -> list:
         if not isinstance(spec, dict) or prose is None:
             continue
         reading = readings.get(key) if isinstance(readings.get(key), dict) else {}
-        out.append({**prose, **spec,
-                    'reading': key,
-                    'source': reading.get('source') or 'ticket'})
+        if not isinstance(reading.get('source'), str):
+            continue
+        out.append({**prose, **spec, 'reading': key})
     return out
 
 
@@ -188,17 +180,18 @@ def _wired(metric: dict, values: dict, lines: dict):
 def offer(ctx):
     """The insertion this plugin wants now, or `None` (the common case).
 
-    `None` covers every way the plugin stays shut: no number for the metric, no line on this line, a
-    number under its line, and this metric's node still open on the graph -- one identity has one
-    live node at a time (the dedupe reads the `inserted_by` cell the landed node carries). Whether
-    this plugin is asked at all is not one of them: the host's two gates (`enable_knob`, and the
-    declaration's `applies_to` against the line's `kind`) are answered before this door is knocked
-    on.
+    `None` covers every way the plugin stays shut: no number for the metric, no line in force on
+    the chain, a number under its line, and this metric's node still open on the graph -- one
+    identity has one live node at a time (the dedupe reads the `inserted_by` cell the landed node
+    carries). Whether this plugin is asked at all is not one of them: the host's two gates
+    (`enable_knob`, and the declaration's `applies_to` against the line's `kind`) are answered
+    before this door is knocked on.
 
-    The child is asked late on purpose: a line that carries no line at all does not start the issue
-    tool.
+    The child is asked late on purpose: the number is wanted only when a line is in force, so a
+    close that carries none starts no child -- and the line the declaration ships in force (its own
+    `default`) is what makes the pool's number worth reading from the first close on.
     """
-    decl = declaration()
+    decl = ctx.declaration(__file__)
     if not decl:
         return None
     cycle = ctx.cycle or {}
@@ -211,8 +204,9 @@ def offer(ctx):
         if value is not None:
             lines[metric['line']] = value
     if not lines:
-        # Nothing configured: the close's answer is `None` and no child is started. This is the
-        # regression floor -- a project that never configured a line closes as it always did.
+        # No line in force anywhere on the chain: the close's answer is `None` and no child is
+        # started. (The declaration's own `default` is the chain's last layer, so a project that
+        # states nothing still reads the shipped line here.)
         return None
     values = {}
     for metric in declared:

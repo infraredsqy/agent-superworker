@@ -11,11 +11,13 @@ the target is the caller's word, stored verbatim; creating that node or line is 
 separate move); `drop` sets it aside; `list` reads the pool. Nothing here writes the graph.
 
 A command answers text (what a person reads) or a number (the exit code it asks its caller to leave
-with), and its two ways of ending are different endings: a **usage error** -- an unknown verb, a
-flag the verb does not take, the wrong number of positional arguments, a value outside a flag's
-closed set, a line that names no target -- carries `code: 2` and is answered with the usage line; a
-**state the record is already in** (`already promoted`, `already dropped`, `not found`) is the
-second kind: the line was well formed, the pool says no (exit 1).
+with), and its ways of ending are different endings: a **usage error** -- an unknown verb, a flag
+the verb does not take, the wrong number of positional arguments, a value outside a flag's closed
+set, a line that names no target -- carries `code: 2` and is answered with the usage line; a
+**record that does not read** carries the same code with one `Nothing was run` sentence, the word
+having touched not one byte; a **state the record is already in** (`already promoted`,
+`already dropped`, `not found`) is the third kind: the line was well formed and the record read
+fine, the pool says no (exit 1).
 
 `--json` prints the record it acted on (or, for `list`, the rows in reading order) instead of the
 sentence, so a caller that has to follow up with an id does not parse prose.
@@ -23,12 +25,12 @@ sentence, so a caller that has to follow up with an id does not parse prose.
 
 from __future__ import annotations
 
-import json
 import sys
 
 from . import storage
-from .storage import SparkError, VALID_STATUSES, missing_spark, new_spark, read_sparks, write_sparks
-from .surface import EOL, UsageError, assemble, main as run_surface
+from .storage import (RecordUnreadable, SparkError, VALID_STATUSES, missing_spark, new_spark,
+                      read_sparks, write_sparks)
+from .surface import EOL, UsageError, assemble, json_text, main as run_surface
 
 #: The head of the usage page, and of every usage error's sentence.
 USAGE_HEAD = 'usage: spark <verb> [options]'
@@ -100,10 +102,8 @@ def moment_sort_key(moment: str) -> str:
 
 
 # ═══ Small output pieces ═════════════════════════════════════════════════════
-
-def _json_text(value) -> str:
-    """One structured answer, spelled the record's way: two-space indent."""
-    return f'{json.dumps(value, ensure_ascii=False, indent=2)}{EOL}'
+# One structured answer and this surface's line ending are the skeleton's one copy
+# (`surface.json_text` / `surface.EOL`): the verbs do not spell either of them a second time.
 
 
 def _line_of(spark: dict) -> str:
@@ -125,7 +125,7 @@ def cmd_add(args, ctx) -> str:
     data['sparks'][record['id']] = record
     write_sparks(ctx['root'], data)
     if args['options'].get('json'):
-        return _json_text(record)
+        return json_text(record)
     return f'Spark created: {record["id"]}{EOL}'
 
 
@@ -136,7 +136,7 @@ def cmd_list(args, ctx) -> str:
     if status is not None:
         rows = [spark for spark in rows if _state_of(spark) == status]
     if args['options'].get('json'):
-        return _json_text(rows)
+        return json_text(rows)
     if not rows:
         return f'No sparks.{EOL}'
     return f'{EOL.join(_line_of(spark) for spark in rows)}{EOL}'
@@ -170,7 +170,7 @@ def cmd_promote(args, ctx) -> str:
     spark['promoted_to'] = target
     write_sparks(ctx['root'], data)
     if args['options'].get('json'):
-        return _json_text(spark)
+        return json_text(spark)
     return f'Spark promoted: {spark_id} -> {target}{EOL}'
 
 
@@ -191,7 +191,7 @@ def cmd_drop(args, ctx) -> str:
     spark['promoted_to'] = None
     write_sparks(ctx['root'], data)
     if args['options'].get('json'):
-        return _json_text(spark)
+        return json_text(spark)
     return f'Spark dropped: {spark_id}{EOL}'
 
 
@@ -268,6 +268,14 @@ def main(argv: list, *, project) -> int:
         answer = run_surface(_SURFACE, argv, ctx)
     except UsageError as e:
         print(str(e), file=sys.stderr)
+        return 2
+    except RecordUnreadable as e:
+        # The one refusal that ends the word with code 2 and one `Nothing was run` sentence: the
+        # line was well formed, the record under it does not read, and not one byte moved. A state
+        # the pool refuses (`SparkError` below) stays exit 1 -- there the record read fine.
+        verb = argv[0] if argv else '?'
+        print(f'Error: spark {verb}: {e} Nothing was run, and the record is untouched '
+              '-- `sw doctor` reports what is wrong.', file=sys.stderr)
         return 2
     except SparkError as e:
         print(f'Error: {e}', file=sys.stderr)

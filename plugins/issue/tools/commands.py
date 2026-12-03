@@ -40,6 +40,7 @@ _storage = _loader().load_by_path('pf_issue_storage', HERE / 'storage.py',
 SEVERITY_WEIGHTS = _storage.SEVERITY_WEIGHTS
 VALID_DECISIONS = _storage.VALID_DECISIONS
 VALID_SEVERITIES = _storage.VALID_SEVERITIES
+VALID_SOURCES = _storage.VALID_SOURCES
 _auto_id = _storage._auto_id
 _ensure_plan_dir = _storage._ensure_plan_dir
 _get = _storage._get
@@ -47,6 +48,7 @@ _ledger_lock = _storage._ledger_lock
 _now = _storage._now
 _read = _storage._read
 _write = _storage._write
+RecordUnreadable = _storage.RecordUnreadable
 
 # ═══════════════════════════════════════════════════════════════════════════════
 #  Commands
@@ -106,13 +108,23 @@ def build_issue_record(source, uid: str, now: str, where: str = '') -> dict:
                   file=sys.stderr)
             sys.exit(1)
 
+    # Where the issue came from: one of the closed set, `scan` when nothing is stated. A single
+    # `add` has this flag's closed set checked by the argument parser; a `--from-file` row reaches
+    # this construction without passing a parser, so the set is read here, where every record is
+    # built.
+    origin = _pick(source, 'source', 'scan')
+    if origin not in VALID_SOURCES:
+        print(f'Error: {where}invalid source "{origin}", '
+              f'valid: {", ".join(sorted(VALID_SOURCES))}', file=sys.stderr)
+        sys.exit(1)
+
     return {
         'id': uid,
         'severity': severity,
         'module': _pick(source, 'module', ''),
         'title': _pick(source, 'title', uid) or uid,
         'decision': decision,
-        'source': _pick(source, 'source', 'scan'),
+        'source': origin,
         'status': 'open',
         'discovered': now,
         'updated_at': now,
@@ -126,10 +138,35 @@ def build_issue_record(source, uid: str, now: str, where: str = '') -> dict:
     }
 
 
+#: The `add` flags that state a cell a `--from-file` row carries itself, the row's `id` included: a
+#: line spelling one of them beside the file is refused rather than having the flag quietly dropped.
+#: `--auto-id` is absent on purpose -- it fills in what a row leaves out, which is the one thing a
+#: batch cannot state for itself.
+ADD_ROW_FIELDS = ('id', 'severity', 'decision', 'source', 'module', 'title', 'description',
+                  'suggestion', 'reason', 'files', 'functions', 'plan_path')
+
+#: What each of those flags answers when the line does not spell it (the parser's own defaults): a
+#: value that differs from the default is the line stating the cell.
+ADD_ROW_DEFAULTS = {'id': None, 'severity': 'P3', 'decision': None, 'source': 'scan',
+                    'module': None, 'title': None, 'description': None, 'suggestion': None,
+                    'reason': None, 'files': None, 'functions': None, 'plan_path': None}
+
+
+def _row_field_flags_given(args) -> list:
+    """Which of the row-field flags this `add` line actually stated, from the values it carries."""
+    return [field for field in ADD_ROW_FIELDS
+            if getattr(args, field, None) != ADD_ROW_DEFAULTS.get(field)]
+
+
 def cmd_add(args):
     """Add a new issue (single or batch from file)."""
     with _ledger_lock():
         if args.from_file:
+            stated = _row_field_flags_given(args)
+            if stated:
+                print(f'Error: --from-file carries its own fields; drop '
+                      f'{", ".join("--" + f.replace("_", "-") for f in stated)}', file=sys.stderr)
+                sys.exit(2)
             return cmd_add_from_file(args)
 
         if not args.id:
@@ -151,12 +188,13 @@ def cmd_add(args):
 
 
 def _free_id(base: str, named: set) -> str:
-    """`base`, or `base-2` / `base-3` ... when this batch has already used it.
+    """`base`, or `base-2` / `base-3` ... when this batch or the pool already holds it.
 
     Two entries of one scan whose titles share their first 40 characters are two real issues: the
     id is what has to give, so this door appends a number and the caller names it in the output.
-    Colliding with an issue that is already in the pool is a different thing with its own answer
-    (the skip in phase 2), so nothing here looks at the pool.
+    The pool's own ids sit in the same table as the batch's (`named` is seeded from the pool), so a
+    generated id stays free across the whole pool: a generated duplicate never comes back as a
+    silent "already exists" skip on the write pass.
     """
     uid, n = base, 2
     while uid in named:
@@ -181,13 +219,23 @@ def cmd_add_from_file(args):
         print('Error: file must contain a JSON array', file=sys.stderr)
         sys.exit(1)
 
-    # Phase 1: assign the missing IDs and build every record (each build validates its entry)
+    # Phase 1: assign the missing IDs and build every record (each build validates its entry). The
+    # pool's own ids sit in the same table as the batch's, so an auto id is free across the whole
+    # pool: a generated duplicate never comes back as a silent "already exists" skip in phase 2.
+    allowed = set(ADD_ROW_FIELDS)
     data = _read()
     now = _now()
     records = []
-    named = set()          # ids this batch has already used: written out and auto-generated alike
+    named = set(data['issues'])
     for i, item in enumerate(batch):
         row = f'row {i + 1}'
+        if not isinstance(item, dict):
+            print(f'Error: {row} is not an object', file=sys.stderr)
+            sys.exit(1)
+        for key in item:
+            if key not in allowed:
+                print(f'Error: {row}: unknown field "{key}"', file=sys.stderr)
+                sys.exit(1)
 
         # --- id ---
         uid = item.get('id')
@@ -383,6 +431,16 @@ OWED = frozenset({'open', 'acknowledged', 'resolving'})
 PICKABLE = frozenset({'open', 'acknowledged'})
 
 
+def _owed_and_payable(data: dict) -> tuple:
+    """The two halves `weight` reads, in one place: the rows still owed, and the ones this side can
+    pay (`decision != external` -- the call on those is not the agent's to make). Every reading that
+    splits the pool by weight asks this pair, so the split can never disagree with the numbers it
+    splits."""
+    actionable = [i for i in data['issues'].values() if i.get('status') in OWED]
+    payable = [i for i in actionable if (i.get('decision') or 'unknown') != 'external']
+    return actionable, payable
+
+
 def cmd_status(args):
     """Show summary statistics across all issues.
 
@@ -446,9 +504,7 @@ def cmd_weight(args):
     inserted round after round.
     """
     data = _read()
-    actionable = [i for i in data['issues'].values()
-                  if i.get('status') in OWED]
-    payable = [i for i in actionable if (i.get('decision') or 'unknown') != 'external']
+    actionable, payable = _owed_and_payable(data)
     weight = sum(SEVERITY_WEIGHTS.get(i.get('severity'), 0) for i in payable)
 
     if not args.verbose:
@@ -505,15 +561,20 @@ def cmd_by_module(args):
     "which module is the work in" is the first line a reader sees.
     """
     data = _read()
-    modules = {}
-    for issue in data['issues'].values():
-        if issue.get('status') not in OWED:
-            continue
-        mod = issue.get('module', 'unknown')
-        cell = modules.setdefault(mod, {'count': 0, 'weight': 0})
-        cell['count'] += 1
-        if (issue.get('decision') or 'unknown') != 'external':
-            cell['weight'] += SEVERITY_WEIGHTS.get(issue.get('severity'), 0)
+    # The two halves `weight` reads, split by module: the rows still owed (the count) and the ones
+    # this side can pay (the weight). Both rules stay in `_owed_and_payable`, and the sum stays
+    # `weight`'s own, so this split can never disagree with the numbers it splits.
+    actionable, payable = _owed_and_payable(data)
+    counts = {}
+    for issue in actionable:
+        module = issue.get('module', 'unknown')
+        counts[module] = counts.get(module, 0) + 1
+    weights = {}
+    for issue in payable:
+        module = issue.get('module', 'unknown')
+        weights[module] = weights.get(module, 0) + SEVERITY_WEIGHTS.get(issue.get('severity'), 0)
+    modules = {module: {'count': count, 'weight': weights.get(module, 0)}
+               for module, count in counts.items()}
     ordered = dict(sorted(modules.items(),
                           key=lambda kv: (-kv[1]['weight'], -kv[1]['count'], kv[0])))
     print(json.dumps(ordered, indent=2, ensure_ascii=False))

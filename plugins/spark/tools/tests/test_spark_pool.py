@@ -140,6 +140,40 @@ class TestTheWordFace(PoolCase):
         self.assertEqual(0, self.spark('add', 'ok', '--help')[0])
 
 
+class TestARecordThatDoesNotRead(PoolCase):
+    """The one refusal that ends the word with code 2 and one `Nothing was run` sentence: the line
+    was well formed, the record under it does not read, and not one byte moved. A state the pool
+    refuses stays exit 1 -- there the record read fine."""
+
+    def test_a_corrupt_pool_is_refused_code_2_and_touched_not(self):
+        """Bad bytes under `sparks.json` turn every verb away with exit 2, the sentence names the
+        word and the record and points at `doctor`, and the pool's bytes are exactly what they
+        were."""
+        path = self.root / '.superworker' / 'sparks.json'
+        corrupt = b'{ half a pool'
+        path.write_bytes(corrupt)
+
+        for argv in (('list',), ('add', 'a fresh idea'),
+                     ('promote', 'whatever', '--node', 'x'), ('drop', 'whatever')):
+            with self.subTest(line=' '.join(argv)):
+                code, out, err = self.spark(*argv)
+                self.assertEqual(2, code, f'exit was {code}: {out} {err}')
+                self.assertIn('Nothing was run', err, err)
+                self.assertIn('spark', err, err)
+                self.assertIn('doctor', err, err)
+                self.assertEqual(corrupt, path.read_bytes(), 'a refused word moved a byte')
+
+        # a state the record refuses is the other ending: the record read fine, the pool says no
+        path.unlink()
+        first = self.add('an idea')
+        path.write_text(json.dumps({'version': 1, 'sparks': {first: {
+            'id': first, 'title': 'x', 'status': 'promoted', 'promoted_to': 'n',
+            'created_at': '2026-01-01T00:00:00Z'}}}, ensure_ascii=False), encoding='utf-8')
+        code, out, err = self.spark('promote', first, '--node', 'again')
+        self.assertEqual(1, code, err or out)
+        self.assertIn('already promoted', err)
+
+
 class TestTheByEntryMerge(PoolCase):
 
     def test_two_machines_sparks_come_back_together_one_entry_at_a_time(self):

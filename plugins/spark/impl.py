@@ -42,7 +42,8 @@ def _tools():
 def main(argv=None) -> int:
     """`spark <verb> [options]`: this folder's own command surface, with the rest of the line as it
     came. The exit code is the answer: 0 for everything that ran, 2 for a line that cannot be read
-    (a usage error, answered with the usage page), 1 for a line that ran into a state the pool
+    (a usage error, answered with the usage page) or a record that cannot be read (one
+    `Nothing was run` sentence, not one byte moved), 1 for a line that ran into a state the pool
     refuses (a spark not found, already promoted, already dropped) or any other failure."""
     for stream in (sys.stdout, sys.stderr):
         if hasattr(stream, 'reconfigure'):

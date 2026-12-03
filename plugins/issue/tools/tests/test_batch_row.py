@@ -141,5 +141,51 @@ class TestNoKeyAtAll(BatchCase):
         self.assertEqual(dict(DEFAULTS, title='y'), self.picked(pool['y']))
 
 
+class TestARowIsShapedBeforeItIsBuilt(BatchCase):
+    """The batch door shapes its rows before anything lands: a field the row may not carry is
+    refused by name, a source outside the closed set is refused where every record is built, an
+    `add` line that spells row-field flags beside the file is refused instead of dropping them,
+    and an auto id stays free across the whole pool."""
+
+    def test_an_unknown_field_in_a_row_stops_the_batch(self):
+        code, out, err = self.add_batch([{'id': 'x', 'weight': 9}])
+        self.assertEqual(1, code)
+        self.assertIn('row 1: unknown field "weight"', err)
+        self.assertEqual({}, self.pool(), 'a refused row must not land')
+
+    def test_a_source_outside_the_closed_set_stops_the_batch(self):
+        code, out, err = self.add_batch([{'id': 'x', 'source': 'whisper'}])
+        self.assertEqual(1, code)
+        self.assertIn('row 1 (id=x) invalid source "whisper"', err)
+        self.assertIn('scan', err)
+        self.assertEqual({}, self.pool(), 'a refused row must not land')
+
+    def test_row_field_flags_beside_the_file_are_refused(self):
+        batch = self.root / 'batch.json'
+        batch.write_text(json.dumps([{'id': 'x'}], ensure_ascii=False), encoding='utf-8')
+        code, out, err = self.cli('add', '--from-file', str(batch), '--severity', 'P1')
+        self.assertEqual(2, code, err or out)
+        self.assertIn('--from-file carries its own fields; drop --severity', err)
+        self.assertEqual({}, self.pool(), 'a refused line must not land')
+
+    def test_an_auto_id_stays_free_across_the_whole_pool(self):
+        """The pool's own ids sit in the same table the batch's ids do: a generated duplicate
+        never comes back as a silent skip on the write pass."""
+        seed = self.root / 'seed.json'
+        seed.write_text(json.dumps([{'id': 'mod-untitled', 'title': 'the older one'}]),
+                        encoding='utf-8')
+        code, out, err = self.cli('add', '--from-file', str(seed), '--auto-id')
+        self.assertEqual(0, code, err or out)
+
+        second = self.root / 'second.json'
+        second.write_text(json.dumps([{'module': 'mod', 'title': 'untitled'}],
+                                     ensure_ascii=False), encoding='utf-8')
+        code, out, err = self.cli('add', '--from-file', str(second), '--auto-id')
+        self.assertEqual(0, code, err or out)
+        self.assertIn('Auto-id disambiguated', out)
+        self.assertIn('mod-untitled-2', out)
+        self.assertEqual({'mod-untitled', 'mod-untitled-2'}, set(self.pool()))
+
+
 if __name__ == '__main__':
     unittest.main(verbosity=2)

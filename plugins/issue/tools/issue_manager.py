@@ -219,9 +219,17 @@ def main():
         parser.print_help()
         return
     # Which verbs take the project lock: each command body declares it -- a pool-changing verb wraps
-    # its whole read -> write inside it.
-    args.func(args)
+    # its whole read -> write inside it. A record that will not read is the one refusal that ends
+    # the word with code 2 and one `Nothing was run` sentence: the line was well formed, the record
+    # under it says no, and not one byte moved.
+    try:
+        args.func(args)
+    except _STORAGE.RecordUnreadable as e:
+        print(f'Error: issue {args.command}: {e} Nothing was run, and the record is untouched '
+              '-- `sw doctor` reports what is wrong.', file=sys.stderr)
+        sys.exit(2)
 
 
 if __name__ == '__main__':
-    main()
+    import sys
+    sys.exit(main())

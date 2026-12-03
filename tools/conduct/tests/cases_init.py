@@ -2,10 +2,12 @@
 
 What is worth a case here, and why each of them fails silently otherwise:
 
-  * `--local` really takes the directory out of the project's repository -- through the CLONE's own
-    `info/exclude`, so no teammate sees a line about a directory they do not have
-  * `--commit` takes that line back out, and re-running either way does not stack a second block
+  * the ignore line really takes the directory out of the project's repository -- through the
+    CLONE's own `info/exclude`, so no teammate sees a line about a directory they do not have
+  * re-running never stacks a second block
   * `--own-repo` really gives `.superworker/` a repository of its own
+  * a `.superworker/` the project's git tracks is refused outright, BEFORE anything is written --
+    taking records back out of history is a person's decision, and no flag makes it for them
   * `init` writes the ledger's usage note, and re-running it is idempotent
   * a `.superworker/` without the two marker files is refused by every mutating command, and refused
     BEFORE anything is created -- the lock's own `mkdir` is what would otherwise leave an unignored
@@ -75,34 +77,30 @@ class TestInit(unittest.TestCase):
         self.assertEqual('', git(self.root, 'status', '--porcelain').stdout,
                          'an ignored `.superworker/` must leave the project repository status clean')
 
-    def test_commit_takes_the_exclude_line_back_out(self):
-        run_init(self.root)
-        proc = run_init(self.root, '--commit')
-        self.assertEqual(0, proc.returncode, proc.stderr)
-
-        self.assertNotIn(LINE, self.exclude_path().read_text(encoding='utf-8'))
-        self.assertFalse(self.excluded(), 'commit mode means the project tracks it')
-        # The directory itself survives the mode switch: switching is not a migration.
-        self.assertTrue((self.root / '.superworker' / '.gitignore').is_file())
-
-    def test_going_local_untracks_a_directory_the_project_already_committed(self):
-        """An ignore line cannot govern a file that is already tracked: the local kind must take it back
-        out of the index, or the mode is lying."""
-        run_init(self.root, '--commit')
-        (self.root / '.superworker' / 'ideas.json').write_text('{}', encoding='utf-8')
+    def test_a_tracked_record_directory_is_refused_before_a_byte_lands(self):
+        """The one refusal `init` has: a `.superworker/` the project's git tracks is a state no
+        flag undoes -- taking records back out of history is a person's decision. The refusal says
+        whose the repair is, and nothing on disk or in the index moves."""
+        ledger = self.root / '.superworker'
+        ledger.mkdir()
+        (ledger / 'ideas.json').write_text('{}', encoding='utf-8')
         git(self.root, 'add', '-A')
         git(self.root, 'commit', '-m', 'seed', '--no-gpg-sign')
         self.assertTrue(git(self.root, 'ls-files', '--', '.superworker').stdout.strip(),
                         'the fixture must start out tracked')
 
-        proc = run_init(self.root, '--local', '--no-own-repo')
-        self.assertEqual(0, proc.returncode, proc.stderr)
+        proc = run_init(self.root)
 
-        self.assertEqual('', git(self.root, 'ls-files', '--', '.superworker').stdout.strip(),
-                         'local mode means the project repository lets it go')
-        self.assertTrue((self.root / '.superworker' / 'ideas.json').is_file(),
-                        'untracking is not deleting: the files stay on disk')
-        self.assertTrue(self.excluded())
+        self.assertNotEqual(0, proc.returncode, 'a tracked record directory must refuse')
+        self.assertIn("tracked by this project's git", proc.stderr)
+        self.assertIn('consult an agent', proc.stderr, 'the refusal says whose the repair is')
+        self.assertIn('Nothing was written', proc.stderr)
+        self.assertTrue(git(self.root, 'ls-files', '--', '.superworker').stdout.strip(),
+                        'a refusal took the directory out of the index')
+        self.assertTrue((ledger / 'ideas.json').is_file(), 'a refusal moved a file on disk')
+        self.assertFalse((ledger / '.gitignore').exists(),
+                         'a refusal laid a layout file down anyway')
+        self.assertFalse(self.excluded(), 'a refusal wrote an ignore line anyway')
 
     def test_re_running_never_stacks_a_second_ignore_block(self):
         run_init(self.root)
@@ -144,8 +142,8 @@ class TestInit(unittest.TestCase):
         self.assertEqual(body, note.read_text(encoding='utf-8'),
                          're-running init rewrites the same note, it never stacks or drifts')
 
-    def test_the_ledger_directory_a_project_commits_carries_its_own_ignores(self):
-        run_init(self.root, '--commit', '--no-own-repo')
+    def test_the_ledger_directory_carries_its_own_ignores(self):
+        run_init(self.root, '--no-own-repo')
         body = (self.root / '.superworker' / '.gitignore').read_text(encoding='utf-8')
         for name in ('meta/', 'worktrees/', 'temp/'):
             self.assertIn(name, body,

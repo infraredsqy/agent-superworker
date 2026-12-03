@@ -63,8 +63,8 @@ from harness import (GIT, TOOLS_DIR, _child_env, _run_command, git, init_markers
                      run_argv, write_skill)
 
 __all__ = ['TestSwCmdShim', 'TestSwShimInPowerShell', 'TestSwShimInWindowsPowerShell',
-           'TestDoctorRoot', 'TestDoctorPlugins', 'TestDoctorRecords', 'TestPluginCommands',
-           'TestCommandList']
+           'TestDoctorRoot', 'TestDoctorPlugins', 'TestDoctorRecords', 'TestDoctorFix',
+           'TestPluginCommands', 'TestCommandList']
 
 PYTHON = sys.executable
 BIN = TOOLS_DIR / 'bin'
@@ -713,6 +713,70 @@ class TestDoctorRecords(unittest.TestCase):
         clean = self.doctor()
         self.assertEqual(0, clean.returncode, clean.stdout)
         self.assertIn('the line account colors only nodes the graph holds', clean.stdout)
+
+
+class TestDoctorFix(unittest.TestCase):
+    """`doctor --fix` in the one state `init` refuses: a record directory the project's git tracks.
+
+    The check-up is what says which cell is red, so it prints whole and the refusal of `init` is
+    one line under it. The repair of a history problem stays the person's own commands -- the flag
+    is not allowed to take records out of a repository for them -- and a `--fix` that answered with
+    the bare refusal instead of the report would be the least useful answer of all.
+    """
+
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory(prefix='sw-doctor-fix-')
+        self.addCleanup(tmp.cleanup)
+        self.project = Path(tmp.name) / 'project'
+        ledger = init_markers(self.project)
+        ledger.mkdir(parents=True, exist_ok=True)
+        (ledger / 'AGENTS.md').write_text('# ledger\n', encoding='utf-8')
+        self.plugins = Path(tmp.name) / 'plugins'
+        self.plugins.mkdir()
+        self.home = Path(tmp.name) / 'home'
+        self.home.mkdir()
+        git(self.project, 'init', '-b', 'main')
+
+    def doctor_fix(self):
+        env = _child_env()
+        env['SUPERWORKER_PLUGINS_DIR'] = str(self.plugins)
+        env['SUPERWORKER_HOME_DIR'] = str(self.home)
+        return run_argv([SW, 'doctor', '--fix'], cwd=self.project, env=env, check=False)
+
+    def test_the_whole_check_up_prints_and_the_refusal_is_one_line_under_it(self):
+        (self.project / '.superworker' / 'ideas.json').write_text('{}', encoding='utf-8')
+        git(self.project, 'add', '-A')
+        git(self.project, 'commit', '-m', 'seed', '--no-gpg-sign')
+
+        proc = self.doctor_fix()
+
+        self.assertNotEqual(0, proc.returncode, proc.stdout)
+        self.assertEqual('', proc.stderr, 'the refusal is one line of the report, not a crash')
+        self.assertIn('project root:', proc.stdout, 'the check-up itself is what prints')
+        self.assertIn('the line account colors only nodes the graph holds', proc.stdout,
+                      'the checks after the gaps print too: the report is whole')
+        self.assertIn('record-tracked', proc.stdout)
+        self.assertIn("`init` did not run:", proc.stdout)
+        self.assertIn("tracked by this project's git", proc.stdout)
+        self.assertNotIn('`init` ran once', proc.stdout)
+        self.assertNotIn('every health check passed.', proc.stdout)
+        # Nothing was written: the refusal came before a byte landed (`config.json` is the one
+        # file `init` lays down only when absent, so its presence would betray a run that wrote).
+        self.assertFalse((self.project / '.superworker' / 'config.json').exists())
+        self.assertTrue(git(self.project, 'ls-files', '--', '.superworker').stdout.strip(),
+                        'a refused --fix took the records out of the index')
+        # The refusal line is under the whole check-up, not instead of it.
+        self.assertLess(proc.stdout.index('record-tracked'),
+                        proc.stdout.index('`init` did not run:'),
+                        'the tracked cell names the state, the refusal line follows it')
+
+    def test_a_checkout_with_nothing_tracked_runs_init_and_says_so(self):
+        proc = self.doctor_fix()
+
+        self.assertEqual(0, proc.returncode, proc.stdout + proc.stderr)
+        self.assertIn('`init` ran once to fill the layout files in', proc.stdout)
+        self.assertNotIn('`init` did not run', proc.stdout)
+        self.assertIn('every health check passed.', proc.stdout)
 
 
 class TestPluginCommands(unittest.TestCase):

@@ -1,15 +1,16 @@
 """`init` and `register`: the one setup act, the four layout files, and the merge driver's two keys.
 
-A project either commits its `.superworker/` or keeps that directory to itself. Which one it is gets
-decided here, once, and every other command just reads what is on disk -- a `.superworker/` the
-project's git tracks is the committed kind, anything else is the local kind. Nothing else records the
-choice, so there is no second place for it to drift out of step with reality.
+The records stay out of the project repository, always: `init` writes one line into the repository's
+`info/exclude` -- a per-clone file, so no teammate ever sees a line about a directory that does not
+exist for them -- and every other command just reads what is on disk. There is no second layout to
+switch into: a `.superworker/` the project's git tracks is refused outright, because taking records
+back out of a repository's history is a person's decision, and no flag of this action is allowed to
+make it for them.
 
 What init writes -- one table (`LAYOUT_FILES`), and everything below derives from it:
 
-    .superworker/.gitignore       `meta/ worktrees/ temp/` -- the tool's own machinery. Both modes want
-                                  that ignored: the committed kind needs it out of the project's
-                                  history, the own-repo kind needs it out of the ledger's own.
+    .superworker/.gitignore       `meta/ worktrees/ temp/` -- the tool's own machinery, out of the
+                                  project's history
     .superworker/.gitattributes   no EOL conversion on the record files, and the entry-wise merge for
                                   the records that must not be merged line by line (one `*.json`
                                   pattern: a record a plugin keeps needs no edit here)
@@ -22,14 +23,11 @@ The first two are the init markers. Every file is written with LF on every platf
 only when its bytes differ from the constant -- so re-running `init` repairs a hand-broken file and
 leaves an intact one alone.
 
-and, for `--local`, one line in the repository's `info/exclude`: the project's record directory,
-anchored at the repository root (a project may be a subdirectory of it). That file belongs to the
-clone and never travels, so no teammate ever sees a line about a directory that does not exist for
-them. The line keeps the ending the file already uses, and another project's lines are left exactly
-as they are. `--commit` takes this project's line back out.
+The ignore line keeps the ending the file already uses, and another project's lines are left exactly
+as they are.
 
 `--own-repo` gives `.superworker/` a repository of its own, which buys local history and -- once it is
-given a remote -- the trip between machines. That `git init` is the only git command this file runs,
+given a remote -- the trip between machines. That `git init` is the only git command that writes here,
 and it is a setup act by construction: no runtime command ever touches a repository.
 
 The merge driver is two keys in the project's git config, `merge.superworker.name` and
@@ -249,8 +247,8 @@ def read_exclude_text(path) -> str | None:
 def resolve_exclude_path(project) -> Path | None:
     """This project's repository ignore list (`info/exclude`), or None when there is none to write.
 
-    None when this is not a git project, or when git is not at hand: that kind of project has nowhere
-    to be swept into, so the `--local` ignore line has no meaning either.
+    None when this is not a git project, or when git is not at hand: that kind of project has
+    nowhere to be swept into, so the ignore line has nothing to say there either.
     """
     if _git(project, 'rev-parse', '--git-dir').returncode != 0:
         return None
@@ -345,43 +343,47 @@ def _git(project: Path, *args: str) -> subprocess.CompletedProcess:
     return _loader().load_shared('gitcmd').git(project, *args)
 
 
-def _untrack(project: Path, ledger: Path) -> str:
-    """The local kind: a `.superworker/` that already got into the project repository has to come out of
-    the index, with the files left on disk.
+def tracked_record_sentence(project) -> str | None:
+    """The one sentence for a record directory the project's git tracks, or `None`.
 
-    Leaving it in would make the mode a lie -- on disk it looks local (the ignore line is there, and
-    the next commit does not carry it), while the project repository still takes the whole directory
-    along. An ignore line cannot govern a file already tracked; only the index decides this one.
+    This is the one gate `init` refuses on: the records belong to the machine that runs the
+    pipeline, and taking them back out of a repository's history is a person's decision -- so the
+    sentence hands the job to an agent instead of naming git's own commands, and `init` lands no
+    byte. A git that cannot be asked (no checkout here, git missing) is not this gate: there is
+    nothing to track with, and the doctor's tracked cell names the state where one appears.
     """
-    if _git(project, 'ls-files', '--', LEDGER_NAME).stdout.strip() == '':
-        return 'the project repository never tracked `.superworker/`; the index was left alone.'
-    done = _git(project, 'rm', '-r', '-q', '--cached', '--', LEDGER_NAME)
-    if done.returncode != 0:
-        return f'Warning: `git rm --cached` failed: {done.stderr.strip()}'
-    return ('took `.superworker/` out of the project repository index (every file is still on disk; '
-            'commit this round as you like).')
+    root = Path(project)
+    ledger = _loader().load_shared('ledger').ledger_dir_for(root)
+    listing = _git(root, 'ls-files', '--', LEDGER_NAME)
+    if listing.returncode == 0 and listing.stdout.strip():
+        return (f'{ledger} is tracked by this project\'s git: the records belong to the machine '
+                f'that runs the pipeline, and taking them back out of the repository\'s history '
+                f'is not this tool\'s call -- consult an agent. Nothing was written.')
+    return None
 
 
-def cmd_init(project: str | None = None, mode: str = 'local', own_repo: bool = True) -> None:
-    """Lay `.superworker/` out as a usable evidence directory, and settle whether it enters the project
-    repository or stays on this machine alone.
+def cmd_init(project: str | None = None, own_repo: bool = True) -> None:
+    """Lay `.superworker/` out as a usable evidence directory, and keep it out of the project's
+    repository.
 
     Idempotent: the three constant files are rewritten from their constants only when their bytes
-    differ, the settings file is left alone once it is there, and the ignore line is planted or pulled
-    according to the mode. Re-running on an already init-ed project has no side effect, and switching
-    modes is just another run -- `--local` and `--commit` each settle the `info/exclude` line their own
-    way.
+    differ, the settings file is left alone once it is there, and the ignore line is planted (a
+    repeated write never leaves two lines behind). Re-running on an already init-ed project has no
+    side effect. A record directory the project's git tracks is the one refusal: it stops `init`
+    before a byte lands.
     """
     root = Path(project).expanduser().resolve() if project else _resolve_project_root(Path.cwd())
+    sentence = tracked_record_sentence(root)
+    if sentence is not None:
+        print(f'Error: {sentence}', file=sys.stderr)
+        sys.exit(1)
     ledger = _loader().load_shared('ledger').ledger_dir_for(root)
-    own_repo = own_repo and mode == 'local'
     ledger.mkdir(parents=True, exist_ok=True)
     written = write_layout_files(ledger)
     config_file = ledger / CONFIG_NAME
 
     print(f'Ledger: {ledger}')
     print(f'Layout files: {"wrote " + ", ".join(written) if written else "all current, nothing written"}')
-    print(f'Mode: {"this machine only (.superworker/ does not enter the team repository)" if mode == "local" else "into the version repository with the project"}')
     print(f'Config file: {config_file}'
           f' ({"a freshly laid empty object" if CONFIG_NAME in written else "already there, left alone"}; '
           f'empty = all factory defaults, and `sw config set` is how to change one)')
@@ -392,9 +394,7 @@ def cmd_init(project: str | None = None, mode: str = 'local', own_repo: bool = T
         print('This project is not a git checkout: there is no ignore line to speak of, and the '
               'whole pull / push story does not apply either.')
     else:
-        print(_write_exclude(exclude_path, line, mode == 'local'))
-        if mode == 'local':
-            print(_untrack(root, ledger))
+        print(_write_exclude(exclude_path, line, True))
 
     if own_repo and not (ledger / '.git').exists():
         done = _git(ledger, 'init', '--quiet')
@@ -406,9 +406,8 @@ def cmd_init(project: str | None = None, mode: str = 'local', own_repo: bool = T
     elif own_repo:
         print(f'{ledger} already has a repository of its own; it was left alone.')
 
-    if mode == 'local':
-        print('A reminder: `.superworker/` is ignored, so `git clean -xdf` deletes it, history and '
-              'all. Attaching a remote is the only way to get it back.')
+    print('A reminder: `.superworker/` is ignored, so `git clean -xdf` deletes it, history and '
+          'all. Attaching a remote is the only way to get it back.')
 
     if _git(root, 'rev-parse', '--git-dir').returncode == 0:
         command = register_driver(root)

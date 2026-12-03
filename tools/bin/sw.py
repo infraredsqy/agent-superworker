@@ -352,10 +352,6 @@ def _git(project: Path, *args: str) -> subprocess.CompletedProcess:
     return _loader().load_shared('gitcmd').git(project, *args)
 
 
-def _is_tracked(root: Path) -> bool:
-    return bool(_git(root, 'ls-files', '--', _ledger_name()).stdout.strip())
-
-
 def _registered_driver(root: Path) -> str:
     return _git(root, 'config', '--get', f'merge{_ledger_name()}.driver').stdout.strip()
 
@@ -472,13 +468,26 @@ def _state_cycles():
     line's subgraph (`cycle_nodes_of`), borrowed, so the doctor cannot disagree with the tools
     about what a line colors in. The package has to be registered first -- `cycles.py` opens with
     `from .store import ...` -- the same dance `dag-manage.py` does."""
+    return _state_module('cycles')
+
+
+def _state_initledger():
+    """`conduct/state/initledger.py` by path, beside `_state_cycles`: the tracked-record gate's one
+    sentence lives there (`init` refuses on it), and the doctor's `--fix` refusal line quotes the
+    same sentence rather than restating it."""
+    return _state_module('initledger')
+
+
+def _state_module(stem: str):
+    """One module of the `state` package, loaded through its own package registration (the modules
+    open with `from .store import ...`), one copy per process."""
     state_dir = CONDUCT / 'state'
     pkg = 'sw_doctor_state_source'
     if pkg not in sys.modules:
         package = types.ModuleType(pkg)
         package.__path__ = [str(state_dir)]
         sys.modules[pkg] = package
-    return _loader().load_by_path(f'{pkg}.cycles', state_dir / 'cycles.py',
+    return _loader().load_by_path(f'{pkg}.{stem}', state_dir / f'{stem}.py',
                                   register=True, reuse=True)
 
 
@@ -502,7 +511,15 @@ def _subgraph_dangling(ledger: Path) -> list:
 
 
 def cmd_doctor(fix: bool = False) -> int:
-    """Read the health of the checkout and the project; with --fix, run the setup act once."""
+    """Read the health of the checkout and the project; with --fix, run the setup act once.
+
+    With `--fix` it runs `init` once after every check has printed -- `init` recognizes what is
+    already there, so the cell a missing layout file turned red comes back green without a second
+    setup act. An `init` that refuses (the one refusal is a record directory the project's git
+    tracks) leaves one line saying so under the whole check-up: the repair of a history problem is
+    a person's, and a `--fix` that swallowed the report on its way to the refusal would be the
+    least useful answer of all.
+    """
     problems = 0
     print(f'sw command: {HERE / "sw.py"}')
     print(f'tool tree: {TOOLS}')
@@ -552,17 +569,7 @@ def cmd_doctor(fix: bool = False) -> int:
         print(f'  · {gap}')
     if not gaps:
         print('  · the ledger, the usage note and the merge driver are all in place')
-    elif fix:
-        print('  → run `init` once to fill them in (it recognizes what is already there, and '
-              're-running has no side effect)')
-        code = _run(str(STATE_MANAGE), 'init', '--project', str(root),
-                    '--commit' if _is_tracked(root) else '--local')
-        if code != 0:
-            problems += 1
-        else:
-            for gap in gaps:
-                print(f'  ✓ {gap} -- filled in')
-    else:
+    elif not fix:
         print('  (`sw doctor --fix` can fill them in)')
 
     # The records themselves: an id a line colors in that the graph no longer holds is a dangling
@@ -579,6 +586,36 @@ def cmd_doctor(fix: bool = False) -> int:
     except Exception as e:                     # noqa: BLE001 -- a health check must answer, not die
         print(f'  ✗ the line account could not be read against the graph: {e}')
         problems += 1
+
+    # A record directory the project's git tracks is a state `init` refuses and no word can undo:
+    # taking it back out of history is a person's decision, so the cell is red and says whose the
+    # repair is. The check-up prints whole before `--fix` reaches that refusal.
+    tracked = None
+    if git_here:
+        try:
+            tracked = _state_initledger().tracked_record_sentence(root)
+        except Exception as e:                 # noqa: BLE001 -- a health check must answer, not die
+            print(f'  ✗ the tracked-record check could not be read: {e}')
+            problems += 1
+    if tracked is not None:
+        print(f'  ✗ record-tracked: {tracked}')
+        problems += 1
+
+    if fix:
+        if tracked is not None:
+            print(f'  → `init` did not run: {tracked}')
+            problems += 1
+        else:
+            code = _run(str(STATE_MANAGE), 'init', '--project', str(root))
+            if code != 0:
+                print('  → `init` did not run: the setup act answered with a failure (its own '
+                      'output is above).')
+                problems += 1
+            else:
+                print('  → `init` ran once to fill the layout files in (it recognizes what is '
+                      'already there)')
+                for gap in gaps:
+                    print(f'  ✓ {gap} -- filled in')
 
     done = not problems and (not gaps or fix)
     print('every health check passed.' if done else f'{problems + len(gaps)} item(s) left to do.')

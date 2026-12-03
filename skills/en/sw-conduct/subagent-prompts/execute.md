@@ -42,7 +42,7 @@ Keep the report concise (tens of lines total), one line per item:
 
 Keep raw evidence out of the body: write raw command output, synthetic samples, long quotes, and hashes to files, citing only readings and file paths in the report.
 
-**Output locations**: Write the report to the path specified in the conductor supplement, or default to `report.md` in the node directory. Reports and `run.md` go into the **active working tree** (the worktree in fork mode) under `.superworker/nodes/<node uuid>/`, as they are node deliverables merged back on commit. Process artifacts (probes, raw logs, comparison snapshots) go into the **main tree's** `.superworker/nodes/<node uuid>/temp/`, with line 1 of each file stating its purpose—these are untracked and stay in the main tree so worktree cleanup does not erase them.
+**Output locations**: Write the report to the path specified in the conductor supplement, or default to `report.md` in the node directory. Reports and `run.md` go into the **main tree's** `.superworker/nodes/<node uuid>/` (a worktree carries no `.superworker/`). Process artifacts (probes, raw logs, comparison snapshots) go into the same node directory's `temp/`, with line 1 of each file stating its purpose—these are untracked and stay in the main tree so worktree cleanup does not erase them.
 
 ## Stop-and-Report
 

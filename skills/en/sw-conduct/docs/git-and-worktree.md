@@ -1,17 +1,16 @@
-# Git Sync, Ledger Commits, and Worktree Runbook
+# Git Sync, the Record Repository, and Worktree Runbook
 
-> When to read this: Prepare step 0 (local mode or conflicts), Prepare step 4 (creating a worktree), or Close steps 3 & 7 (merge-back and record commits).
+> When to read this: Prepare step 0 (sync conflicts), Prepare step 4 (creating a worktree), or Close steps 3 & 7 (merge-back and record commits).
 
 ## 1. `.superworker/` Sync and Conflict Handling
 
-Determine the ledger mode via `git ls-files .superworker` (output = **commit mode**, empty = **local mode**; follow disk state, never move `.superworker/` manually):
-- Local-mode records live on this machine only (lost on machine switch, re-clone, or `git clean -xdf`) unless `.superworker/` is its own git repo (`.superworker/.git` exists).
+The records belong to the machine that runs the pipeline: they never enter the project repository (`sw init` writes `/.superworker/` into the repository's `info/exclude`). Unless they have a repository of their own (`.superworker/.git` exists) — then history, remotes, and merging are that repository's business. Records kept on this machine alone are lost on a machine switch, a re-clone, or `git clean -xdf`.
 
 ### Prepare Step 0: Pull Sync
 
 **Always run both commands from the project root** (never run `git -C .superworker` from inside a worktree):
-- **Commit mode**: `git pull --rebase`
-- **Local mode**: `git pull --rebase` for code; if `.superworker/.git` exists and has a remote, also run `git -C .superworker pull --rebase`.
+- Code: `git pull --rebase`
+- Records (when `.superworker/.git` exists and has a remote): `git -C .superworker pull --rebase`
 - Skip pull/push for any repository with no `git remote`.
 
 ### Conflict Handling
@@ -25,23 +24,27 @@ Determine the ledger mode via `git ls-files .superworker` (output = **commit mod
 
 Node code and docs were already committed as `feat:` in Step 3. Step 7 commits only the graph, cycle, and handoff records written by Step 6 (shared across the workspace; a parallel node may have already committed them):
 
-- **Commit mode**:
-  ```pwsh
-  git status                      # only graph, cycle, and handoff records
-  git diff
-  git commit -m "chore: record node <node id> close (slip, cycle state)"
-  git push
-  ```
-- **Local mode (with `.superworker/.git`)**: commit alongside this node's `run.md` and report set into the ledger repo:
+- **With a record repository (`.superworker/.git`)**: commit alongside this node's `run.md` and report set into that repository:
   ```pwsh
   git -C .superworker status
   git -C .superworker add -A
   git -C .superworker commit -m "chore: record node <node id> close (slip, cycle state)"
   git -C .superworker push        # only if this repo has a remote
   ```
-- **Local mode (no `.superworker/.git`)**: skip this step; records stay on disk.
+- **Without one**: skip this step; records stay on this machine's disk.
 
 If `git push` is rejected, run `git pull --rebase` and push again; escalate conflicts to the user. If push remains blocked, stop and tell the user that once push is fixed they can resume with `sw advance --cycle <cycle>` (the node is already settled).
+
+### When the project's git tracks the records
+
+An older workspace may have committed `.superworker/` into the project repository; the records do not belong there, and `sw init` refuses to land a byte in that state. The repair is the agent's own two commands:
+
+```pwsh
+git rm -r --cached .superworker      # index only: neither the files on disk nor the history move
+git commit -m "chore: untrack the superworker ledger"
+```
+
+Then run `sw init` once to plant the `info/exclude` line, and `sw doctor`'s `record-tracked` cell turns green. From then on `git add .` no longer sweeps `.superworker/` in.
 
 ---
 
@@ -90,8 +93,8 @@ Record the main tree's current branch (`git rev-parse --abbrev-ref HEAD`) as the
 ### 2. Working Inside the Worktree
 
 - Point all Execute / Review / Fix / Doc-sync code and doc paths at the worktree's absolute path (same workdir for `light` nodes and fast-lane runs).
-- **`run.md` and report set**: in commit mode, write inside the worktree's `.superworker/nodes/<uuid>/` (merged back with the node); in local mode, write in the **main tree's** `.superworker/nodes/<uuid>/` (ignored `.superworker/` is absent in worktrees).
-- **`temp/` (probes and raw outputs)**: always write in the **main tree's** `.superworker/nodes/<uuid>/temp/` under both modes.
+- **`run.md` and report set**: always write in the **main tree's** `.superworker/nodes/<uuid>/` (a worktree carries no `.superworker/`).
+- **`temp/` (probes and raw outputs)**: also in the **main tree's** `.superworker/nodes/<uuid>/temp/`.
 - `sw` commands work from inside the worktree cwd automatically—`sw` resolves the main tree.
 - Multiple parallel subagents within one node share the same worktree and merge back once at close.
 - If concurrent git writes on the main tree hit `index.lock`, wait a few seconds and retry (escalate after 2–3 failures); **never delete lock files manually**.

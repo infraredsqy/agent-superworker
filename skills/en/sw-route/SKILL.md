@@ -35,10 +35,11 @@ Write in a crisp, professional specification register rather than prose. Choose 
 ### Step 1: Read Context
 
 1. Read [`../shared/superworker/philosophy.md`](../shared/superworker/philosophy.md); communicate with the user following [`../shared/superworker/talking.md`](../shared/superworker/talking.md) (one problem at a time, all four elements, plain-language glosses alongside accurate technical terms).
-2. Read the standing constraints from the account view: a `sw-route` session is never dispatch-claimed, so the position read answers empty — run `sw instruction list --live` (pass `--project <abs project root>` if your cwd might not be the project root) to list every entry in force, and follow every returned instruction rather than guessing.
-3. Read the project's `docs/` and relevant specifications.
-4. **When creating or modifying the graph** (skip for pure queries), check `sw config get test_tier` (`full` / `minimal`, default `full`). If unset on this project and this run needs `minimal`, ask once with a recommendation (demo/prototype → `minimal`; long-term product → `full`), then write the user's decision with `sw config set test_tier minimal` into `.superworker/config.json`. See "Test Tier and Verification" in [`../sw-conduct/SKILL.md`](../sw-conduct/SKILL.md). **Never write settings into root `AGENTS.md` or `CLAUDE.md`**; `worktree_mode` works the same way via `sw config set worktree_mode`.
-5. Read the DAG and cycles: run `sw dag --help` to confirm commands, then `sw dag list` for the skeleton—it lists the unfinished nodes only (`--all` or `--status completed` adds the `completed` history back when that history is what you are reading), or `sw dag search` for a specific feature; on Windows, invoke `python -X utf8 <checkout>/tools/bin/sw.py` if your regex carries `|`, since the `.cmd` shim strips `|`. For matching nodes, inspect `sw dag info` and direct dependencies, and read `spec.md` by path if needed. Run `sw cycle list` and `sw cycle current` to see the lines and the work each owns (`cycle list` names every line's derived state—running / waiting / paused / archived / idle—and its kind; `cycle current` leaves the idle and archived ones out).
+2. **Cold-start initialization**: if the current workspace does not have a `.superworker/` record directory yet, run `sw init` first (confirm the target workspace root with the user first if the request points to a subfolder) before reading or writing the graph.
+3. Read the standing constraints from the account view: a `sw-route` session is never dispatch-claimed, so the position read answers empty — run `sw instruction list --live` (pass `--project <abs project root>` if your cwd might not be the project root) to list every entry in force, and follow every returned instruction rather than guessing.
+4. Read the project's `docs/` and relevant specifications.
+5. **When creating or modifying the graph** (skip for pure queries), check `sw config get test_tier` (`full` / `minimal`, default `full`). If unset on this project and this run needs `minimal`, ask once with a recommendation (demo/prototype → `minimal`; long-term product → `full`), then write the user's decision with `sw config set test_tier minimal` into `.superworker/config.json`. See "Test Tier and Verification" in [`../sw-conduct/SKILL.md`](../sw-conduct/SKILL.md). **Never write settings into root `AGENTS.md` or `CLAUDE.md`**; `worktree_mode` works the same way via `sw config set worktree_mode`.
+6. Read the DAG and cycles: run `sw dag --help` to confirm commands, then `sw dag list` for the skeleton—it lists the unfinished nodes only (`--all` or `--status completed` adds the `completed` history back when that history is what you are reading), or `sw dag search` for a specific feature; on Windows, invoke `python -X utf8 <checkout>/tools/bin/sw.py` if your regex carries `|`, since the `.cmd` shim strips `|`. For matching nodes, inspect `sw dag info` and direct dependencies, and read `spec.md` by path if needed. Run `sw cycle list` and `sw cycle current` to see the lines and the work each owns (`cycle list` names every line's derived state—running / waiting / paused / archived / idle—and its kind; `cycle current` leaves the idle and archived ones out).
 
 ### Step 2: Step Back and Align
 
@@ -59,7 +60,7 @@ Check four things while splitting:
 - **Value**: whether the item is necessary and delivers the target experience.
 - **Relation to existing nodes**: check whether it shares a feature, has an ordering, shares a prerequisite, or is truly independent ("independent" requires verification).
 - **Dependencies**: infer prerequisites from the graph, docs, and code. **Two nodes that modify the same set of files must have a precedence edge** (parallel nodes run in separate worktrees; missing edges cause merge collisions). Judge overlap from actual implementation files (dispatch a subagent to inspect if unsure), not from impressions of the spec. **Edge vs `parallel` rule**: resolve file collisions with edges, never by lowering `parallel`; if pairwise collisions form a cycle, merge those nodes into one.
-- **Cycle assignment**: color the new nodes into a running cycle's subgraph (`sw cycle add <line> <node…>`; coloring unfinished work into an archived line is itself the un-archive). If no line fits, offer the user two choices: reuse a waiting cycle by clearing its gate first (the gate's `reason` names the one command: `sw dag approve <node>` / `sw dag revive <node>` / `sw config unset stop_after_nodes --cycle <line>` / `sw cycle resume <line>`), or open a new cycle (`sw cycle start` / `sw cycle create`, see [`docs/cycle-launch.md`](docs/cycle-launch.md)). **Only the user can decide to reuse an existing cycle.**
+- **Cycle assignment**: color the new nodes into a running cycle's subgraph (`sw cycle add <line> <node…>`; coloring unfinished work into an archived line is itself the un-archive). If no line fits, offer the user two choices: reuse a waiting cycle by clearing its gate first (the gate's `reason` names the one command: `sw dag approve <node>` / `sw dag revive <node>` / `sw cycle resume <line>`), or open a new cycle (`sw cycle start` / `sw cycle create`, see [`docs/cycle-launch.md`](docs/cycle-launch.md)). **Only the user can decide to reuse an existing cycle.**
 
 #### Choosing a Path per Item
 
@@ -104,7 +105,7 @@ Check the concurrency cap in [`../shared/superworker/subagents.md`](../shared/su
 1. **Self-describing titles**: clear without external context; avoid internal numbering like "Direction X" or "Part X."
 2. **Set attributes**: include the confirmed `mode` and `weight`.
 3. **Connect edges**: check both upstream prerequisites and downstream dependents; verify topology to avoid unintended orphans. Intra-batch edges go in `depends_on` via `ref` (and `sw dag add --depends-on a,b,c` accepts comma-separated UUIDs); adding edges to existing nodes uses `sw dag depend <node> --on <dep>` with **one `--on` UUID per call**.
-4. **Batch create and write files**: create the batch with one `sw dag add --from-file` call to get node IDs and their node directories, then directly write `intention.md` and `spec.md` for each ID (do not read nonexistent files first; batch independent writes).
+4. **Batch create and write files**: create the batch with one `sw dag add --from-file` call to get node IDs and their node directories (add `--cycle <line>` when the batch belongs on a line: the whole batch is colored into that line's subgraph in one write—the line belongs to the call, never to a row's cell), then directly write `intention.md` and `spec.md` for each ID (do not read nonexistent files first; batch independent writes).
 5. **Origin session**: recorded automatically (`sessions.discussion` / `sw session show <node>`, meaningful on this machine only); do not write it manually.
 6. **Report topology**: report the new nodes and their upstream/downstream links to the user.
 
@@ -117,12 +118,12 @@ Check the concurrency cap in [`../shared/superworker/subagents.md`](../shared/su
 ### Step 5: Close Out
 
 Check first whether to run immediately (default unless the user says "not yet"):
-- **Run immediately (default)**: **read [`docs/cycle-launch.md`](docs/cycle-launch.md)** and follow its exact order—land cycle → commit (the two commits below) → verify `sw plan` → start / hand over keys—so the `state.json` updated by landing the cycle is included in the commit.
-- **Not running now**: skip landing and launching; make the commits below and report both SHAs and the topology.
+- **Run immediately (default)**: **read [`docs/cycle-launch.md`](docs/cycle-launch.md)** and follow its exact order—land cycle → commit → verify `sw plan` → start / hand over keys.
+- **Not running now**: skip landing and launching; make the commit below and report both the SHA and the topology.
 
-Commits (up to two, as applicable):
-- **Graph, specs, and cycle records** (`docs:`, naming added/changed nodes): `.superworker/ideas.json`, `.superworker/state.json`, and `intention.md` / `spec.md` under `.superworker/nodes/<uuid>/`.
+Commit:
 - **"Do it now" outputs** (`docs:` / `style:` / `chore:` as appropriate).
+- **The ledger never enters the project repository**: the graph (`ideas.json`), the cycles (`state.json`), the node specs and `run.md` all live under `.superworker/`, which belongs to the machine that runs the pipeline; `sw init` already wrote `/.superworker/` into the repository's `info/exclude`, so never `git add` them there (`-f` even less). For a history of the records, use the `.superworker/.git` repository.
 
 ## Query Mode
 

@@ -9,7 +9,7 @@ Run `sw cycle list` first, then route by input and state:
 | `/sw-conduct status` | Run `sw cycle list` + `sw cycle current`; report status only, do not advance |
 | `/sw-conduct`, exactly 1 `running` cycle | Run `sw advance --json` to continue |
 | `/sw-conduct`, multiple `running` cycles, no default line written | Bare `sw advance` answers `ask_user` with the candidate list; present candidates to the user and run `sw advance --cycle <cycle_id> --json` for their choice (a pointed line answers a bare call by itself—`cycle start` writes the pointer) |
-| `/sw-conduct`, cycles exist but none `running` | List candidates for the user to choose (never pick for them), then run `sw advance --cycle <id> --json` directly (a waiting line stands behind a stop gate—a checkpoint delivery, a shelved node, or its `stop_after_nodes` count: run `sw dag approve <node_id>` / `sw dag revive <node_id>` / `sw config unset stop_after_nodes --cycle <cycle_id>` first; a paused line lifts with `sw cycle resume <cycle_id>`) |
+| `/sw-conduct`, cycles exist but none `running` | List candidates for the user to choose (never pick for them), then run `sw advance --cycle <id> --json` directly (a waiting line stands behind a stop gate—a checkpoint delivery or a shelved node: run `sw dag approve <node_id>` / `sw dag revive <node_id>` first; a paused line lifts with `sw cycle resume <cycle_id>`; an archived line carries on once its unfinished work is colored back in with `sw cycle add`) |
 | `/sw-conduct`, no cycle yet | Follow "Start-up" below |
 | User states a task directly, no cycle yet | Follow "Start-up" below with `--title` set to the user's exact words |
 
@@ -31,6 +31,6 @@ sw advance --json
 - **Spawn succeeded**: the spawner opened the next session(s); end this session here—**do not wait**.
 - **Spawn failed (`spawn_error` or degradation marker)**: report honestly and hand the user the prompt paths, `[pipeline]` call lines, and degradation marker location (see [`conduct-dsh-dispatch.md`](conduct-dsh-dispatch.md)), then stop.
 
-Before stopping, tell the user how far the cycle will run (for full auto: "Full auto is active; this cycle will keep running until no ready nodes remain or `stop_after_nodes` is reached.").
+Before stopping, tell the user how far the cycle will run (for full auto: "Full auto is active; this cycle will keep running until no ready nodes remain, or this line stands behind a gate.").
 
-> Stop boundaries are derived live from node `mode` (e.g., `checkpoint`), `when_shelved`, and `stop_after_nodes`. When a stop gate applies, `sw advance` returns `stop_pipeline` without pinning new nodes; clear the gate and run `sw advance --cycle <cycle>` to resume (see [`conduct-state.md`](conduct-state.md)).
+> Stop boundaries are derived live from node `mode` (e.g., `checkpoint`), `when_shelved`, the pause bit, and the derived archive. When a stop gate applies, `sw advance` returns `stop_pipeline` without pinning new nodes; clear the gate and run `sw advance --cycle <cycle>` to resume (see [`conduct-state.md`](conduct-state.md)).

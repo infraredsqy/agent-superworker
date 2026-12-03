@@ -6,7 +6,7 @@ Landing and launching are two distinct steps: **landing writes records without o
 
 ## 1. Land the Cycle
 
-- **Reuse an existing cycle**: color the new work into its subgraph first (`sw cycle add <line> <node…>`; `sw hold <node> --cycle <line>` colors and claims in one step), keep the cycle id, and advance or hold directly in Step 4 (`sw advance --cycle <line>`; if the line is stopped behind a gate—a checkpoint delivery, a shelved node, its own stop count, the pause bit, or the derived archive—clear it first: `sw dag approve <node>` / `sw dag revive <node>` / `sw config unset stop_after_nodes --cycle <line>` / `sw cycle resume <line>`; coloring unfinished work into an archived line is itself the un-archive).
+- **Reuse an existing cycle**: color the new work into its subgraph first (`sw cycle add <line> <node…>`; `sw hold <node> --cycle <line>` colors and claims in one step), keep the cycle id, and advance or hold directly in Step 4 (`sw advance --cycle <line>`; if the line is stopped behind a gate—a checkpoint delivery, a shelved node, the pause bit, or the derived archive—clear it first: `sw dag approve <node>` / `sw dag revive <node>` / `sw cycle resume <line>`; coloring unfinished work into an archived line is itself the un-archive).
 - **Open a new cycle (standard, one step: create, color, pin the ready ones)**:
   ```pwsh
   sw cycle start <slug> --title "<user's exact words>" --nodes <id1,id2,…>
@@ -21,9 +21,9 @@ Landing and launching are two distinct steps: **landing writes records without o
 
 `--nodes` is required on `cycle start`: it is the line's first subgraph, and only nodes in that set are ever scheduled (`--kind` defaults to `code`; `none` is pure execution—type-scoped plugins are never asked on such a line). A start that cannot pin one ready node refuses and no line stands; a delivered node refuses every door. The `Node:` lines in `sw cycle current` and `STARTED:` from `sw cycle start` record which nodes the cycle holds; sessions do not open until Step 4.
 
-## 2. Commit Records
+## 2. Commit
 
-Complete the commits from Step 5 of `SKILL.md` (graph/specs/cycle records, plus any "do it now" outputs) before launching.
+Make the commit from Step 5 of `SKILL.md` (the "do it now" outputs). The records stay on this machine (or go into the `.superworker/.git` repository), never into the project repository, and launching does not wait for them.
 
 ## 3. Verify Readiness
 
@@ -34,7 +34,7 @@ sw plan --cycle <line> --json
 (Omit `--cycle` when the default line is the one you mean—`cycle start` wrote the pointer.)
 
 - The output must point to a dispatchable node.
-- If the line has nothing ready, go back and fix the graph; if blocked by a gate, the pause bit, or the derived archive, report the `reason` verbatim—**never hand over a command that cannot run**.
+- If the graph has nothing ready, go back and fix the graph; if blocked by a gate, the pause bit, or the derived archive, report the `reason` verbatim (a paused line lifts with `sw cycle resume <line>`; an archived line runs again once its unfinished work is colored back in with `sw cycle add`)—**never hand over a command that cannot run**.
 - If the user named a specific node, also check `sw dag info <node_id>`: it must be `todo` with every dependency `completed`. Otherwise report its current state and wait until it is ready.
 
 ## 4. Launch

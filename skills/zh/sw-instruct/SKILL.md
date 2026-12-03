@@ -27,5 +27,5 @@ sw instruction add --text "<用户原话>" --scope cycle --cycle <id>
 - **仅两级作用域**：`global` 与 `cycle`。只针对单个节点的约束不入清单，写入该节点的 `spec.md`。
 - **几条线并排**：`--cycle <id>` 要点名，绑不上工具会拒收。
 - **开工读一次**：干活的那一趟开工时读一次清单；你中途记的，已经在跑的那一趟看不见，下一趟起生效。
-- **停机条件不入清单**：类似「跑够 3 个节点就停」的运行边界是线自己的旋钮，用 `sw config set stop_after_nodes 3 --cycle <cycle>` 写入（`sw config unset stop_after_nodes --cycle <cycle>` 撤掉计数）。它只是给这条线附加一个停点，节点自身的 `mode` 仍优先（`checkpoint` 照常停）；清单里的条目不参与停机，记在这儿也不会让它停。
+- **停机条件不入清单**：想在中途收手，把那个节点画成 `mode=checkpoint`——停点长在图里，看起来就是一个待批准的人闸。清单里的条目不参与停机，记在这儿也不会让它停。
 - **回执**：写入完成后，向用户报出条目的 `id` 与 `scope`。

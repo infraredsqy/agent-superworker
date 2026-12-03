@@ -9,7 +9,7 @@
 | `/sw-conduct status` | 执行 `sw cycle list` + `sw cycle current`，只读汇报，不推进 |
 | `/sw-conduct`，恰好 1 条 `running` 线 | 执行 `sw advance --json` 继续推进 |
 | `/sw-conduct`，多条 `running` 线且未写默认线指针 | 裸 `sw advance` 回 `ask_user` 并列出候选；把候选报给用户，按用户点名执行 `sw advance --cycle <cycle_id> --json`（`cycle start` 写下的指针会让裸调用直接落到那条线，无需点名） |
-| `/sw-conduct`，仅有 `waiting` / `paused` / `archived` / `idle` 线 | 列出候选由用户点名（不要替用户选），确认后直接执行 `sw advance --cycle <id> --json`（线停在闸前：检查点交付先 `sw dag approve <node_id>`，搁置节点先 `sw dag revive <node_id>`，计数到顶先 `sw config unset stop_after_nodes --cycle <cycle_id>`，暂停线先 `sw cycle resume <cycle_id>`；归档线把未完成的活 `sw cycle add` 染回去即可继续） |
+| `/sw-conduct`，仅有 `waiting` / `paused` / `archived` / `idle` 线 | 列出候选由用户点名（不要替用户选），确认后直接执行 `sw advance --cycle <id> --json`（线停在闸前：检查点交付先 `sw dag approve <node_id>`，搁置节点先 `sw dag revive <node_id>`，暂停线先 `sw cycle resume <cycle_id>`；归档线把未完成的活 `sw cycle add` 染回去即可继续） |
 | `/sw-conduct`，尚无任何 cycle | 走下方「开机」 |
 | 用户直接说要做的事，尚无 cycle | 走下方「开机」，`--title` 填用户原话 |
 
@@ -31,6 +31,6 @@ sw advance --json
 - **spawner 派发成功**：新会话已在宿主中打开，本会话到此结束，**不要等待**。
 - **派发失败（`spawn_error`）**：spawner 落下降级标记且会话未打开；把 prompt 路径与调用行（`/sw-conduct <node_id> [pipeline]`）交给用户后收手。
 
-收手前告知用户本轮会推进到哪里；全自动模式可说明：「已进入全自动，会持续推进到图里没有就绪节点，或达到本线的 `stop_after_nodes` 上限。」
+收手前告知用户本轮会推进到哪里；全自动模式可说明：「已进入全自动，会持续推进到图里没有就绪节点、或这条线停在闸前为止。」
 
-> 推进边界由节点 `mode`（如 `checkpoint`）、`when_shelved` 与 `stop_after_nodes` 实时推算：到达停点时 `sw advance` 返回 `stop_pipeline` 且不钉新节点，放行对应停点后再 `sw advance --cycle <cycle>` 即可继续（原理见 [`conduct-state.md`](conduct-state.md)）。
+> 推进边界由节点 `mode`（如 `checkpoint`）、`when_shelved`、暂停位与派生归档实时推算：到达停点时 `sw advance` 返回 `stop_pipeline` 且不钉新节点，放行对应停点后再 `sw advance --cycle <cycle>` 即可继续（原理见 [`conduct-state.md`](conduct-state.md)）。

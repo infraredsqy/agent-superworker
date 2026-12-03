@@ -36,9 +36,10 @@ disable-model-invocation: true
 
 1. 读 [`../shared/superworker/philosophy.md`](../shared/superworker/philosophy.md)；与用户沟通遵守 [`../shared/superworker/talking.md`](../shared/superworker/talking.md)（每次一个问题、四要素齐全、保留专业术语并附通俗解释）。
 2. 读项目 `docs/` 与相关规格文档。
-3. **读取用户指令清单**：`sw-route` 会话没有派发认领，位置面读到的是空——从管理面读当前生效的约束：运行 `sw instruction list --live`（若当前工作目录可能不在项目根，再显式加 `--project <项目根绝对路径>`），逐条遵守读到的条目，不要猜测。
-4. **建图或改图时**（纯查图跳过），用 `sw config get test_tier` 查看测试档（`full` / `minimal`，默认 `full`）。若该项目尚未配置且本次需要 `minimal`，只问一次并给出建议（demo/快速原型 → `minimal`，长期维护产品 → `full`），由用户拍板后执行 `sw config set test_tier minimal` 写入 `.superworker/config.json`。两档定义见 [`../sw-conduct/SKILL.md`](../sw-conduct/SKILL.md) 的「测试档与验证」。**禁止把配置写入项目根的 `AGENTS.md` / `CLAUDE.md`**；`worktree_mode` 同理，走 `sw config set worktree_mode`。
-5. 读图与 cycle 状态：先调用 `sw dag --help` 确认命令集，再用 `sw dag list` 看图骨架（默认只列未完成节点，`completed` 历史不在其中——确实要看历史时加 `--all` 或 `--status completed`；或针对具体功能用 `sw dag search` 检索；Windows 下正则含 `|` 时改调 `python -X utf8 <checkout>/tools/bin/sw.py dag search ...`），命中节点后用 `sw dag info` 查看详情与直接依赖，需要时按路径读 `spec.md`。同时执行 `sw cycle list` 和 `sw cycle current`，看清各条线与它们手里的活（`cycle list` 印每条线的派生状态——在跑 / 等人 / 暂停 / 归档 / 空转——与线的类型；`cycle current` 不列空转与归档的线）。
+3. **首次冷启动初始化**：若当前工作区还没有 `.superworker/` 记录目录，先执行 `sw init` 初始化（若用户意图落在子目录且工作区位置有歧义，先向用户确认目录），再继续读图或建图。
+4. **读取用户指令清单**：`sw-route` 会话没有派发认领，位置面读到的是空——从管理面读当前生效的约束：运行 `sw instruction list --live`（若当前工作目录可能不在项目根，再显式加 `--project <项目根绝对路径>`），逐条遵守读到的条目，不要猜测。
+5. **建图或改图时**（纯查图跳过），用 `sw config get test_tier` 查看测试档（`full` / `minimal`，默认 `full`）。若该项目尚未配置且本次需要 `minimal`，只问一次并给出建议（demo/快速原型 → `minimal`，长期维护产品 → `full`），由用户拍板后执行 `sw config set test_tier minimal` 写入 `.superworker/config.json`。两档定义见 [`../sw-conduct/SKILL.md`](../sw-conduct/SKILL.md) 的「测试档与验证」。**禁止把配置写入项目根的 `AGENTS.md` / `CLAUDE.md`**；`worktree_mode` 同理，走 `sw config set worktree_mode`。
+6. 读图与 cycle 状态：先调用 `sw dag --help` 确认命令集，再用 `sw dag list` 看图骨架（默认只列未完成节点，`completed` 历史不在其中——确实要看历史时加 `--all` 或 `--status completed`；或针对具体功能用 `sw dag search` 检索；Windows 下正则含 `|` 时改调 `python -X utf8 <checkout>/tools/bin/sw.py dag search ...`），命中节点后用 `sw dag info` 查看详情与直接依赖，需要时按路径读 `spec.md`。同时执行 `sw cycle list` 和 `sw cycle current`，看清各条线与它们手里的活（`cycle list` 印每条线的派生状态——在跑 / 等人 / 暂停 / 归档 / 空转——与线的类型；`cycle current` 不列空转与归档的线）。
 
 ### 第二步：退一步，对齐要什么
 
@@ -59,7 +60,7 @@ disable-model-invocation: true
 - **价值**：是否必要，能否带来目标体验。
 - **与已有节点的关系**：判断是否同属某特性、存在先后顺序、共享前置或完全独立；「独立」必须经过核查再下结论。
 - **依赖边**：基于图、文档与实际代码推断前后置。**改动同一批文件的两个节点必须连先后边**（并行节点各自开 worktree，缺边会导致合并冲突）。重叠判断以实现层实际文件集为准，不确定时派 subagent 查清，不凭 spec 印象猜。**分工原则**：文件冲突靠加边解决，不靠调低 `parallel` 规避；若多个节点两两冲突无法成无环图，说明应合并为一个节点。
-- **归线（cycle）**：把新节点染进一条正在跑的线的子图（`sw cycle add <line> <node…>`；往归档线上染未完成的活，本身就是解除归档）。若没有合适的线，给出两个选项让用户选——复用一条等在闸前的线（先清闸，闸的 `reason` 自会点名那条命令：`sw dag approve <node>` / `sw dag revive <node>` / `sw config unset stop_after_nodes --cycle <line>` / `sw cycle resume <line>`），或新开一条线（`sw cycle start` / `sw cycle create`，见 [`docs/cycle-launch.md`](docs/cycle-launch.md)）。**是否复用旧线只能由用户决定**。
+- **归线（cycle）**：把新节点染进一条正在跑的线的子图（`sw cycle add <line> <node…>`；往归档线上染未完成的活，本身就是解除归档）。若没有合适的线，给出两个选项让用户选——复用一条等在闸前的线（先清闸，闸的 `reason` 自会点名那条命令：`sw dag approve <node>` / `sw dag revive <node>` / `sw cycle resume <line>`），或新开一条线（`sw cycle start` / `sw cycle create`，见 [`docs/cycle-launch.md`](docs/cycle-launch.md)）。**是否复用旧线只能由用户决定**。
 
 #### 为每项任务选路
 
@@ -104,7 +105,7 @@ disable-model-invocation: true
 1. **标题自描述**：脱离文档也能看懂，禁用「方向 X」「第 X 部分」等内部编号。
 2. **携带属性**：写入已确认的 `mode`、`weight`。
 3. **连齐上下游**：既连前置依赖，也检查已有节点是否应依赖它；核对拓扑，避免意外孤点。同批节点间的依赖写入行文件的 `depends_on`（用 `ref` 引用）；给已有节点补边用 `sw dag depend <node> --on <dep>`（每次传一个依赖 UUID，多条依赖分次调用；新建单节点时 `sw dag add --depends-on a,b,c` 支持逗号分隔）。
-4. **批量创建并落盘**：用行文件执行一次 `sw dag add --from-file` 获取各节点 id 与节点目录，再直接写入各节点的 `intention.md` 和 `spec.md`（新文件无需先 read；互不依赖的写入可放同一条消息）。
+4. **批量创建并落盘**：用行文件执行一次 `sw dag add --from-file` 获取各节点 id 与节点目录（需要归线时附 `--cycle <线>`：整批一次染进那条线的子图，线名属于这次调用，不进任何一行的格子），再直接写入各节点的 `intention.md` 和 `spec.md`（新文件无需先 read；互不依赖的写入可放同一条消息）。
 5. **出生会话自动记录**：工具在创建时自动写入 `sessions.discussion`（可通过 `sw session show <node>` 溯源，仅本机有效），无需手写。
 6. **汇报拓扑**：向用户说明新节点及其上下游位置。
 
@@ -117,12 +118,12 @@ disable-model-invocation: true
 ### 第五步：收尾
 
 先看是否立刻起跑（默认起跑，除非用户说明「先别跑」/ 暂不起跑）：
-- **立刻起跑（默认）**：**读 [`docs/cycle-launch.md`](docs/cycle-launch.md)**，严格按「落线 → 提交（下面两笔）→ `sw plan` 校验 → 起跑 / 交钥匙」顺序执行，确保落线修改的 `state.json` 一并进提交。
-- **暂不起跑**：跳过落线与起跑，直接完成下面两笔提交并回报拓扑与提交 SHA。
+- **立刻起跑（默认）**：**读 [`docs/cycle-launch.md`](docs/cycle-launch.md)**，严格按「落线 → 提交 → `sw plan` 校验 → 起跑 / 交钥匙」顺序执行。
+- **暂不起跑**：跳过落线与起跑，直接完成下面的提交并回报拓扑与提交 SHA。
 
-提交清单（按实际改动分最多两笔）：
-- **图、spec 与 cycle 记录**（`docs:`，写明增改了哪些节点）：`.superworker/ideas.json`、`.superworker/state.json` 及 `.superworker/nodes/<uuid>/` 下的 `intention.md` / `spec.md`。
+提交清单：
 - **「现在就做」的产出**（按内容选 `docs:` / `style:` / `chore:`）。
+- **记录不进项目仓库**：图（`ideas.json`）、cycle（`state.json`）、节点 spec 与 `run.md` 都在 `.superworker/` 下，归跑管线的这台机器；`sw init` 已把 `/.superworker/` 写进仓库的 `info/exclude`，不要在仓库里 `git add` 它们（`-f` 更不行）。要记录的历史就用 `.superworker/.git` 那份仓库。
 
 ## 查询模式
 

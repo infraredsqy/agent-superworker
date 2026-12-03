@@ -44,7 +44,7 @@ When a node clears a batch of tracked debt, **do not hand-write debt-clearing st
 
 1. Run `sw doctor` to see installed plugins and the **method name** (the dedupe identity) each plugin declares.
 2. Add a single line `method: <method_name>` in `spec.md` (exact string from `sw doctor`). This tells the conductor to run that skill directly, taking precedence over `weight` (see "Method" in [`../../sw-conduct/SKILL.md`](../../sw-conduct/SKILL.md)).
-3. Color the node into the line's subgraph (`sw cycle add <cycle> <node>`, or `dag add <title> --cycle <cycle>` at birth) so the line can pick it — ownership is the coloring, and a node record carries no tags.
+3. Color the node into the line's subgraph (`sw cycle add <cycle> <node>`, or `sw dag add <title> --cycle <cycle>` at birth; a batch file walks the same door—`sw dag add --from-file <file> --cycle <cycle>` colors the whole batch in one write, the line belonging to the call and never to a row's cell) so the line can pick it — ownership is the coloring, and a node record carries no tags.
 4. State the scope (one metric or one batch of same-domain debt) and completion criterion (reading back under threshold, or all entries in the batch reaching a terminal state).
 5. If `sw doctor` lists no plugin covering this debt (or the plugin is not installed), write a normal node—**never invent a method name**. Plain nodes carry no `method:` line.
 

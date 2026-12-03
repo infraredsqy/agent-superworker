@@ -6,7 +6,7 @@
 
 ## 1. 落线
 
-- **复用已有线**：先把新活染进它的子图（`sw cycle add <line> <node…>`；`sw hold <node> --cycle <line>` 则染色与认领一次完成），记下线名，第 4 步用 `sw advance --cycle <line>` 推进（若该线停在闸前——检查点交付、搁置节点、自身计数到顶、暂停位或派生归档——先清闸：`sw dag approve <node>` / `sw dag revive <node>` / `sw config unset stop_after_nodes --cycle <line>` / `sw cycle resume <line>`；往归档线上染未完成的活，本身就是解除归档）。
+- **复用已有线**：先把新活染进它的子图（`sw cycle add <line> <node…>`；`sw hold <node> --cycle <line>` 则染色与认领一次完成），记下线名，第 4 步用 `sw advance --cycle <line>` 推进（若该线停在闸前——检查点交付、搁置节点、暂停位或派生归档——先清闸：`sw dag approve <node>` / `sw dag revive <node>` / `sw cycle resume <line>`；往归档线上染未完成的活，本身就是解除归档）。
 - **开新线（常规，一条命令：建线、染色、钉住就绪的）**：
   ```pwsh
   sw cycle start <slug> --title "<用户原话>" --nodes <id1,id2,…>
@@ -21,9 +21,9 @@
 
 `--nodes` 在 `cycle start` 上必填：它是这条线的第一份子图，此后只有子图里的节点会被排到（`--kind` 缺省 `code`；`none` 是纯执行——按类型订阅的插件在这种线上一概不被问）。一个就绪节点都钉不了的开线当场拒绝，线不立；已交付的节点在任何门上都拒收。`sw cycle current` 的 `Node:` 行与 `sw cycle start` 输出的 `STARTED:` 仅表示线已握住的节点，会话要到第 4 步才会真正打开。
 
-## 2. 提交记录
+## 2. 提交
 
-按主文件第五步完成两笔提交（图/spec/cycle 记录一次，以及「现在就做」的产出一次）。确保记录已落库后再起跑。
+按主文件第五步提交「现在就做」的产出。记录留在本机（或提交进 `.superworker/.git` 那份仓库），不进项目仓库；起跑不依赖它入库。
 
 ## 3. 校验就绪状态
 
@@ -34,7 +34,7 @@ sw plan --cycle <line> --json
 （默认线就是你要的那条时可省略 `--cycle`——`cycle start` 写下了指针。）
 
 - 输出必须指向一个可派发的节点。
-- 若这条线的子图里没有就绪节点，先回去补图；若被闸门、暂停位或归档拦下，照实向用户说明 `reason`——**绝不递出一条跑不动的指令**。
+- 若图里没有就绪节点，先回去补图；若被闸门、暂停位或归档拦下，照实向用户说明 `reason`（暂停用 `sw cycle resume <line>` 解除；已归档的线要 `sw cycle add` 染回未完成的活才再跑）——**绝不递出一条跑不动的指令**。
 - 若用户点名了具体节点，额外用 `sw dag info <node_id>` 核对：必须为 `todo` 且所有依赖均为 `completed` 才能起跑；否则向用户说明当前阻塞状态，等就绪后再跑。
 
 ## 4. 起跑

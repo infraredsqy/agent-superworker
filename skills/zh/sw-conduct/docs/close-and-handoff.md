@@ -25,13 +25,13 @@ sw settle <node> --json
 
 ## 二、推进与 `sw advance` 动作（收尾第 9 步）
 
-完成第 7 步提交与第 8 步 push 后，**由本会话自己执行** `sw advance --cycle <cycle> --json`（需要临时指定宿主时可附 `--spawner <dsh|zcode|path>`）。按返回结果处理：
+完成第 7 步提交与第 8 步 push 后，**由本会话自己执行** `sw advance --cycle <cycle> --json`（宿主也会在会话结束时自动运行它；需要临时指定宿主时可附 `--spawner <dsh|zcode|path>`）。按返回结果处理：
 
 | `action` / 情形 | 处理方式 |
 |---|---|
-| `dispatch`（spawner 已开出下一会话） | 下一棒会话已由 `sw advance` 调用 spawner 拉起，**本会话直接结束**，不再等待、不再重复派发 |
+| `dispatch`（spawner 已开出下一会话） | **交票即止**：交接单已落盘、节点已 `settle`，下一棒会话已由 `sw advance` 调用 spawner 拉起，本会话直接结束，不再等待、不再重复派发。仅当下一棒未开出时，才由人补跑 `sw advance --cycle <cycle>` |
 | 插入了维护节点 | `sw settle` 返回新插入的维护节点及 spec 路径（挂在下一待跑节点之前，不占当前持有，且**可能不止一个**）。照常提交推送后跑 `sw advance --cycle <cycle> --json`，它们会按正常排名被挑出派发。每个维护节点 spec 自带 `method:` 行，接手会话按该技能执行并严守 spec 范围 |
-| `stop_pipeline` | 原样向用户转述 `reason`（若有 `attention` 一并念出）并停手。停点由节点与履历实时推算，不写状态位：检查点停手用 `sw dag approve <node>`、搁置停手用 `sw dag revive <node>`、步数上限用 `sw config unset stop_after_nodes --cycle <cycle>`，然后 `sw advance --cycle <cycle>` 即可继续 |
+| `stop_pipeline` | 原样向用户转述 `reason`（若有 `attention` 一并念出）并停手。停点由节点与履历实时推算，不写状态位：检查点停手用 `sw dag approve <node>`、搁置停手用 `sw dag revive <node>`，然后 `sw advance --cycle <cycle>` 即可继续 |
 | `wait` | 按返回的 `note` / `close_with` 执行（收格命令即 `sw settle <node>`），**绝不轮询** |
 | `spawn_error`（或落下降级标记） | spawner 派发失败，会话未打开；照实汇报并将 prompt 路径与 `/sw-conduct <node_id> [pipeline]` 调用行交给用户 |
 

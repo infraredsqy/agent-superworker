@@ -1,17 +1,16 @@
-# Git 同步、双档提交与 Worktree 手册
+# Git 同步、记录仓库与 Worktree 手册
 
-> 何时读本文件：准备第 0 步遇到本地档/冲突、准备第 4 步需要创建 worktree、或收尾第 3/7 步需要合回与提交记录时。
+> 何时读本文件：准备第 0 步遇到同步冲突、准备第 4 步需要创建 worktree、或收尾第 3/7 步需要合回与提交记录时。
 
-## 一、`.superworker/` 双档同步与冲突处理
+## 一、`.superworker/` 的同步与冲突处理
 
-通过 `git ls-files .superworker` 判定档位（有输出 = **提交档**，无输出 = **本地档**；以磁盘状态为准，不要手工挪动）：
-- 本地档记录仅存于本机（换机、重克隆、`git clean -xdf` 会丢失），除非 `.superworker/` 自身初始化为独立 git 仓库（存在 `.superworker/.git`）。
+记录归跑管线的这台机器：它不进项目仓库（`sw init` 把 `/.superworker/` 写进仓库的 `info/exclude`）。除非它自己立了仓库（存在 `.superworker/.git`）——那时历史、远端与合并都归那一份。记录只在本机时，换机、重克隆与 `git clean -xdf` 都会带走它。
 
 ### 准备第 0 步：拉取同步
 
 **两条命令都必须在项目根执行**（fork 模式下切勿在 worktree 目录内执行 `git -C .superworker`）：
-- **提交档**：`git pull --rebase`
-- **本地档**：先 `git pull --rebase` 拉代码；若存在 `.superworker/.git` 且有远端，再 `git -C .superworker pull --rebase` 拉记录。
+- 代码：`git pull --rebase`
+- 记录（存在 `.superworker/.git` 且有远端时）：`git -C .superworker pull --rebase`
 - 无 `git remote` 的仓库直接跳过 pull 与 push。
 
 ### 冲突处理
@@ -25,23 +24,27 @@
 
 节点代码与文档已在第 3 步收成主树的一次 `feat:` 提交；第 7 步只收关节点命令写入的图、cycle 与交接单（整盘一份，并行节点可能已顺手提交）：
 
-- **提交档**：
-  ```pwsh
-  git status                      # 应仅剩图、cycle 与交接单
-  git diff
-  git commit -m "chore: record node <节点id> close (slip, cycle state)"
-  git push
-  ```
-- **本地档（有 `.superworker/.git`）**：连同本节点的 `run.md` 与报告集一起提交到记录仓库：
+- **有记录仓库（`.superworker/.git`）**：连同本节点的 `run.md` 与报告集一起提交到记录仓库：
   ```pwsh
   git -C .superworker status
   git -C .superworker add -A
   git -C .superworker commit -m "chore: record node <节点id> close (slip, cycle state)"
   git -C .superworker push        # 有远端才推
   ```
-- **本地档（无 `.superworker/.git`）**：跳过此步，记录留在本地磁盘。
+- **没有记录仓库**：跳过此步，记录留在本机磁盘。
 
 `git push` 被拒时先 `git pull --rebase` 再推；冲突交用户。若推送卡死，停手告知用户：修好推送后执行 `sw advance --cycle <cycle>` 即可（节点已 `sw settle`，无需重收）。
+
+### 记录被项目 git 跟踪时
+
+旧工作区可能把 `.superworker/` 提交进了项目仓库；记录不该待在那里，`sw init` 见到这种状态会拒绝落任何字节。修复由 agent 自己敲这两步：
+
+```pwsh
+git rm -r --cached .superworker      # 只出索引：磁盘文件与历史都不动
+git commit -m "chore: untrack the superworker ledger"
+```
+
+再跑一次 `sw init` 补上 `info/exclude` 里那一行，`sw doctor` 的 `record-tracked` 格随之转绿。此后 `.superworker/` 不再被 `git add .` 扫进去。
 
 ---
 
@@ -92,8 +95,8 @@ git worktree add .superworker/worktrees/<节点短id> -b sw/<节点短id>
 ### 2. Worktree 内干活与路径约定
 
 - Execute / Review / Fix / Doc-sync 的代码与文档路径一律指向 worktree 绝对路径（`light` 节点同样在 worktree 内操作、跑快档）。
-- **`run.md` 与报告集位置**：提交档写在 worktree 的 `.superworker/nodes/<uuid>/`（随节点合回）；本地档写在**主树**的 `.superworker/nodes/<uuid>/`（worktree 中不含被忽略的 `.superworker/`）。
-- **`temp/`（探针与原始输出）**：两种档一律写**主树**的 `.superworker/nodes/<uuid>/temp/`。
+- **`run.md` 与报告集位置**：一律写在**主树**的 `.superworker/nodes/<uuid>/`（worktree 里没有 `.superworker/`）。
+- **`temp/`（探针与原始输出）**：也写**主树**的 `.superworker/nodes/<uuid>/temp/`。
 - `sw` 命令在 worktree 内直接执行即可，工具自动识别主树并写入记录。
 - 节点内部的多个并行 subagent 共用同一个 worktree，收尾只合回一次。
 - 多线在主树执行 git 写操作遇到 `index.lock` 时，等几秒重试，2~3 次仍失败交用户；**严禁手工删除锁文件**。

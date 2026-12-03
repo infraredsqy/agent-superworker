@@ -25,13 +25,13 @@ sw settle <node> --json
 
 ## 2. Advancing the Pipeline (Close Step 9)
 
-After Close Step 7 (commit) and Step 8 (push) succeed, **the conductor itself runs** `sw advance --cycle <cycle> --json` (optional `--spawner <dsh|zcode|path>`; a session's model is decided at the spawner, not on this command line). Handle the returned `action`:
+After Close Step 7 (commit) and Step 8 (push) succeed, **the conductor itself runs** `sw advance --cycle <cycle> --json` (the host also runs it automatically at turn end; optional `--spawner <dsh|zcode|path>`; a session's model is decided at the spawner, not on this command line). Handle the returned `action`:
 
 | `action` / Case | Handling |
 |---|---|
-| `dispatch` (spawned) | **Hand off and stop**: `sw advance` pinned the next node(s), wrote their prompts, and spawned the next session(s). End this session immediately without waiting or running extra dispatch commands |
+| `dispatch` (spawned) | **Hand off and stop**: the slip is written and settled, and the next session has been spawned by `sw advance` calling the spawner. End this session immediately without waiting or running extra dispatch commands. Only if the next session never opens should someone run `sw advance --cycle <cycle>` manually |
 | Maintenance nodes inserted | `sw settle` lists newly inserted maintenance nodes and their spec paths (placed ahead of the next queued node, without changing current holdings; **may insert more than one**). Commit and push as usual, then run `sw advance --cycle <cycle> --json` so normal ranking dispatches them. Each carries a `method:` line—the next session runs that skill strictly within the inserted spec's scope |
-| `stop_pipeline` | Report `reason` verbatim to the user (plus `attention` if non-empty) and stop. Stop gates are derived from node/path facts (no persisted status bit): clear a checkpoint with `sw dag approve <node>`, a shelved stop with `sw dag revive <node>`, or a node cap with `sw config unset stop_after_nodes --cycle <cycle>`, then run `sw advance --cycle <cycle>` |
+| `stop_pipeline` | Report `reason` verbatim to the user (plus `attention` if non-empty) and stop. Stop gates are derived from node/path facts (no persisted status bit): clear a checkpoint with `sw dag approve <node>` or a shelved stop with `sw dag revive <node>`, then run `sw advance --cycle <cycle>` |
 | `wait` | Follow `note` / `close_with` (closing command is `sw settle <node>`); **never poll** |
 | `spawn_error` / degradation marker | Spawning failed and left a broken-chain marker on disk (see [`conduct-dsh-dispatch.md`](conduct-dsh-dispatch.md)). Report honestly and hand the user the prompt path, the `/sw-conduct <node_id> [pipeline]` call line, and the marker location |
 

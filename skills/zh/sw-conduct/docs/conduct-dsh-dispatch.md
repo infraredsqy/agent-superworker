@@ -8,7 +8,7 @@
 
 `tools/conduct/pipeline/writer.py` 的 `spawn_session()` 是管线**唯一**开会话的入口：经 `spawn/conduct_spawn.py` 调用对应的 spawner 脚本，把已经落盘的 prompt（`.superworker/meta/launch/<cycle>/<node>/prompt.txt`）注入新会话。
 
-- **调用方**：`sw advance`（认领、落材料、开会话一步完成）与 `sw dispatch <cycle>`（只为当前已持有节点开会话）。`sw plan` 只读、`sw settle` 只记账，两者都不 spawn。
+- **调用方**：`sw advance`（认领、落材料、开会话一步完成）与 `sw dispatch <cycle>`（只为当前已持有节点开会话）。`sw plan` 只读、`sw settle` 只做记录，两者都不 spawn。
 - **强约束**：`-PromptFile` 必填，没有 prompt 的调用当场报错退出；conductor 自己不手敲宿主 API，所有开会话动作一律走工具。
 - **技能自跑链**：`spawn/chain-spawn.py` 复用同一套 spawner 入口与降级标记机制，但其 prompt 落在自有目录（`.superworker/repair/chain/…`），不经过管线 claim 互斥。
 - **会话 ID 回写**：spawner 成功时输出的末行 `spawned: session <id> (…)` 是链上唯一报出会话 ID 的地方，管线据此将其写入该节点仅在本机有效的会话交接单。

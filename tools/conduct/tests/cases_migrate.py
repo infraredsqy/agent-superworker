@@ -16,7 +16,8 @@ What is worth a case here, and why each fails silently otherwise:
     file at the record root is occupied too -- a move that would overwrite it is not a move
   * the pool's `plan_path` step belongs to the plugin that owns the pool: with a door installed the
     values follow the move, without one the step is named undone and the record is never read
-    behind its owner's back
+    behind its owner's back; a door that answers no counts is one WARNING and zero counts, a door
+    that explodes is one warning naming the failure -- neither stops the move
 """
 
 import json
@@ -87,6 +88,25 @@ def plan_paths_moved(change, ctx):
     return {"pending": pending, "rewritten": rewritten}
 '''
 
+#: A door that answers no counts at all: a line of prose where the two numbers belong.
+NO_COUNTS_IMPL = '''\
+def plan_paths_moved(change, ctx):
+    return "not counts"
+'''
+
+#: A door that answers, with counts that are not counts: a word and an absence where two
+#: non-negative integers belong.
+BAD_COUNTS_IMPL = '''\
+def plan_paths_moved(change, ctx):
+    return {"pending": "three", "rewritten": None}
+'''
+
+#: A door that falls over mid-handover: the migration names the failure and still finishes.
+RAISING_IMPL = '''\
+def plan_paths_moved(change, ctx):
+    raise RuntimeError("the door fell over")
+'''
+
 #: Somebody else's project in the same repository, whose ignore line may not be touched.
 OTHER_LINE = '/elsewhere/.pf/'
 
@@ -140,12 +160,12 @@ class TestMigrate(unittest.TestCase):
             'sw_state_migrate_case', CONDUCT_DIR / 'state' / '__init__.py',
             package_dir=CONDUCT_DIR / 'state', register=True, reuse=True).migrate
 
-    def install_pool_owner(self, impl: str = POOL_OWNER_IMPL) -> Path:
+    def install_pool_owner(self, impl: str = POOL_OWNER_IMPL, name: str = 'pool-owner') -> Path:
         """One throwaway folder that owns a pool and carries the migration's door: what the plan-path
         cases measure is the door's wiring, never which plugins this checkout happens to ship."""
-        folder = self.plugins / 'pool-owner'
+        folder = self.plugins / name
         folder.mkdir(parents=True, exist_ok=True)
-        declaration = {'name': 'pool-owner', 'summary': 'owns a pool whose plan paths follow a move',
+        declaration = {'name': name, 'summary': 'owns a pool whose plan paths follow a move',
                        'timing': 'close', 'action': 'insert'}
         (folder / 'plugin.json').write_text(json.dumps(declaration), encoding='utf-8')
         (folder / 'impl.py').write_text(impl, encoding='utf-8')
@@ -351,6 +371,50 @@ class TestMigrate(unittest.TestCase):
         self.assertIn('consult an agent', proc.stderr)
         self.assertNotIn('Issue pool:', proc.stdout,
                          'a step that did not happen carried no counts to report')
+
+    def test_a_door_that_answers_no_counts_warns_and_counts_zero(self):
+        """An answer that is not a dict, and counts that are not counts, are read as zero: the one
+        WARNING names the door that answered nothing, the move still lands, and a report with no
+        counts is no report at all."""
+        self.install_pool_owner(NO_COUNTS_IMPL)
+        self.install_pool_owner(BAD_COUNTS_IMPL, name='pool-owner-b')
+        legacy = self.seed()
+
+        proc = migrate(self.root, '0.1.0', home=self.home, plugins=self.plugins)
+
+        self.assertEqual(0, proc.returncode, proc.stderr)
+        self.assertTrue((self.root / '.superworker' / 'state.json').is_file(),
+                        'a door that answered no counts stopped the move')
+        self.assertFalse(legacy.exists())
+        self.assertIn('WARNING: plugin pool-owner answered the plan-path door with no counts',
+                      proc.stderr)
+        pool = (self.root / '.superworker' / 'issues' / 'issues.json').read_text(encoding='utf-8')
+        self.assertIn('.pf/plans/i-1.md', pool, 'an answer that was not a count rewrote the pool')
+        self.assertNotIn('Plan paths:', proc.stdout,
+                         'zero counts are no counts to report')
+        self.assertNotIn('partly repointed', proc.stderr)
+
+    def test_a_door_that_raises_names_the_failure_and_the_move_still_lands(self):
+        """A door that explodes mid-handover is the migration's warning to carry, not its stop
+        sign: the failure is named with what the workspace is like without the step, the move
+        completes, and the record is never touched behind its owner's back."""
+        self.install_pool_owner(RAISING_IMPL)
+        legacy = self.seed()
+
+        proc = migrate(self.root, '0.1.0', home=self.home, plugins=self.plugins)
+
+        self.assertEqual(0, proc.returncode, proc.stderr)
+        self.assertTrue((self.root / '.superworker' / 'state.json').is_file(),
+                        'a failing door stopped the move')
+        self.assertFalse(legacy.exists())
+        self.assertIn('The plan paths were not repointed', proc.stderr)
+        self.assertIn("writer failed", proc.stderr)
+        self.assertIn('the door fell over', proc.stderr)
+        self.assertIn('consult an agent', proc.stderr)
+        self.assertNotIn('Plan paths:', proc.stdout,
+                         'a step that did not happen carried no counts to report')
+        pool = (self.root / '.superworker' / 'issues' / 'issues.json').read_text(encoding='utf-8')
+        self.assertIn('.pf/plans/i-1.md', pool, 'a failing door rewrote the record anyway')
 
 
 if __name__ == '__main__':

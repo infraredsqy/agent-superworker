@@ -278,22 +278,19 @@ def exclude_line_for(project, dir_name: str | None = None) -> str | None:
     return f'/{name}/' if prefix == '' else f'/{prefix}/{name}/'
 
 
-def _write_exclude(path: Path, line: str, keep: bool) -> str:
-    """Plant or pull this project's line in `info/exclude`, and return one sentence saying what was done."""
+def _write_exclude(path: Path, line: str) -> str:
+    """Plant this project's line in `info/exclude`, and return one sentence saying what was done."""
     try:
         current = read_exclude_text(path)
     except (OSError, UnicodeDecodeError) as failure:
         return (f'Warning: {path} was found but could not be read ({failure}), so rewriting it could '
                 f'drop another project\'s line; nothing was written.')
-    next_text, had = with_exclude_line(current or '', line, keep)
+    next_text, had = with_exclude_line(current or '', line, True)
     if next_text == (current or ''):
-        return (f'wrote into {path}: {line}' if keep
-                else f'{path} had no ignore line in the first place.')
+        return f'wrote into {path}: {line}'
     path.parent.mkdir(parents=True, exist_ok=True)
     _atomic_write_bytes(path, next_text.encode('utf-8'))
-    if keep:
-        return f'wrote into {path}: {line}' + (' (replaced the old pattern)' if had else '')
-    return f'pulled the ignore line out of {path}.'
+    return f'wrote into {path}: {line}' + (' (replaced the old pattern)' if had else '')
 
 
 # ── the merge driver ────────────────────────────────────────────────────────
@@ -394,7 +391,7 @@ def cmd_init(project: str | None = None, own_repo: bool = True) -> None:
         print('This project is not a git checkout: there is no ignore line to speak of, and the '
               'whole pull / push story does not apply either.')
     else:
-        print(_write_exclude(exclude_path, line, True))
+        print(_write_exclude(exclude_path, line))
 
     if own_repo and not (ledger / '.git').exists():
         done = _git(ledger, 'init', '--quiet')

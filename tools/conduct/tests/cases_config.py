@@ -31,6 +31,9 @@ What is worth a case here, because each fails silently otherwise:
     dropped)
   * `worktree_mode` has no constant default: it follows whether the project is a git checkout
   * a key this tool does not own survives a write untouched
+  * the settings verbs' `key` positional carries no hand-kept name list: its metavar and its choices
+    are compiled at run time off the merged table, so the help page cannot offer a name the engine
+    would refuse
   * `init` leaves a blank object at a discoverable path and never clobbers what was written into it
   * the global layer needs no project at all, and `sw` really forwards the verb
 
@@ -547,6 +550,25 @@ class TestConfig(unittest.TestCase):
         self.assertIn('choose from', proc.stderr, 'the refusal lists the keys that do exist')
         self.assertFalse((self.ledger / 'config.json').exists(),
                          'a refused write leaves no file behind')
+
+    def test_the_key_positional_is_compiled_from_the_merged_table(self):
+        """`set` / `get` / `unset` share one `key` positional and it carries no hand-kept name
+        list: the metavar and the choices are compiled at run time off the merged table -- the
+        knob the throwaway declaration installs shows up beside the built-ins -- and a word off
+        that list refuses with the parser's own invalid-choice sentence, naming `key`."""
+        page = self.state('config', 'set', '--help')
+        self.assertEqual(0, page.returncode, page.stderr)
+        self.assertIn('sandbox_number', page.stdout,
+                      'the declared knob is on the page, off the same merged table the write '
+                      'side judges with')
+        self.assertIn('{kind,max_agents', page.stdout,
+                      'the metavar is the table\'s candidates, not a bare word')
+
+        refused = self.set_('nope', '1')
+        self.assertNotEqual(0, refused.returncode)
+        self.assertIn("argument key: invalid choice: 'nope'", refused.stderr)
+        self.assertIn("choose from 'kind', 'max_agents'", refused.stderr,
+                      'the candidates are the table\'s, in its own sorted order')
 
     def test_a_refusal_names_the_words_the_key_takes(self):
         """A refusal has to spell out the values it takes: naming that vocabulary in the error is how

@@ -348,9 +348,11 @@ def clean_launch_dir(project: Path, cycle_id: str, node_id: str) -> None:
                 f.unlink()
         marker = started_marker(project, cycle_id, node_id)
         marker.parent.mkdir(parents=True, exist_ok=True)
+        # Text under `.superworker/` lands LF on every platform (the records' one byte rule):
+        # without the newline named, Windows translates the one `\n` into CRLF.
         marker.write_text(
             f'{os.getpid()} started {time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())}\n',
-            encoding='utf-8')
+            encoding='utf-8', newline='\n')
     except OSError:
         pass
     _prune_launch_dirs(project, cycle_id)

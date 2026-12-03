@@ -89,7 +89,7 @@ class TestParallelSlots(Base):
 
     def test_the_start_refuses_a_parallel_that_is_not_a_positive_integer(self):
         """The number given at the start is judged by the same rule as `cycle policy`: 0 is
-        refused on the spot, and `off` falls back to the default."""
+        refused on the spot, and `off` leaves the slot unset -- the chain underneath answers it."""
         sb = self.make()
         sb.add_node(NODE, 'A', mode='auto')
         sb.add_node(NODE2, 'B', mode='auto')
@@ -102,8 +102,46 @@ class TestParallelSlots(Base):
 
         sb.start_cycle(parallel='off')
         self.assertEqual(len(sb.holding_ids()), 1,
-                         '`off` falls back to the default: one slot at a time')
-        self.assertNotIn('parallel', sb.cycle().get('policies') or {})
+                         '`off` leaves the slot unset, so the chain answers (no layer states '
+                         'one, and the factory 1 shows)')
+        self.assertNotIn('parallel', sb.cycle().get('policies') or {},
+                         '`off` must not land the word on the record')
+
+    def test_parallel_off_leaves_the_slot_empty_and_the_chain_answers(self):
+        """`--parallel off` is not a zero and not the factory value: it leaves the line's slot
+        unset, and the settings chain underneath answers the width -- the project layer here.
+
+        The chain (project, machine, factory 1) is what fills an unset slot; this case states the
+        project layer so the fall-through is read off a real layer, not just off the factory rest
+        the refusal case above pins.
+        """
+        sb = self.make()
+        sb.add_node(NODE, 'A', mode='auto')
+        sb.add_node(NODE2, 'B', mode='auto')
+        (sb.root / '.superworker' / 'config.json').write_text('{"parallel": 2}',
+                                                              encoding='utf-8')
+
+        sb.start_cycle(parallel='off')
+
+        self.assertNotIn('parallel', sb.cycle().get('policies') or {},
+                         '`off` leaves the slot unset; the project layer owns the answer')
+        self.assertEqual(sorted(sb.holding_ids()), sorted([NODE, NODE2]),
+                         'the project layer\'s 2 answers the width the line inherits')
+
+    def test_the_started_stamp_lands_lf(self):
+        """Every text file under `.superworker/` lands LF on every platform: the `started` stamp a
+        successful dispatch leaves carries no `\r`, on Windows included."""
+        sb = self.make()
+        sb.add_node(NODE, 'A', mode='auto')
+        sb.start_cycle()
+
+        sb.advance(spawner=self.stub(sb), dry_run=False)
+
+        stamp = (sb.root / '.superworker' / 'meta' / 'launch' / 'cyc' / NODE / 'started')
+        self.assertTrue(stamp.is_file(), 'the stamp did not land')
+        payload = stamp.read_bytes()
+        self.assertNotIn(b'\r', payload, 'the stamp landed CRLF')
+        self.assertTrue(payload.endswith(b'\n'), 'the stamp does not end its one line')
 
     def test_parallel_two_pins_two_and_dispatches_one_action_for_both(self):
         """`parallel=2`: the start pins both ready nodes, and one `advance` opens both prompts at

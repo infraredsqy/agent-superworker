@@ -205,6 +205,28 @@ class TestCLIEntryPoints(Base):
         listed_again = self.cli(sb, 'cycle', 'list')
         self.assertIn('waiting', listed_again.stdout)
 
+    def test_an_inline_option_value_goes_through_the_same_choices(self):
+        """`--kind=bogus` and `--kind bogus` are one spelling apart and one judgement: the parser
+        checks the value cell whichever way it is spelled, so the inline form cannot slip a word
+        the vocabulary refuses past it. A word the vocabulary takes lands the same way both ways."""
+        sb = self.make(cli=True)
+        sb.add_node(NODE, 'UI design', mode='auto')
+        sb.add_node(NODE2, 'carry on', mode='auto')
+
+        refused = self.cli(sb, 'cycle', 'start', 'cyc', '--title', 't',
+                           '--nodes', f'{NODE},{NODE2}', '--kind=bogus')
+        self.assertNotEqual(refused.returncode, 0)
+        self.assertIn("argument --kind: invalid choice: 'bogus' "
+                      "(choose from 'code', 'art', 'doc', 'none')", refused.stderr)
+        self.assertEqual([], (sb.state() or {'cycles': []})['cycles'],
+                         'a refused start leaves no line behind')
+
+        started = self.cli(sb, 'cycle', 'start', 'cyc', '--title', 't',
+                           '--nodes', f'{NODE},{NODE2}', '--kind=doc')
+        self.assertEqual(started.returncode, 0, started.stderr)
+        self.assertEqual('doc', sb.cycle().get('kind'),
+                         'the inline spelling lands like the space one')
+
     def test_plan_help_documents_the_surface(self):
         proc = run_argv([STATE_MANAGE, 'plan', '--help'], check=False)
         self.assertEqual(proc.returncode, 0, proc.stderr)

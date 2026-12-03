@@ -39,7 +39,9 @@ TARGET = 'src/big.py'
 
 class Ctx:
     """A close context, hand-built, over a real temp repo: the knob values passed in, `capture`
-    running real child processes with the pipeline's own contract."""
+    running real child processes with the pipeline's own contract, and the record-tree doors
+    reading the layouts the engine owns (the settings file tolerantly, the record directory, and
+    the node's own worktree named by the engine's short id)."""
 
     def __init__(self, root: Path, cycle: dict | None = None, node_id: str | None = None,
                  sig: dict | None = None, nodes: dict | None = None, knobs: dict | None = None,
@@ -55,6 +57,22 @@ class Ctx:
 
     def knob(self, name):
         return self._knobs.get(name)
+
+    def project_settings(self):
+        path = self.project / '.superworker' / 'config.json'
+        try:
+            data = json.loads(path.read_text(encoding='utf-8'))
+        except (OSError, ValueError):
+            return None
+        return data if isinstance(data, dict) else None
+
+    def record_dir(self) -> Path:
+        return self.project / '.superworker'
+
+    def worktree_dir(self, node_id):
+        if isinstance(node_id, str) and len(node_id) >= 8:
+            return str(self.project / '.superworker' / 'worktrees' / node_id[:8])
+        return None
 
     def nodes_inserted_by(self, identity: str) -> list:
         return sorted(uid for uid, node in self.dag['nodes'].items()
@@ -108,14 +126,15 @@ class RepoCase(unittest.TestCase):
             return {}
         return json.loads(path.read_text(encoding='utf-8'))
 
-    def patrol(self, *, node_id='work', preview=False) -> Ctx:
+    def patrol(self, *, node_id='work', preview=False, knobs=None) -> Ctx:
         """The ordinary close: ordinary work just closed on a code line. The regrow doors (and the
         other fine values) are deliberately knobs of no chain: they are set in this project's
-        `.superworker/config.json`, so the cases write that file."""
+        `.superworker/config.json`, so the cases write that file. `knobs` replaces the knob values
+        handed in -- an unreadable line is how a chain without a readable threshold is played."""
         nodes = {node_id: {'status': 'completed', 'title': 'the work'}}
         return Ctx(self.root, cycle={'id': 'c1', 'kind': 'code', 'nodes': [node_id]},
                    node_id=node_id, nodes=nodes,
-                   knobs={'split_line_threshold': THRESHOLD}, preview=preview)
+                   knobs={'split_line_threshold': THRESHOLD, **(knobs or {})}, preview=preview)
 
     def fine(self, **values) -> None:
         """State the fine-grained values the way the only reader takes them: the project's config."""
@@ -221,6 +240,47 @@ class TestTheTwoExits(RepoCase):
 
 class TestThePatrolFacts(RepoCase):
 
+    def test_an_unreadable_line_stays_silent(self):
+        """The knob chain stating no readable line (a word where a count belongs) is the no-line
+        answer: the patrol inserts nothing and the veto exit tends no memory -- the declaration's
+        own `default` is the chain's last layer, and this folder spells no line of its own."""
+        self.lines(TARGET, THRESHOLD + 5)
+        quiet = self.patrol(knobs={'split_line_threshold': 'plenty'})
+        self.assertIsNone(file_split.offer(quiet), 'a word on the chain judged as a line')
+
+        # the veto exit under the same silence: neither a snapshot nor a consume lands
+        self.assertIsNone(file_split.offer(self.own_close(
+            knobs={'split_line_threshold': 'plenty'})))
+        self.assertEqual({}, self.veto(), 'a close without a readable line tended the memory')
+
+    def test_the_patrol_measures_the_nodes_own_tree(self):
+        """The changed-file facts come from the node's own worktree when one stands: its tree's
+        files cross, the root's do not -- a repository's main tree carries whichever node landed
+        there, so this close reads the one tree that is its own. The worktree is a stand-in of the
+        right shape (`.superworker/worktrees/<short id>` with a checkout of its own); no worktree
+        session is ever opened."""
+        node_id = 'worknode01'
+        fake = self.root / '.superworker' / 'worktrees' / node_id[:8]
+        fake.mkdir(parents=True)
+        self.git('-C', str(fake), 'init', '-q')
+        self.git('-C', str(fake), 'config', 'user.email', 'case@example.com')
+        self.git('-C', str(fake), 'config', 'user.name', 'case')
+
+        # the root carries a heavy untracked file too: the worktree case never asks the root
+        self.lines('src/root-only.py', THRESHOLD + 90)
+        (fake / 'src').mkdir(parents=True, exist_ok=True)
+        (fake / 'src' / 'own.py').write_text(
+            ''.join('y = {}\n'.format(i) for i in range(THRESHOLD + 9)), encoding='utf-8',
+            newline='')
+
+        ctx = Ctx(self.root, cycle={'id': 'c1', 'kind': 'code', 'nodes': [node_id]},
+                  node_id=node_id, nodes={node_id: {'status': 'completed', 'title': 'the work'}},
+                  knobs={'split_line_threshold': THRESHOLD})
+        made = file_split.offer(ctx)
+        self.assertTrue(made, 'the node\'s own tree carried a crossing')
+        self.assertIn('src/own.py', made['title'], 'the patrol read a tree other than the node\'s')
+        self.assertNotIn('root-only', made['title'], 'the root\'s file crossed in the node\'s name')
+
     def test_what_the_patrol_reads_and_what_it_skips(self):
         """The facts, end to end: outside a repository nothing is inserted; in one, binary files,
         build directories and pure-data suffixes are out, the survivors at the line cross heaviest
@@ -257,7 +317,9 @@ class TestThePatrolFacts(RepoCase):
                    json.dumps({'split_max_per_close_typo': 5}, ensure_ascii=False))
         made = file_split.offer(self.patrol())
         self.assertTrue(made, 'a typo in the config stopped the close')
-        self.assertEqual(1, file_split.fine_values(self.root)['max_per_close'],
+        settings = json.loads((self.root / '.superworker' / 'config.json').read_text(
+            encoding='utf-8'))
+        self.assertEqual(1, file_split.fine_values(settings)['max_per_close'],
                          'a typo key was read as a value')
 
     def test_committed_work_is_invisible_to_no_one(self):

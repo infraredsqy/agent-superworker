@@ -1,18 +1,21 @@
 #!/usr/bin/env python3
-# split 的切分脚手架：按行段把源文件切成子目录里的多个新文件。
-# 源文件只读不改；没被任何 range 认领的行留在原文件（部分拆分即天然支持）。
+# Slice scaffolding: cut a source file into a subdirectory of new files, by line range.
+# The source file is read only and never rewritten; lines no range claims stay in the original
+# file (a partial split is the natural case).
 #
-# 用法：
-#   python slice.py --source <源文件> --plan <plan.json> [--dry-run]
+# Usage:
+#   python slice.py --source <source file> --plan <plan.json> [--dry-run]
 #
-# plan 格式：
+# Plan shape:
 #   {
-#     "outDir": "play",                 # 必填，产物子目录，相对源文件所在目录，自动创建
+#     "outDir": "play",                 # required, product subdirectory, relative to the source
+#                                       # file's directory, created as needed
 #     "parts": [
 #       {
-#         "range": [41, 210],           # 必填，1-based 闭区间
-#         "file": "parser.py",          # 必填，相对 outDir，一个文件只吃一个 range
-#         "header": "from y import x"   # 可选，字符串或字符串数组，写在产物开头
+#         "range": [41, 210],           # required, 1-based inclusive
+#         "file": "parser.py",          # required, relative to outDir; one file takes one range
+#         "header": "from y import x"   # optional, a string or a list of strings, written at the
+#                                       # top of the product
 #       }
 #     ]
 #   }
@@ -41,25 +44,25 @@ def parse_args(argv: list) -> dict:
             index += 1
             value = argv[index] if index < len(argv) else None
             if not value:
-                fail(f'{token} 缺值')
+                fail(f'{token} needs a value')
             args[token[2:]] = value
         else:
-            fail(f'未知参数 {token}')
+            fail(f'unknown argument {token}')
         index += 1
     if not args.get('source'):
-        fail('缺 --source <源文件>')
+        fail('--source <source file> is missing')
     if not args.get('plan'):
-        fail('缺 --plan <plan.json>')
+        fail('--plan <plan.json> is missing')
     return args
 
 
 def check_rel_path(path, what: str) -> None:
     if not isinstance(path, str) or len(path) == 0:
-        fail(f'{what} 必须是非空字符串')
+        fail(f'{what} must be a non-empty string')
     if Path(path).is_absolute() or re.match(r'^[A-Za-z]:', path):
-        fail(f'{what} 不允许绝对路径：{path}')
+        fail(f'{what} must not be an absolute path: {path}')
     if '..' in re.split(r'[\\/]', path):
-        fail(f'{what} 不允许 ..：{path}')
+        fail(f'{what} must not carry ..: {path}')
 
 
 def header_lines(header) -> list:
@@ -80,18 +83,18 @@ def main(argv=None) -> int:
     try:
         raw = source_path.read_text(encoding='utf-8')
     except (OSError, ValueError):
-        fail(f'读不到源文件 {source_path}')
+        fail(f'cannot read the source file {source_path}')
     try:
         plan = json.loads(plan_path.read_text(encoding='utf-8'))
     except (OSError, ValueError):
-        fail(f'读不出 plan JSON {plan_path}')
+        fail(f'cannot read the plan JSON {plan_path}')
     if not isinstance(plan, dict):
-        fail('plan 必须是 JSON 对象')
+        fail('the plan must be a JSON object')
 
     check_rel_path(plan.get('outDir'), 'plan.outDir')
     parts_raw = plan.get('parts')
     if not isinstance(parts_raw, list) or not parts_raw:
-        fail('plan.parts 必须是非空数组')
+        fail('plan.parts must be a non-empty array')
 
     eol = '\r\n' if '\r\n' in raw else '\n'
     lines = re.split(r'\r?\n', raw)
@@ -102,13 +105,14 @@ def main(argv=None) -> int:
         label = f'parts[{i}]'
         if not isinstance(p, dict) or not isinstance(p.get('range'), list) \
                 or len(p['range']) != 2:
-            fail(f'{label}.range 必须是 [起, 止]')
+            fail(f'{label}.range must be [start, end]')
         a, b = p['range']
         for n in (a, b):
             if isinstance(n, bool) or not isinstance(n, int):
-                fail(f'{label}.range 必须是整数：[{a}, {b}]')
+                fail(f'{label}.range must be integers: [{a}, {b}]')
         if a < 1 or a > b or b > line_count:
-            fail(f'{label}.range 越界：[{a}, {b}]，源文件共 {line_count} 行')
+            fail(f'{label}.range is out of bounds: [{a}, {b}], the source file has '
+                 f'{line_count} lines')
         check_rel_path(p.get('file'), f'{label}.file')
         parts.append({'a': a, 'b': b, 'file': p['file'],
                       'header': header_lines(p.get('header')), 'label': label})
@@ -116,12 +120,13 @@ def main(argv=None) -> int:
     parts.sort(key=lambda part: part['a'])
     for prev, cur in zip(parts, parts[1:]):
         if cur['a'] <= prev['b']:
-            fail(f'range 重叠：{prev["label"]} [{prev["a"]}, {prev["b"]}] 与 '
+            fail(f'ranges overlap: {prev["label"]} [{prev["a"]}, {prev["b"]}] and '
                  f'{cur["label"]} [{cur["a"]}, {cur["b"]}]')
     seen = set()
     for p in parts:
         if p['file'] in seen:
-            fail(f'目标文件重复：{p["file"]}（一个文件只吃一个 range，要拆两段就先切后并）')
+            fail(f'duplicate target file: {p["file"]} (one file takes one range; to cut two '
+                 'ranges, split first and join after)')
         seen.add(p['file'])
 
     out_root = source_path.parent / plan['outDir']
@@ -139,11 +144,12 @@ def main(argv=None) -> int:
             target.parent.mkdir(parents=True, exist_ok=True)
             target.write_text(eol.join(body) + eol, encoding='utf-8', newline='')
 
-    mode = 'dry-run（未写盘）' if args['dry_run'] else '已写出'
-    print(f'slice {mode}：{len(parts)} 个产物 → {out_root}')
+    mode = 'dry run (nothing written)' if args['dry_run'] else 'written'
+    print(f'slice {mode}: {len(parts)} product(s) -> {out_root}')
     for file, span, count in rows:
-        print(f'  {file:<32}{span:<14}{count} 行')
-    print(f'  留在原文件：{line_count - claimed} 行（源文件共 {line_count} 行）')
+        print(f'  {file:<32}{span:<14}{count} lines')
+    print(f'  left in the original file: {line_count - claimed} lines '
+          f'(the source has {line_count} lines)')
     return 0
 
 

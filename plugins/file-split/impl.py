@@ -10,6 +10,10 @@ arrives in the `ctx` it is handed (`plugin_host.Context`) --
     ctx.nodes_inserted_by(id) the ids of the still-open (`todo`) nodes one identity inserted
     ctx.capture(argv)         run one command, hand back its stdout -- the door the git questions
                               go through (`git -C <tree> …`: this node's worktree, or the project)
+    ctx.project_settings()    this project's settings document (`.superworker/config.json`), read
+                              tolerantly by the engine -- the fine-grained values' one source
+    ctx.record_dir()          where this plugin's own record (the veto memory) hangs
+    ctx.worktree_dir(id)      this node's own worktree checkout, or `None` when no id is in hand
     ctx.project / ctx.cycle / ctx.node_id / ctx.sig / ctx.dag / ctx.spec_path / ctx.preview
 
 **The judgement is a script, never a model.** No token is spent deciding whether a file is too
@@ -30,39 +34,51 @@ The order of the questions, cheapest first:
    nobody judged must not go quiet. All of this hangs off the real timing: on a rehearsal
    (`ctx.preview`) the memory's bytes belong to the real close, so the exit tends nothing;
 2. a split node this cycle colored in is still open → wait (one live split evaluation per cycle);
-3. the changed files: in the node's own worktree when one exists (`.superworker/worktrees/<short>`,
-   the fork mode's checkout), in the project root otherwise -- the uncommitted changes and the
-   freshly created unstaged files (`ls-files --others`) count, and so do committed changes: the
-   worktree branch's commits since the merge-base with the root's branch, and, worked directly in
-   the root, the commits since the node's claim moment (the record's own timestamps, three
-   fallbacks). Every git answer that cannot be read simply contributes nothing: a close outside a
-   repository, or without readable facts, inserts nothing;
+3. the changed files, from the one tree that is this node's own: its worktree when one stands (the
+   fork mode's checkout, `.superworker/worktrees/<short>`) -- the uncommitted changes, the freshly
+   created unstaged files (`ls-files --others`), and the committed ones (the branch's commits since
+   the merge-base with the root's branch, so a worker that committed inside the worktree before the
+   close is not invisible). When the node's own worktree is gone over a repository, this tree reads
+   the project root the way it always did: this tree's own close gate has the merge-back finished
+   before the settle, so the root is where the node's work now sits, and the committed reading stays
+   bounded by the claim moment (three record fallbacks). With no repository under the root (a
+   project that works straight in it), the files whose mtime falls at or after the node's claim
+   moment -- no history to ask, no second tree to compare against. Every git answer that cannot be
+   read simply contributes nothing: a close without readable facts inserts nothing;
 4. the filter: binary files, build/dependency directories, lockfiles and pure data / document
    suffixes are out; the survivors are counted, and only those at the line cross;
 5. the pick: at most `max_per_close` files (one by default), the heaviest first.
 
 The knobs `file_split` / `split_line_threshold` are declared in `plugin.json` and ride the whole
 settings chain; the fine-grained values (the exclusion lists, the per-close cap, and the two regrow
-doors a vetoed file must pass to trigger again -- new lines and rise) are read straight from this
-project's `.superworker/config.json` and are deliberately not declared -- they must not appear in
-the settings chain, only in the file. An unreadable value reads as its factory default, never as an
-error: a typo in a hand-edited list must not stop a close.
+doors a vetoed file must pass to trigger again -- new lines and rise) are read out of this project's
+settings document, which the ctx hands over (`ctx.project_settings`) and are deliberately not
+declared -- they must not appear in the settings chain, only in the file. An unreadable value reads
+as its factory default, never as an error: a typo in a hand-edited list must not stop a close.
+
+The line-count line in force is the knob chain's reading, and the declaration's own `default` is
+that chain's last layer -- this file spells no line of its own. A chain that states nothing
+readable (a word where a count belongs, or the knob gone) is the same answer as a chain that states
+nothing: no line, no judgement, the close reads as it did before this plugin was installed.
 
 The git questions run for real (`ctx.capture`), because the changed-file facts live in the working
 tree and nowhere else. Every call is fail-soft: a non-zero exit is an answer, and a close without
 readable facts is the same bytes as a close without this plugin.
 
-The veto memory (`.superworker/file-split/veto.json`) is this plugin's own record: read fail-soft
-(unreadable bytes forget, they never block), written under the project's one ledger lock -- the
-same lock every record writer here takes -- so two parallel closes tending their memories cannot
-erase each other.
+The veto memory (`<record dir>/file-split/veto.json`) is this plugin's own record: read fail-soft
+(unreadable bytes forget, they never block), written under the project's one ledger lock -- the same
+lock every record writer here takes -- so two parallel closes tending their memories cannot erase
+each other. The record directory itself is the ctx's (`ctx.record_dir`): this folder spells no
+`.superworker` of its own.
 """
 
 from __future__ import annotations
 
 import importlib.util
 import json
+import os
 import re
+from datetime import datetime
 from pathlib import Path
 
 # ── the tree's one shared foundation, fetched by path (see `shared/loader.py`) ──
@@ -83,10 +99,6 @@ def _shared(name: str):
 
 #: The dedupe identity: the method name this plugin's nodes carry (their `inserted_by` cell).
 IDENTITY = 'sw-split'
-
-#: The line-count line when nobody states one (the declaration's factory default, spelled here for
-#: the guard rails).
-DEFAULT_THRESHOLD = 1500
 
 #: How many bytes of the head decide binary or not -- the same idea git uses.
 SNIFF_BYTES = 8000
@@ -179,11 +191,13 @@ def _int_of(value, minimum: int):
     return value
 
 
-def fine_values(root: Path) -> dict:
-    """The fine-grained values of one project, read straight from `.superworker/config.json`: the
-    exclusion lists, the per-close cap, the two regrow doors. Only the project layer is read --
-    these cells are not declared knobs, they have no chain, and a value that does not fit its shape
-    reads as the factory default."""
+def fine_values(settings) -> dict:
+    """The fine-grained values of one project, out of the settings document the ctx hands over
+    (`ctx.project_settings`, which reads `.superworker/config.json` in the engine's one spelling and
+    answers `None` for a file that is absent, unreadable or not an object): the exclusion lists, the
+    per-close cap, the two regrow doors. Only the project layer is read -- these cells are not
+    declared knobs, they have no chain, and a value that does not fit its shape reads as the factory
+    default."""
     out = {
         'dirs': list(DEFAULT_EXCLUDE_DIRS),
         'exts': list(DEFAULT_EXCLUDE_EXTS),
@@ -191,11 +205,8 @@ def fine_values(root: Path) -> dict:
         'regrow_lines': DEFAULT_REGROW_LINES,
         'regrow_ratio': DEFAULT_REGROW_RATIO,
     }
-    try:
-        parsed = json.loads((root / '.superworker' / 'config.json').read_text(encoding='utf-8'))
-    except (OSError, ValueError):
-        return out
-    if not isinstance(parsed, dict):
+    parsed = settings if isinstance(settings, dict) else None
+    if parsed is None:
         return out
     dirs = _list_of(parsed.get('split_exclude_dirs'))
     if dirs is not None:
@@ -215,15 +226,18 @@ def fine_values(root: Path) -> dict:
     return out
 
 
-def worktree_of(root: Path, node_id) -> Path:
-    """Where the git questions are asked: this node's own worktree when one stands, the project root
-    otherwise (the fork mode's checkout, `.superworker/worktrees/<short>`)."""
-    short = node_id[:8] if isinstance(node_id, str) and len(node_id) >= 8 else ''
-    if short:
-        worktree = root / '.superworker' / 'worktrees' / short
+def worktree_of(ctx, node_id) -> Path:
+    """Where this close reads its facts: this node's own worktree when one stands, the project root
+    otherwise. The worktree area -- and the short spelling a node's area is named by -- is the
+    record layout's, so its landing comes from the ctx (`ctx.worktree_dir`, which cuts the id itself
+    and answers `None` when no id is in hand): this folder slices no id and spells no record-internal
+    directory of the engine's."""
+    named = ctx.worktree_dir(node_id) if isinstance(node_id, str) else None
+    if named is not None:
+        worktree = Path(named)
         if worktree.is_dir():
             return worktree
-    return root
+    return ctx.project
 
 
 # ── the changed-file facts, fail-soft ────────────────────────────────────────
@@ -240,51 +254,106 @@ def git_lines(ctx, cwd, args) -> list:
             for line in (out or '').splitlines() if line.strip()]
 
 
-def changed_files(ctx, root: Path, node_id, since) -> list:
-    """The files this close's node actually changed, as far as git can answer deterministically: the
-    uncommitted changes of the tree, the new files the worker created without staging them
-    (`ls-files --others` answers those -- a fresh text source nobody `git add`ed is still a file the
-    node grew), plus -- in a fork worktree -- the commits the branch carries since its merge-base
-    with the root's branch, and -- worked directly in the root -- the commits made since the node's
-    claim moment (`since`, the record's own timestamp: the commits a worker landed on this branch
-    before the close are this node's work, and uncommitted alone would hide them). Any question
-    that cannot be answered contributes nothing; a tree with no readable facts at all answers an
-    empty list."""
-    worktree = worktree_of(root, node_id)
+def is_repository(root: Path, ctx) -> bool:
+    """Whether git answers for this tree at all: True for a repository's work tree, False for a
+    project with no repository under the root."""
+    return git_lines(ctx, root, ['rev-parse', '--is-inside-work-tree'])[:1] == ['true']
+
+
+def touched_since(root: Path, since, dirs) -> list:
+    """The files written at or after the claim moment, by the working tree's own clock: a project
+    with no repository has no history to ask and no second tree to compare against, and the root is
+    the one tree its nodes write, so a file's mtime is the fact that stays the node's own.
+    Directories are pruned by the same exclusion cells the filter uses; the suffixes, the binary
+    sniff, the line count and the veto door are the same chain as ever. A claim moment that cannot
+    be read answers no facts."""
+    floor = _epoch_of(since)
+    if floor is None:
+        return []
+    out = []
+    for dirpath, dirnames, filenames in os.walk(root):
+        dirnames[:] = sorted(name for name in dirnames if name not in dirs)
+        rel_base = os.path.relpath(dirpath, root).replace(os.sep, '/')
+        for name in sorted(filenames):
+            path = name if rel_base == '.' else f'{rel_base}/{name}'
+            try:
+                if os.stat(os.path.join(dirpath, name)).st_mtime >= floor:
+                    out.append(path)
+            except OSError:
+                # a file that vanished between the listing and the stat is not a candidate
+                pass
+    return out
+
+
+def _epoch_of(since):
+    """One record timestamp as a point on the clock, or `None`: the record shapes are UTC with a
+    literal `Z` (`tools/shared/clock.py`), and a value that does not read names no moment."""
+    if not isinstance(since, str) or not since:
+        return None
+    text = since[:-1] + '+00:00' if since.endswith('Z') else since
+    try:
+        return datetime.fromisoformat(text).timestamp()
+    except ValueError:
+        return None
+
+
+def changed_files(ctx, root: Path, node_id, since, dirs) -> list:
+    """The files this close's node actually changed, from the one tree that is its own -- and where
+    that tree has to be asked for:
+
+    - **its worktree still stands**: the uncommitted changes, the new files the worker created
+      without staging them (`ls-files --others` answers those -- a fresh text source nobody
+      `git add`ed is still a file the node grew), and the commits the branch carries since its
+      merge-base with the root's branch (a worker that committed before the close is not invisible);
+    - **no worktree over a repository**: this tree's own close gate has the merge-back finished
+      before the settle, so the root is where the node's work now sits -- the same three answers,
+      asked of the root, the committed reading bounded by the claim moment (`since`), which is where
+      a parallel line's landed commits stop being this close's;
+    - **no repository under the root** (a project that works straight in it): the files written at
+      or after the node's claim moment (`touched_since` -- see there for why the clock is the fact).
+
+    Any question that cannot be answered contributes nothing; a tree with no readable facts at all
+    answers an empty list."""
+    worktree = worktree_of(ctx, node_id)
+    if worktree == root and not is_repository(root, ctx):
+        return touched_since(root, since, dirs)
     out = set(git_lines(ctx, worktree, ['diff', '--name-only', 'HEAD']))
     for file in git_lines(ctx, worktree, ['ls-files', '--others', '--exclude-standard']):
         out.add(file)
-    if worktree != root:
-        main_branch = git_lines(ctx, root, ['rev-parse', '--abbrev-ref', 'HEAD'])
-        branch = main_branch[0] if main_branch else ''
-        if branch and branch != 'HEAD':
-            base = git_lines(ctx, worktree, ['merge-base', 'HEAD', branch])
+    if worktree == root:
+        if isinstance(since, str) and since:
+            base = git_lines(ctx, root, ['rev-list', '-n', '1', '--before', since, 'HEAD'])
             if base and base[0]:
-                for file in git_lines(ctx, worktree, ['diff', '--name-only', base[0], 'HEAD']):
+                for file in git_lines(ctx, root, ['diff', '--name-only', base[0], 'HEAD']):
                     out.add(file)
-    elif isinstance(since, str) and since:
-        base = git_lines(ctx, root, ['rev-list', '-n', '1', '--before', since, 'HEAD'])
+        return sorted(out)
+    main_branch = git_lines(ctx, root, ['rev-parse', '--abbrev-ref', 'HEAD'])
+    branch = main_branch[0] if main_branch else ''
+    if branch and branch != 'HEAD':
+        base = git_lines(ctx, worktree, ['merge-base', 'HEAD', branch])
         if base and base[0]:
-            for file in git_lines(ctx, root, ['diff', '--name-only', base[0], 'HEAD']):
+            for file in git_lines(ctx, worktree, ['diff', '--name-only', base[0], 'HEAD']):
                 out.add(file)
     return sorted(out)
 
 
 # ── the veto memory: this plugin's own record ────────────────────────────────
-# One record, one owner: the memory lives at `.superworker/file-split/veto.json`, and the table maps
+# One record, one owner: the memory lives at `<record dir>/file-split/veto.json`, and the table maps
 # a project-relative path to the line snapshot taken when its sw-split node closed not delivered
-# (or delivered whole, through the veto exit).
+# (or delivered whole, through the veto exit). The record directory is the ctx's
+# (`ctx.record_dir`); the lock is the project's one ledger lock -- the documented lock shape of this
+# tree, where a plugin record's writer and the core's writer hold the same lock.
 
-def veto_path(root: Path) -> Path:
-    return root / '.superworker' / 'file-split' / 'veto.json'
+def veto_path(ledger: Path) -> Path:
+    return ledger / 'file-split' / 'veto.json'
 
 
-def read_vetos(root: Path) -> dict:
+def read_vetos(ledger: Path) -> dict:
     """The memory, as it stands: absent file or unreadable bytes mean an empty memory -- a typo'd or
     corrupt record forgets, it never blocks. Each entry answers its numeric `lines` snapshot plus
     its origin cells (`at`, `node`) when those are well-formed."""
     try:
-        data = json.loads(veto_path(root).read_text(encoding='utf-8'))
+        data = json.loads(veto_path(ledger).read_text(encoding='utf-8'))
     except (OSError, ValueError):
         return {}
     table = data.get('vetoed') if isinstance(data, dict) else None
@@ -306,14 +375,13 @@ def read_vetos(root: Path) -> dict:
     return out
 
 
-def write_vetos(root: Path, upsert, remove) -> None:
+def write_vetos(ledger: Path, upsert, remove) -> None:
     """Upsert one file's snapshot and drop another's (the two things a close does to the memory),
     under the project's ledger lock -- the same one every record writer here holds, so a close on
     one line cannot erase the entry a close on another just wrote."""
     ledgerlock = _shared('ledgerlock')
-    ledger = root / '.superworker'
     with ledgerlock.ledger_lock(ledger):
-        held = read_vetos(root)
+        held = read_vetos(ledger)
         if upsert is not None:
             held[upsert['file']] = {'lines': upsert['lines'],
                                     'at': _shared('clock').now_seconds(),
@@ -322,7 +390,7 @@ def write_vetos(root: Path, upsert, remove) -> None:
             held.pop(remove, None)
         clean = {file: {'lines': cell['lines'], 'at': cell.get('at'), 'node': cell.get('node')}
                  for file, cell in sorted(held.items())}
-        _shared('jsonio').atomic_write_json(veto_path(root), {'version': 1, 'vetoed': clean},
+        _shared('jsonio').atomic_write_json(veto_path(ledger), {'version': 1, 'vetoed': clean},
                                             sort_keys=True)
 
 
@@ -401,9 +469,10 @@ def _claim_anchor_of(cycle, node_id, node):
     carries the claim moment forward (`started_at` is the claim's `since`) -- at gate time the claim
     itself is already laid down, so the path is where the moment lives. A node the line has not
     walked yet (a rehearsal, a gate asked before the settle) reads the claim, then the node's
-    creation moment. This is the anchor the root-committed changes are asked against -- without a
-    fork worktree, the commits a worker landed before the close are found by asking what HEAD looked
-    like when this node began."""
+    creation moment. It is the floor the working tree's own clock is read against when the project
+    has no repository to ask (see `changed_files`), and the bound the root's committed reading stops
+    at when the node's own worktree is gone: bytes written before the node began are not this
+    node's work."""
     record = cycle if isinstance(cycle, dict) else {}
     path = record.get('path') if isinstance(record.get('path'), list) else []
     for step in reversed(path):
@@ -453,19 +522,23 @@ def offer(ctx):
             return None
         # The ticket is the discriminator (the graph mark lands in apply, after this seam): a
         # finished evaluation reports `completed` through either of its two exits, and the bytes
-        # tell them apart; a failed attempt snapshot; `stopped` / no verdict touches nothing.
+        # tell them apart; a failed attempt snapshot; `stopped` / no verdict touches nothing. The
+        # chain stating no readable line is the no-line answer: the memory is tended only when the
+        # close can judge against one.
         verdict = verdict_of(ctx.sig)
         if verdict == 'completed':
             threshold = _effective_threshold(ctx)
-            lines = _count_project_file(worktree_of(root, node_id), file)
+            if threshold is None:
+                return None
+            lines = _count_project_file(worktree_of(ctx, node_id), file)
             if lines is not None and lines >= threshold:
-                write_vetos(root, {'file': file, 'lines': lines, 'node': node_id}, None)
+                write_vetos(ctx.record_dir(), {'file': file, 'lines': lines, 'node': node_id}, None)
             else:
-                write_vetos(root, None, file)
+                write_vetos(ctx.record_dir(), None, file)
         elif verdict == 'failed':
-            lines = _count_project_file(worktree_of(root, node_id), file)
+            lines = _count_project_file(worktree_of(ctx, node_id), file)
             if lines is not None:
-                write_vetos(root, {'file': file, 'lines': lines, 'node': node_id}, None)
+                write_vetos(ctx.record_dir(), {'file': file, 'lines': lines, 'node': node_id}, None)
         return None
 
     # One live split evaluation per cycle: while this cycle colors in an open sw-split node, the
@@ -477,11 +550,16 @@ def offer(ctx):
         return None
 
     threshold = _effective_threshold(ctx)
-    fine = fine_values(root)
-    memory = read_vetos(root)
+    if threshold is None:
+        # The chain states no readable line (and its declaration default is the chain's last
+        # layer): no line, no judgement, the close reads as it did before this plugin was installed.
+        return None
+    fine = fine_values(ctx.project_settings())
+    memory = read_vetos(ctx.record_dir())
 
-    tree = worktree_of(root, node_id)
-    changed = changed_files(ctx, root, node_id, _claim_anchor_of(ctx.cycle, node_id, closed))
+    tree = worktree_of(ctx, node_id)
+    changed = changed_files(ctx, root, node_id,
+                            _claim_anchor_of(ctx.cycle, node_id, closed), fine['dirs'])
     if not changed:
         return None
     picked = pick_candidates(changed, {
@@ -522,13 +600,19 @@ offer_preview = offer
 
 
 def _effective_threshold(ctx):
-    """The line-count line in force, as the knob chain states it: an unreadable value reads as the
-    factory line."""
+    """The line-count line in force, as the knob chain states it, or `None` when no readable line
+    stands anywhere on the chain.
+
+    The declaration's own `default` is the last layer of that chain, so a project that states
+    nothing still reads the factory line here -- this file spells no line of its own. A chain that
+    states something unreadable (a word where a count belongs) is the same answer as a chain that
+    states nothing: no line, no judgement, the close reads as it did before this plugin was
+    installed."""
     knob_threshold = ctx.knob('split_line_threshold')
     if isinstance(knob_threshold, int) and not isinstance(knob_threshold, bool) \
             and knob_threshold >= 1:
         return knob_threshold
-    return DEFAULT_THRESHOLD
+    return None
 
 
 def _read_text(path):

@@ -450,7 +450,8 @@ def main(argv=None) -> None:
                                     help='Every knob\'s effective value, and the layer it came from')
     p_cfg_list.add_argument('--project', default=None, help='Project root (default: current directory)')
     p_cfg_list.add_argument('--cycle', default=None,
-                            help='Read this line\'s layer too (a cycle id): what that line sees')
+                            help='Read this line\'s layer too (a cycle id): what that line sees, '
+                                 'its own policies included')
     p_cfg_list.add_argument('--node', default=None,
                             help='Read this node\'s layer too (a node id): what that node\'s run '
                                  'sees')

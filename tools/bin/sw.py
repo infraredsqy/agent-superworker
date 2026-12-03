@@ -622,7 +622,7 @@ def cmd_doctor(fix: bool = False) -> int:
                     print(f'  ✓ {gap} -- filled in')
 
     done = not problems and (not gaps or fix)
-    print('every health check passed.' if done else f'{problems + len(gaps)} item(s) left to do.')
+    print('every health check passed.' if done else f'{problems + len(gaps)} check(s) still red.')
     return 0 if done else 1
 
 

@@ -433,13 +433,13 @@ class TestTheRegistry(PluginBase):
     def test_the_cells_and_kinds_are_the_ones_the_core_knows(self):
         """The vocabulary is closed, and every installed declaration sits in a cell it serves.
 
-        Four knob kinds, three timings, two actions, and the two-axis table with exactly three
+        Five knob kinds, three timings, two actions, and the two-axis table with exactly three
         served cells (insert at close or at the drain, block at dispatch). A declaration naming
         anything else is a `validate()` problem (the case below drives that), and the shipped folder
         must be inside the table or the core would be accepting a plugin it never asks.
         """
         registry = pipeline.registry()
-        self.assertEqual({'number', 'integer', 'word', 'switch'}, set(registry.KINDS))
+        self.assertEqual({'number', 'integer', 'count', 'word', 'switch'}, set(registry.KINDS))
         self.assertEqual(('close', 'cycle_drain', 'dispatch'), registry.TIMINGS)
         self.assertEqual(('insert', 'block'), registry.ACTIONS)
         self.assertEqual({('close', 'insert'), ('cycle_drain', 'insert'), ('dispatch', 'block')},

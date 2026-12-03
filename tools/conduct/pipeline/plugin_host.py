@@ -1,7 +1,7 @@
 """The generic plugin host: a folder's declaration, asked at one of the three timings.
 
 A plugin is a folder under `plugins/` with two files in it: a declaration (`plugin.json`) and an
-implementation (`impl.py`). The core knows the **kinds** only -- four knob kinds, three timings
+implementation (`impl.py`). The core knows the **kinds** only -- five knob kinds, three timings
 (`close` / `cycle_drain` / `dispatch`), two actions (`insert` / `block`), and the line kinds a
 declaration's `applies_to` may name -- and every name comes from a declaration, merged and
 de-duplicated by the registry (`plugin_registry.py`, loaded here by path); the method a metric
@@ -40,15 +40,25 @@ plugin.
 the node, the ticket and the graph the caller already read -- never a path to the ledger and never
 `load_dag`, so a plugin cannot read the project behind the pipeline's back. The doors it is given are
 the ones a judgement needs: a knob's effective value (`knob`), a number one of its declared readings
-answers (`reading`: the ticket's, or the one a source it claimed computes for it), the still-open
+answers (`reading`: the ticket's, or the one a source it claimed computes for it -- a key a
+declaration names but nobody serves reads `None`, the claim `sw doctor` reports), the still-open
 nodes one identity inserted (`nodes_inserted_by`, the dedupe judgement over the node record's
 `inserted_by` cell), and the two ways to a child process (`capture` / `run`).
 `spec_path` is the sixth, and it is the tree's own layout (which only `nodes.py` spells), handed over
 so a plugin's generated text can name where it will land.
+
+Beside those stand the record-tree doors (`record_dir`, `project_settings`, `worktree_dir`,
+`read_cycles`, `host_capability`, `read_route_session`, `declaration`): the layouts this tree owns --
+where a plugin's own record hangs, where the settings file stands, where a parallel worktree and the
+two machine-local files a review's fork grounds live -- and the reading of the plugin's own
+declaration. Each is the engine's spelling, handed over so a plugin folder never spells
+`.superworker` itself nor carries a second reader with its own tolerance: the same byte-format and
+fall-back every door here gets.
 """
 
 from __future__ import annotations
 
+import json
 import sys
 from pathlib import Path
 
@@ -160,6 +170,23 @@ def _from_note(sig, key: str):
     return _number(reading.get(key))
 
 
+def _read_json_soft(path: Path):
+    """One JSON file read tolerantly: the parsed value, or `None` when it is not there or does not
+    read. The tolerance of the machine-local files and the hand-edited settings -- an absence or a
+    typo is "nothing stated here", never a stopped close."""
+    try:
+        return json.loads(path.read_text(encoding='utf-8'))
+    except (OSError, ValueError):
+        return None
+
+
+#: The declarations already read, by implementation folder: a plugin's declaration is a static fact
+#: of its folder, so a parsed one is kept for the process. A `None` reading leaves no entry -- the
+#: next ask really reads the file again, which is what "a declaration repaired between two calls is
+#: seen on the next one" means. Shared by every context; it holds nothing of a round.
+_DECLARATIONS: dict[str, dict | None] = {}
+
+
 class Context:
     """Everything a plugin is handed at one timing: the state, and the few doors to it.
 
@@ -184,11 +211,13 @@ class Context:
         # bytes a real timing lands belong to the real timing -- and the door asked is the preview
         # face beside the real one (`DOORS`).
         self.preview = bool(preview)
-        # `reading`'s two memories: which declaration cell stands behind a key, and the number a
-        # source's own function answered this pass -- so a plugin that asks twice is computed once.
+        # `reading`'s memories: which declaration cell stands behind a key, the number a source's
+        # own function answered this pass -- so a plugin that asks twice is computed once -- and the
+        # raw side of the same scan (the keys some declaration names, served or not).
         self._cells: dict = {}
         self._numbers: dict = {}
         self._computing: set = set()
+        self._declared_keys: set | None = None
 
     def knob(self, name: str):
         """One knob's effective value, from the whole chain (node -> line -> project -> global ->
@@ -204,20 +233,29 @@ class Context:
         the note may carry all the same -- is the number the worker wrote under
         `outputs.reading.<key>`. A reading drawn on a source its own declaration claims is the number
         that source computes: the declaration names the implementation function (`by`), this calls it
-        with this context, and the answer is handed on untouched. The core reads neither number's
-        meaning -- a number is a number and nothing else: a bool is a decision, not a measurement, and
-        a string is not parsed, because guessing a number out of a tool's prose is how a threshold
-        fires on the wrong evidence.
+        with this context, and the answer is handed on untouched. A key a declaration names but whose
+        source nobody serves reads `None`: the claim is the doctor's sentence, and a judgement does
+        not get a number the registry has taken off the table. The core reads neither number's
+        meaning -- a number is a number and nothing else: a bool is a decision, not a measurement,
+        and a string is not parsed, because guessing a number out of a tool's prose is how a
+        threshold fires on the wrong evidence.
         """
         if not key:
             return None
         cell = self._cell(key)
-        if cell is None or cell.get('source') == 'ticket':
+        if cell is None:
+            # The ticket's own number is the answer for a key no declaration names at all: the
+            # caller is asking for the number the ticket carried under that name. A key some
+            # declaration names is on the raw side of the same scan -- and if the merged table took
+            # it off, its source is unserved and the answer is nothing.
+            return None if self._declared(key) else _from_note(self.sig, key)
+        if cell.get('source') == 'ticket':
             return _from_note(self.sig, key)
         return self._computed(key, cell)
 
     def _cell(self, key: str):
-        """The declaration cell behind one reading key, or `None` (undeclared, or no registry)."""
+        """The declaration cell behind one reading key, or `None` (undeclared, unserved, or no
+        registry)."""
         if key in self._cells:
             return self._cells[key]
         found = _registry_or_none()
@@ -229,6 +267,19 @@ class Context:
                 warn('<registry>', 'could not be read', e)
         self._cells[key] = cell
         return cell
+
+    def _declared(self, key: str) -> bool:
+        """Whether some installed declaration names this reading key, served or not."""
+        if self._declared_keys is None:
+            keys = set()
+            found = _registry_or_none()
+            if found is not None:
+                try:
+                    keys = set(found.declared_reading_keys())
+                except Exception as e:           # noqa: BLE001 -- a broken registry is not fatal
+                    warn('<registry>', 'could not be read', e)
+            self._declared_keys = keys
+        return key in self._declared_keys
 
     def _computed(self, key: str, cell: dict):
         """The number the source's own implementation computes, or `None` (one `WARNING:` at most).
@@ -296,6 +347,82 @@ class Context:
     def spec_path(self, node_id: str) -> str:
         """Where a node's own text lands -- this tree's layout, which only `nodes.py` spells."""
         return node_spec_path(self.project, node_id)
+
+    # ── the record-tree doors ────────────────────────────────────────────────
+    # The layouts this tree owns, and the readings of the two machine-local files a plugin's own
+    # judgement stands on. Each spelling lives in one place (the store's doors, `nodes.py`, the
+    # registry's declaration name), and the tolerance each reading carries is decided HERE, once --
+    # a plugin folder never spells `.superworker` itself, and never carries a second reader of a
+    # file the engine already knows how to read.
+
+    def record_dir(self) -> Path:
+        """This project's record directory (`<project>/.superworker/`): where a plugin's own record
+        hangs, and the lock beside it stays the plugin's own to name."""
+        return store.ledger_dir(self.project)
+
+    def project_settings(self) -> dict | None:
+        """One project's settings file as it stands (`.superworker/config.json`), or `None` when it
+        is absent, unreadable or not an object.
+
+        The file is hand-edited, so a typo in it must not stop a close -- that tolerance is decided
+        here, once, instead of in every plugin that reads its own fine-grained cells out of it.
+        """
+        return _read_json_soft(store.project_config_path(self.project))
+
+    def worktree_dir(self, node_id: str | None) -> str | None:
+        """One node's parallel worktree checkout (`<record>/worktrees/<short id>`, the layout
+        `state/fork.py` owns), or `None` when no id is in hand: no id names no area. The short
+        spelling is cut here (`fork.node_short_id` is the one width) -- a plugin hands the id as it
+        has it and never slices one."""
+        found = store.worktree_dir(self.project, node_id)
+        return str(found) if found is not None else None
+
+    def read_cycles(self) -> list:
+        """The line records of this project, each `holding` normalized to the canonical
+        `[{id, since}]` shape: the one reading of `state.json` a plugin judges lines from."""
+        return store.read_cycles(self.project)
+
+    def host_capability(self) -> dict:
+        """What this machine's host states it can do for a dispatch (`<record>/meta/host.json`):
+        `{'path': ..., 'fork': bool}`. Absent, unreadable, or any statement other than `fork: true`
+        answers `fork: false` -- an absence, never a refusal."""
+        path = store.host_capability_path(self.project)
+        stated = _read_json_soft(path)
+        stated = stated if isinstance(stated, dict) else {}
+        return {'path': path.as_posix(), 'fork': stated.get('fork') is True}
+
+    def read_route_session(self, cycle_id: str) -> dict:
+        """One line's route-session anchor (`<record>/meta/routes/<line>.json`): `{'path': ...,
+        'session': ...}`. A line this machine never routed, an absent file, and one that says
+        nothing usable all read `session: None`."""
+        path = store.route_session_path(self.project, cycle_id)
+        anchor = _read_json_soft(path)
+        anchor = anchor if isinstance(anchor, dict) else {}
+        session = anchor.get('session')
+        session = session if isinstance(session, str) and session else None
+        return {'path': path.as_posix(), 'session': session}
+
+    def declaration(self, impl_path: str) -> dict | None:
+        """The declaration beside the implementation file this path names (`plugin.json`, the name
+        the registry owns): the parsed object, read once per process, or `None` when it is absent,
+        unreadable or not an object.
+
+        The caller hands its own implementation file (`__file__`), never a path it spelled: where a
+        plugin's declaration is and what shape it must have is the engine's reading, so the folders
+        that need their own declared names do not each carry a reader. A reading that came back
+        `None` leaves nothing cached -- the folder is re-scanned every round, so a declaration
+        installed or repaired between two calls is seen on the next one; a parsed one is kept, the
+        file being a static fact of its folder.
+        """
+        folder = Path(impl_path).resolve().parent
+        mark = str(folder)
+        if mark in _DECLARATIONS:
+            return _DECLARATIONS[mark]
+        decl = _read_json_soft(folder / registry().DECLARATION)
+        decl = decl if isinstance(decl, dict) else None
+        if decl is not None:
+            _DECLARATIONS[mark] = decl
+        return decl
 
 
 # ── the two questions ───────────────────────────────────────────────────────
@@ -513,7 +640,7 @@ def plan_path_handover(project):
     doors = []
     for plugin in found.load_all():
         try:
-            usable = found._usable(plugin)
+            usable = found.usable(plugin)
         except Exception:                        # noqa: BLE001 -- a broken registry read is not fatal
             usable = False
         if not usable:

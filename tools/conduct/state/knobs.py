@@ -1,8 +1,9 @@
 """The knobs: one name, one chain, and where an effective value came from.
 
-A **knob** is one named setting this tree reads. There are four kinds and no others: `number` (a
-decimal), `integer` (a positive whole number), `word` (one of a small vocabulary, when the knob names
-one), and `switch` (`on` / `off`). Which knobs exist is two tables merged: `BUILTIN` below -- the
+A **knob** is one named setting this tree reads. There are five kinds and no others: `number` (a
+decimal), `integer` (a positive whole number), `count` (a whole number 0 and up, or the one word
+`unlimited` for "no bound at all"), `word` (one of a small vocabulary, when the knob names one), and
+`switch` (`on` / `off`). Which knobs exist is two tables merged: `BUILTIN` below -- the
 settings the core itself needs -- and whatever the installed plugins declare, which `specs` takes
 from `pipeline/plugin_registry.py` and merges in. No plugin's name appears in this file: a
 plugin's knobs arrive as data, and the merge is what makes one name reachable from every door
@@ -202,6 +203,11 @@ def parse(kind: str, value, values=None):
     Read side and write side both come through here (a JSON value off disk, a string off the command
     line), so a kind's boundary is written down once. A boolean is never a number: it is the JSON
     spelling of a decision, and reading `true` as 1 has bitten this tree before.
+
+    `count` is the one kind that takes 0, and a spelled-out one: a written 0 means "this many, and
+    that is none" -- a value in force, never the alias of an absence -- and the exact word
+    `unlimited` states a bound that is not there at all, while `unset` (the key off the layer)
+    remains the way a layer says nothing and falls through. The three never alias one another.
     """
     if kind == 'integer':
         if isinstance(value, bool):
@@ -212,6 +218,18 @@ def parse(kind: str, value, values=None):
             except ValueError:
                 return None
         return value if isinstance(value, int) and value >= 1 else None
+    if kind == 'count':
+        if isinstance(value, str):
+            text = value.strip()
+            if text == 'unlimited':
+                return 'unlimited'
+            try:
+                value = int(text)
+            except ValueError:
+                return None
+        if isinstance(value, bool):
+            return None
+        return value if isinstance(value, int) and value >= 0 else None
     if kind == 'number':
         if isinstance(value, bool):
             return None

@@ -135,7 +135,10 @@ def _parse_for_write(key: str, spec: dict, value: str):
     `set` stores a value, so `off` is refused for every kind that has no `off` in its vocabulary --
     `unset` is the move that drops an entry, and the two must not be spelled the same way. `number`
     and `integer` take a positive value only: both are "the last acceptable reading" shaped, and a
-    line of 0 would judge every reading as over it.
+    line of 0 would judge every reading as over it. `count` is the one kind that takes 0 -- a written
+    0 is "this many, and that is none", a value in force, not an absence -- and `unlimited` is its
+    word for "no bound at all"; dropping the entry is `unset`'s job, so none of the three is another
+    one's alias.
     """
     kind = spec['kind']
     parsed = knobs.parse(kind, value, spec.get('values'))
@@ -146,6 +149,9 @@ def _parse_for_write(key: str, spec: dict, value: str):
             print(f'Error: {key} wants a positive number, but read {value!r}', file=sys.stderr)
         elif kind == 'integer':
             print(f'Error: {key} wants a positive integer, but read {value!r}', file=sys.stderr)
+        elif kind == 'count':
+            print(f'Error: {key} wants a count (a whole number 0 or up, or unlimited), but read '
+                  f'{value!r}', file=sys.stderr)
         elif kind == 'switch':
             print(f'Error: {key} wants on or off, but read {value!r}', file=sys.stderr)
         elif spec.get('values'):

@@ -41,7 +41,9 @@ What this suite is organised around
   8. the extension point: a plugin is a folder -- `TestTheRegistry` (what a declaration merges and
      what a broken one costs), `TestTheDeletedPluginFolder` (the pipeline with none installed),
      `TestTheDispatchGate` and `TestTheDrainTiming` (the two timings it acts at), and
-     `TestTheInsertionActionShape` (the one shape every insertion rides)
+     `TestTheInsertionActionShape` (the one shape every insertion rides); `TestTheCountKind`,
+     `TestTheRecommendedCell` and `TestTheRecordTreeDoors` (the declaration's widened face: the
+     count kind, the recommended cell, and the record-tree doors on the plugin context)
 """
 
 from __future__ import annotations
@@ -88,6 +90,7 @@ from cases_config import *        # noqa: F401,F403
 from cases_knobs import *         # noqa: F401,F403
 from cases_plugin import *       # noqa: F401,F403
 from cases_plugin_kinds import *  # noqa: F401,F403
+from cases_plugin_count import *  # noqa: F401,F403
 from cases_checks import *        # noqa: F401,F403
 from cases_guards import *        # noqa: F401,F403
 from cases_session import *       # noqa: F401,F403

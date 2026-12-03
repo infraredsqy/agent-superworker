@@ -110,6 +110,12 @@
 
 插件的声明（`plugin.json`）是同一层上的一份记录，两边同判的是它的**形状基线**：
 
+- **旋钮格的种类是闭集，五种收一**：`number` / `integer` / `count` / `word` / `switch`。`count`
+  收非负整数或唯一的词 `unlimited`——写下的 0 按生效值读（「0 个，即不触发」），`unset` 才是把键
+  从层上拿掉、回退更宽一层或缺省，0、`unlimited`、`unset` 三者互不作别名。
+- **旋钮格可带 `recommended` 写推荐值**：展示元数据，读数面把它带到人面前，引擎自己从不把它当
+  生效值读；写了就得是这个种类收的值，坏值算声明问题（点名是哪个插件哪一格），整份声明先退到
+  场外。
 - **时机与动作是一个格子，只有三格合法**：时机 `close` / `cycle_drain` / `dispatch` 配动作
   `insert` / `block`，收得了的组合是 `close+insert`、`cycle_drain+insert`、`dispatch+block`；
   写别的格子，运行时跳过这一格，体检点名。

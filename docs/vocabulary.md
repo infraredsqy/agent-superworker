@@ -134,7 +134,7 @@
 | 实现 | implementation | 插件文件夹里的代码：时机到了被叫一次 |
 | 技能 | skill | 方法名点到的那份 `SKILL.md`；绑插件的技能住在插件的 `skills/<语言>/<方法名>/` 里，随它装、卸 |
 | 旋钮 | knob | 一个设置的名字 |
-| 旋钮的种类 | the knob's kind | 数值 / 整数 / 词 / 开关（`number` / `integer` / `word` / `switch`） |
+| 旋钮的种类 | the knob's kind | 数值 / 整数 / 计数 / 词 / 开关（`number` / `integer` / `count` / `word` / `switch`） |
 | 时机 | timing | 收尾 / 抽干 / 派发（`close` / `cycle_drain` / `dispatch`） |
 | 动作 | action | 插入 / 拦下（`insert` / `block`） |
 | 度量 | metric | 一条债：一个读数、一条线、一个方法名 |

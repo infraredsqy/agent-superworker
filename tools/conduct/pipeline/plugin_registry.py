@@ -12,7 +12,7 @@ a skill, the skill itself under `skills/<lang>/<method>/`. The names the outside
 writes down to name one of its debts, and the words `sw` routes to it, live in that declaration, never
 here.
 
-This module is the core's whole knowledge of plugins: the four knob kinds, the three timings, the
+This module is the core's whole knowledge of plugins: the five knob kinds, the three timings, the
 two actions, the shape of a declared command, the one reading source the core serves itself plus the
 ones a declaration claims for its own, and the rules a declaration has to satisfy. No installed
 plugin's name appears here: names arrive from the declarations and are merged here for every reader
@@ -50,9 +50,13 @@ import sys
 import tempfile
 from pathlib import Path
 
-#: The knob kinds the core knows. A plugin's declaration may only use these -- a fifth kind is a
-#: change to the core, discussed on its own, never smuggled in with a plugin.
-KINDS = ('number', 'integer', 'word', 'switch')
+#: The knob kinds the core knows. A plugin's declaration may only use these -- a sixth kind is a
+#: change to the core, discussed on its own, never smuggled in with a plugin. `count` is the grammar
+#: of a ceiling a plugin can lift: a whole number 0 and up (a written 0 is "this many, and that is
+#: none" -- a value in force, never the alias of an absence) or the exact word `unlimited` (a bound
+#: that is not there at all); `unset` -- the key off the layer -- stays the way a layer says nothing,
+#: so the three are different answers and never alias one another.
+KINDS = ('number', 'integer', 'count', 'word', 'switch')
 
 #: When a plugin may act: closing a node out, draining a finished subgraph, and dispatching (opening
 #: the session). Two axes: inserting a node is possible at a close and at a drain, blocking a gate
@@ -282,6 +286,51 @@ def _one_word(value) -> bool:
             and not value.startswith('-'))
 
 
+def _parse_a_value(kind, value, values=None):
+    """Whether one stated value is one its kind takes: the kind gate, restated.
+
+    The one source of this judgement is `state/knobs.py`'s `parse` -- the write side and every layer
+    reading come through it -- and this file restates it because it is loaded by path from two
+    packages and imports neither (the same restatement `LAYERS` and `CYCLE_KINDS` carry). A
+    declaration's own cells (`default`, `recommended`) are judged against it: the doctor is where a
+    stated value the knob would refuse is named. Same judgements, one vocabulary:
+    `number` positive, `integer` a whole number 1 and up, `count` a whole number 0 and up or the one
+    word `unlimited`, `word` one of its declared words, `switch` on / off.
+    """
+    if isinstance(value, bool) or value is None:
+        return None
+    if kind == 'number':
+        if isinstance(value, str):
+            try:
+                value = float(value.strip())
+            except ValueError:
+                return None
+        return value if isinstance(value, (int, float)) and value > 0 else None
+    if kind == 'integer':
+        if isinstance(value, str):
+            try:
+                value = int(value.strip())
+            except ValueError:
+                return None
+        return value if isinstance(value, int) and value >= 1 else None
+    if kind == 'count':
+        if value == 'unlimited':
+            return value
+        if isinstance(value, str):
+            try:
+                value = int(value.strip())
+            except ValueError:
+                return None
+        return value if isinstance(value, int) and value >= 0 else None
+    if kind == 'word':
+        if not isinstance(value, str):
+            return None
+        return value if values is None or value in values else None
+    if kind == 'switch':
+        return value if value in ('on', 'off') else None
+    return None
+
+
 def _source_cells(decl: dict) -> dict:
     """One declaration's usable source claims: `{name: {by}}`, in declaration order.
 
@@ -405,6 +454,18 @@ def _declaration_problems(plugin: dict) -> list:
                     out.append(f'plugin {name!r}: knob {key!r} names the layer(s) '
                                f'{", ".join(repr(layer) for layer in unknown)}, which are not on the '
                                f'chain ({", ".join(LAYERS)})')
+        # The `recommended` cell: display metadata the listing offers beside the knob, never a value
+        # the engine reads as in force. Optional (`None` reads as absent, like `layers`), but a
+        # stated one has to be a value this knob could take -- the same kind gate a default goes
+        # through -- so no reader is offered a recommendation the knob would refuse. A bad one is a
+        # declaration problem like a bad default.
+        recommended = cell.get('recommended')
+        if recommended is not None and kind in KINDS \
+                and _parse_a_value(kind, recommended, cell.get('values')) is None:
+            out.append(f'plugin {name!r}: knob {key!r} has a recommended that is not a {kind}: '
+                       f'{recommended!r} -- the recommended cell is display metadata, but it still '
+                       f'has to be a value the knob could take; state one of its own kind, or drop '
+                       f'the cell')
 
     for key, cell in readings.items():
         if not isinstance(cell, dict):
@@ -530,7 +591,7 @@ def _problems_of(plugin: dict) -> list:
     """`_declaration_problems`, plus whether the implementation file is there.
 
     This is the doctor's whole reading of one folder (`validate()` asks it) and the runtime's own gate
-    (`_usable`, which the timing doors read): a folder with no code is one the timing doors skip, and
+    (`usable`, which the timing doors read): a folder with no code is one the timing doors skip, and
     the doctor names the missing file. The command face is the one reader that comes through
     `_declaration_problems` instead -- a word is the declaration's, and it stays on the list and on the
     route while the folder's code is missing.
@@ -620,9 +681,10 @@ class _StandIn:
 
     The doors are the core `Context`'s (`plugin_host.Context`), answered the way a project that
     configured its knobs but holds nothing yet would: a declared knob reads the first value its cell
-    allows (a `number` / `integer` as 1, a `word` as its first declared word, a `switch` as `on`), a
-    declared reading the core hands a number for reads 1 -- the ticket's, and one drawn on a source
-    this declaration claims -- the line is in service with the default kind, and the graph is empty.
+    allows (a `number` / `integer` / `count` as 1, a `word` as its first declared word, a `switch` as
+    `on`), a declared reading the core hands a number for reads 1 -- the ticket's, and one drawn on a
+    source this declaration claims -- the line is in service with the default kind, and the graph is
+    empty.
     A reading on a source this declaration neither is served nor claims reads nothing here, exactly
     as the real context would answer it: the stand-in says what the real context would say.
 
@@ -677,7 +739,7 @@ class _StandIn:
 def _cell_value(cell: dict):
     """One declared knob's stand-in value: the first value the cell's kind allows."""
     kind = cell.get('kind')
-    if kind in ('number', 'integer'):
+    if kind in ('number', 'integer', 'count'):
         return 1
     words = cell.get('values')
     if kind == 'word' and isinstance(words, list) and words:
@@ -922,15 +984,19 @@ def verify() -> list:
 # ── what the declarations say, merged for the readers ───────────────────────
 
 def knob_specs() -> dict:
-    """Every knob the installed plugins declare: `{name: {kind, default, values?, layers, summary,
-    plugin}}`.
+    """Every knob the installed plugins declare: `{name: {kind, default, values?, layers, recommended?,
+    summary, plugin}}`.
 
-    Only well-formed cells come out (a kind outside the four kinds is not a knob, and a `layers` cell
+    Only well-formed cells come out (a kind outside the five kinds is not a knob, and a `layers` cell
     that is not a non-empty subset of the chain is dropped: `validate()` says what is wrong with
     both). A name two plugins both claim is reported by `validate()` and the first folder keeps it --
     but whether a plugin may shadow a name the core already owns is answered by the merger, not here:
     this file does not know the built-in table, and copying it here would be a second place for those
     names.
+
+    `recommended` is the declaration's own display metadata, folded in only when the kind gate takes
+    the value it states: a recommendation the knob could not take is `validate()`'s sentence, and a
+    cell carrying one reads as unstated here, so no reader is offered it.
     """
     out = {}
     for plugin in load_all():
@@ -952,6 +1018,10 @@ def knob_specs() -> dict:
             declared_layers = _layer_cell(cell.get('layers'))
             if declared_layers is not None:
                 spec['layers'] = declared_layers
+            recommended = cell.get('recommended')
+            if recommended is not None and _parse_a_value(cell['kind'], recommended,
+                                                          spec.get('values')) is not None:
+                spec['recommended'] = recommended
             out.setdefault(key, spec)
     return out
 
@@ -998,6 +1068,26 @@ def readings() -> list:
                 'ask': cell.get('ask') if isinstance(cell.get('ask'), str) else '',
                 'when_knob': cell.get('when_knob') if isinstance(cell.get('when_knob'), str) else '',
             })
+    return out
+
+
+def declared_reading_keys() -> list:
+    """Every reading key some declaration names, whether or not its source is served: the raw side
+    of `readings()`.
+
+    The reading door needs both sides of the same scan: a key nobody declared is the ticket's own
+    number (the caller asked for that name), while a key a declaration names with a source nobody
+    serves is no number at all -- `validate()` reports the claim, and the door answers it with
+    nothing. Name spelling only: no cell is read past its key.
+    """
+    out = []
+    for plugin in load_all():
+        decl = _decl_of(plugin)
+        if decl is None:
+            continue
+        for key, cell in _names(decl)['readings'].items():
+            if isinstance(cell, dict) and key not in out:
+                out.append(key)
     return out
 
 
@@ -1138,8 +1228,13 @@ def commands() -> list:
     return out
 
 
-def _usable(plugin: dict) -> bool:
-    """Whether this plugin may act at runtime: a readable declaration with no problem of its own."""
+def usable(plugin: dict) -> bool:
+    """Whether this plugin may act at runtime: a readable declaration with no problem of its own.
+
+    The public gate on that question -- the timing doors (`by_timing` / `by_action`), the migration's
+    cross-record step, and the doctor's reading of one folder all ask it here, so "is this folder one
+    the runtime serves" is judged once and answered the same on every side.
+    """
     return _decl_of(plugin) is not None and not _problems_of(plugin)
 
 
@@ -1150,13 +1245,13 @@ def by_timing(timing: str) -> list:
     is tolerant, and the doctor is where it is pointed out.
     """
     return [plugin for plugin in load_all()
-            if _usable(plugin) and (_decl_of(plugin) or {}).get('timing') == timing]
+            if usable(plugin) and (_decl_of(plugin) or {}).get('timing') == timing]
 
 
 def by_action(action: str) -> list:
     """The plugins that produce this action, in folder order (see `by_timing` for the skipping)."""
     return [plugin for plugin in load_all()
-            if _usable(plugin) and (_decl_of(plugin) or {}).get('action') == action]
+            if usable(plugin) and (_decl_of(plugin) or {}).get('action') == action]
 
 
 # ── the implementation ──────────────────────────────────────────────────────

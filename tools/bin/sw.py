@@ -381,12 +381,13 @@ def _knob_shadows() -> list:
 
 
 def _knob_line(name: str, spec: dict) -> str:
-    """One declared knob as the listing prints it: its name, its kind, its starting value and its own
-    one-sentence summary.
+    """One declared knob as the listing prints it: its name, its kind, its starting value, the value
+    its plugin recommends and its own one-sentence summary.
 
     The sentence is the declaration's, read through the registry -- the doctor restates none of it.
     Everything here is data a declaration owns, which is why a listing can answer "how does this
-    plugin work" without running it.
+    plugin work" without running it. `recommended` is display metadata only: the engine never reads
+    it as a value in force, and the listing is where a reader sees what the plugin suggests.
     """
     kind = spec.get('kind') or '?'
     details = []
@@ -396,6 +397,9 @@ def _knob_line(name: str, spec: dict) -> str:
     default = spec.get('default')
     if default is not None and default != '':
         details.append(f'default {default}')
+    recommended = spec.get('recommended')
+    if recommended is not None:
+        details.append(f'recommended {recommended}')
     cell = f' ({kind}' + (f': {", ".join(details)}' if details else '') + ')'
     summary = spec.get('summary') or ''
     return f'{name}{cell}' + (f' — {summary}' if summary else '')

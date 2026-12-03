@@ -122,6 +122,7 @@ def _state_module(name: str):
 _STATE_CYCLES = _state_module('cycles')
 _STATE_STORE = _state_module('store')
 _STATE_KNOBS = _state_module('knobs')
+_STATE_FORK = _state_module('fork')
 
 #: The policy tables and algorithms: `state/cycles.py`'s one source, of which this is only another
 #: door. The folded tables answer for the folded knobs; the subgraph, the kind, the pause bit, the
@@ -193,6 +194,50 @@ def meta_dir(project: Path) -> Path:
     `.superworker/.gitignore` keeps `meta/` out of both the project's history and the ledger's own.
     """
     return _ledger().meta_dir_for(project)
+
+
+def host_capability_path(project: Path) -> Path:
+    """Where this machine's host states what it can do for a dispatch: `<record>/meta/host.json`.
+
+    The writing half is the other tree's host (an acceptance review forked from a routing
+    conversation is a move only that side can make); the shape both trees judge alike, and the
+    plugin that reads the grounds of a fork takes the file from here, never spelled a second time.
+    """
+    return meta_dir(project) / 'host.json'
+
+
+def route_session_path(project: Path, cycle_id: str) -> Path:
+    """One line's route-session anchor: `<record>/meta/routes/<line>.json`.
+
+    Machine-local like the capability statement above: it records which conversation routed that
+    line, and only the host that wrote it can say so.
+    """
+    return meta_dir(project) / 'routes' / f'{cycle_id}.json'
+
+
+def read_cycles(project: Path) -> list:
+    """The line records of one project, each `holding` normalized to the canonical `[{id, since}]`
+    shape: the one reading of `state.json` for a plugin that judges lines.
+
+    The document is read the way this side always reads it (`load_state`: absent or malformed cells
+    fall back, entries that are not line records drop), and the claim's two on-disk shapes are
+    normalized once here (`_holding_of`, whose one source is `state/store.py`) -- a plugin takes the
+    table and judges neither the document's shape nor a claim's spelling a second time.
+    """
+    state = load_state(project)
+    out = []
+    for cycle in state.get('cycles') or []:
+        if isinstance(cycle, dict):
+            out.append({**cycle, 'holding': _holding_of(cycle)})
+    return out
+
+
+def worktree_dir(project: Path, node_id: str | None):
+    """One node's parallel worktree checkout (`state/fork.py`'s one spelling:
+    `<record>/worktrees/<short id>`), or `None` when no id is in hand -- no id names no area."""
+    if not node_id:
+        return None
+    return _STATE_FORK.worktree_path(project, node_id)
 
 
 # ── the settings: the knob chain, read through its one table ─────────────────

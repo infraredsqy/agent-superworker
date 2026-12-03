@@ -195,8 +195,8 @@ class TestMigrate(unittest.TestCase):
                          'a plan path behind a separator still names the old directory')
         self.assertEqual('.pfnotes/keep.md', pool['issues']['i-3']['plan_path'],
                          "a directory that merely begins with the old name was rewritten")
-        self.assertIn('Issue pool: 2 plan_path value(s) named the old record directory', proc.stdout)
-        self.assertIn("its own writer repointed 2 of them under the pool's lock", proc.stdout)
+        self.assertIn('Plan paths: 2 value(s) named the old record directory', proc.stdout)
+        self.assertIn("their owner repointed 2 of them under the record's own lock", proc.stdout)
 
         self.assertFalse((record / 'meta' / 'ledger.lock').exists(),
                          'the dead lock was carried into the migrated tree')

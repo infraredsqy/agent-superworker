@@ -24,14 +24,14 @@ The reading:
   migrated tree would otherwise carry CRLF into a repository whose `.gitattributes` now says the line
   endings are ours. The sweep is a byte replacement over the record files as they are: no record is
   re-parsed and re-serialized, so nothing a person wrote is reformatted.
-- **A record another module owns is handed to that module, never written from here.** The issue
-  pool's `plan_path` values follow the directory, but the pool belongs to its own plugin: the
-  migration reads no byte of it and writes none, it hands the two directory names to the plugin's
-  own writer (the `plan_paths_moved` door, asked through the pipeline's plugin host), which counts
-  the values still naming the old one and repoints them under the pool's own lock. What comes back
-  is reported: how many still named it, how many were repointed. A folder that carries no door
-  leaves the step undone, named in one warning -- reading the record behind its owner's back is
-  the one thing this step must not do.
+- **A record another module owns is handed to that module, never written from here.** A stored
+  `plan_path` can name a path inside the record directory, and the record it sits in belongs to
+  its own plugin: the migration reads no byte of it and writes none, it hands the two directory
+  names to that owner's own writer (the `plan_paths_moved` door, asked through the pipeline's
+  plugin host), which counts the values still naming the old one and repoints them under that
+  record's own lock. What comes back is reported: how many still named it, how many were
+  repointed. A folder that carries no door leaves the step undone, named in one warning --
+  reading the record behind its owner's back is the one thing this step must not do.
 - **The migrated tree is a record tree like any other once it has moved**: the steps that write into
   it run under its own record lock, the protocol every writer in this tree holds.
 """
@@ -318,9 +318,10 @@ def _copy_machine_layer(home) -> str:
 
 
 def _plan_path_handover(project: Path):
-    """The issue pool's `plan_path` step, asked of the layer that owns that record.
+    """The `plan_path` step of a record this migration does not own, asked of the layer that owns
+    that record.
 
-    The pool belongs to its own plugin, and the plugin host (the pipeline's one asker of plugin
+    That record belongs to its own plugin, and the plugin host (the pipeline's one asker of plugin
     doors) is where that question lives; this file borrows it by path, like every cross-package
     neighbour. `None` when no installed folder carries the door -- the caller then reports the step
     as undone instead of reading the record behind its owner's back.
@@ -337,25 +338,25 @@ def _plan_path_handover(project: Path):
 
 
 def _hand_over_plan_paths(handover) -> tuple:
-    """Hand the pool's `plan_path` step to its owner and report what it answered:
-    `(pending, rewritten, warning)`.
+    """Hand the `plan_path` step of a record this migration does not own to its owner, and report
+    what it answered: `(pending, rewritten, warning)`.
 
-    **No byte of `issues.json` is read or written here.** The handover counts the values still
-    naming the old directory and repoints them in the pool's own byte contract, under the pool's
-    own lock; what this step reports is that reading -- and, when no writer was handed in or the
-    writer failed, one warning naming what the workspace is like without the step (a `plan_path`
-    still naming the old directory is a directory the pipeline would recreate).
+    **No byte of that record is read or written here.** The handover counts the values still
+    naming the old directory and repoints them in their owner's own byte contract, under that
+    record's own lock; what this step reports is that reading -- and, when no writer was handed in
+    or the writer failed, one warning naming what the workspace is like without the step (a
+    `plan_path` still naming the old directory is a directory its owner would recreate).
     """
-    consequence = ('a plan_path still naming the old directory makes the pipeline recreate it -- '
+    consequence = ('a plan_path still naming the old directory makes its owner recreate it -- '
                    'consult an agent.')
     if handover is None:
-        return 0, 0, ('The issue pool was not asked about its plan paths: the pool belongs to its '
-                      'own plugin, and no pool writer was handed to the migration, so nothing of '
-                      f'it was read or written; {consequence}')
+        return 0, 0, ('The record\'s owner was not asked about its plan paths: the record belongs '
+                      'to its own plugin, and no writer for it was handed to the migration, so '
+                      f'nothing of it was read or written; {consequence}')
     try:
         reading = handover({'from': LEGACY_DIR_NAME, 'to': LEDGER_NAME})
     except (Exception, SystemExit) as failure:
-        return 0, 0, (f'The issue pool\'s plan paths were not repointed: its own writer failed '
+        return 0, 0, (f'The plan paths were not repointed: their owner\'s writer failed '
                       f'({failure}); {consequence}')
     pending = reading.get('pending') if isinstance(reading, dict) else 0
     rewritten = reading.get('rewritten') if isinstance(reading, dict) else 0
@@ -364,9 +365,9 @@ def _hand_over_plan_paths(handover) -> tuple:
                  and rewritten >= 0 else 0)
     if pending <= rewritten:
         return pending, rewritten, None
-    return pending, rewritten, ('The issue pool\'s plan paths were only partly repointed: '
+    return pending, rewritten, ('The plan paths were only partly repointed: '
                                 f'{pending - rewritten} of {pending} value(s) still name the old '
-                                f'directory after its writer ran; {consequence}')
+                                f'directory after their owner\'s writer ran; {consequence}')
 
 
 def _sweep_records_to_lf(record: Path) -> tuple:
@@ -427,8 +428,8 @@ def cmd_migrate(generation: str | None = None, project: str | None = None,
         print(f'Merge driver: registered (merge.superworker.driver = {command})')
         print(f'Machine layer: {machine}')
         if pending > 0:
-            print(f'Issue pool: {pending} plan_path value(s) named the old record directory; '
-                  f'its own writer repointed {rewritten} of them under the pool\'s lock.')
+            print(f'Plan paths: {pending} value(s) named the old record directory; their owner '
+                  f'repointed {rewritten} of them under the record\'s own lock.')
         if plan_warning:
             print(f'  Warning: {plan_warning}', file=sys.stderr)
         print(f'Records on LF: {changed} of {seen} rewritten' if changed

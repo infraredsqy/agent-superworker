@@ -494,8 +494,8 @@ def plan_path_handover(project):
     callable -- or `None` when no installed folder carries the door.
 
     `migrate` renames the record directory, and a record another module owns may carry pointers into
-    it: the issue pool's `plan_path` values do. The pool belongs to its own plugin, and the engine
-    reads no byte of that record -- so the move is handed to whoever declares the door
+    it -- stored `plan_path` values do. Such a record belongs to its own plugin, and the engine
+    reads no byte of it -- so the move is handed to whoever declares the door
     (`PLAN_PATHS_MOVED_DOOR`), and each folder's own writer counts the values still naming the old
     directory and repoints them under its own lock. What the callable answers is the two counts the
     migration's report carries, summed over the folders that carry the door.

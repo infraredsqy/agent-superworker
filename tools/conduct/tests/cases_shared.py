@@ -333,8 +333,11 @@ class TestOneReaderOneWording(Base):
 
         proc = _run_proc(root, [ISSUE_MANAGE, 'list'], check=False)
 
-        self.assertEqual(1, proc.returncode)
+        # the record-refusal's own code (2) with one `Nothing was run` sentence: the word was well
+        # formed, the record under it says no, and not one byte moved
+        self.assertEqual(2, proc.returncode)
         self.assertIn('issues.json is not valid UTF-8', proc.stderr)
+        self.assertIn('Nothing was run', proc.stderr)
         self.assertNotIn('Traceback', proc.stderr)
 
     def test_a_graph_that_is_not_json_keeps_the_validate_hint(self):

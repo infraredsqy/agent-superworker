@@ -32,7 +32,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from cases_base import NODE, NODE2, Base  # noqa: E402
 from cases_maintenance import (  # noqa: E402
-    POOL, TICKET, DebtWorker, coding_line, set_config)
+    POOL, TICKET, DebtWorker, coding_line, set_config, state_line)
 from harness import HANDOFF_PY, _run_proc, requires_plugin  # noqa: E402
 
 __all__ = ['TestPoolCli', 'TestPoolDrive', 'TestTheForm', 'TestTicketCli', 'TestTicketDrive']
@@ -58,7 +58,7 @@ class CliCases:
         sb.add_node(NODE, 'Write code A', mode='auto')
         sb.add_node(NODE2, 'Write code B', mode='auto', deps=[NODE])
         sb.start_cycle(nodes=[NODE, NODE2])
-        sb.set_policy('cyc', self.DEBT.line, self.DEBT.at)
+        state_line(sb, self.DEBT)
         sb.advance()['plan']                                  # the real `next` CLI pins NODE and dispatches it
         self.DEBT.report(sb, NODE, self.DEBT.over, via_handoff=True)
 
@@ -104,7 +104,7 @@ class CliCases:
         sb.add_node(NODE, 'Write code A', mode='auto')
         sb.add_node(NODE2, 'Write code B', mode='auto', deps=[NODE])
         sb.start_cycle(nodes=[NODE, NODE2])
-        sb.set_policy('cyc', self.DEBT.line, self.DEBT.at)
+        state_line(sb, self.DEBT)
         sb.advance()['plan']
         self.DEBT.report(sb, NODE, self.DEBT.over)
 
@@ -279,13 +279,16 @@ class TestTheForm(Base):
             sb.set_policy('cyc', key, value)
         return sb
 
-    def test_a_line_without_numeric_policies_asks_for_nothing(self):
-        """A project with no line configured (the `minimal` tier is one) gets a skeleton with no
-        reading slot."""
+    def test_the_factory_threshold_puts_its_reading_on_the_form(self):
+        """A project that states no line reads the declaration's factory number, and the form asks
+        for the reading that number puts in force -- a threshold with a `default` is active from
+        the moment the plugin is installed, so the skeleton carries its slot. (A form that asks for
+        nothing is the one with the plugin folder gone; `cases_plugin`'s deleted-folder cases walk
+        that half.)"""
         text = self.form(self.a_line())
 
         self.assertIn('-o \'{"deliverable"', text)
-        self.assertNotIn('"reading"', text)
+        self.assertIn(f'"reading":{{"{TICKET.reading}":', text)
 
     @requires_plugin(TICKET.plugin)
     def test_the_test_line_asks_for_the_wall_clock(self):
@@ -306,27 +309,27 @@ class TestTheForm(Base):
 
     @requires_plugin(TICKET.plugin)
     def test_a_threshold_on_the_nodes_own_layer_is_asked_when_the_node_is_named(self):
-        """The form resolves with the same context the close judges with: a threshold written on the
-        node about to be settled is in force there, so naming that node asks for the reading. With no
-        node named the answer stays the chain's own (this line and wider), exactly as before."""
+        """The form resolves with the same context the close judges with: a threshold written on
+        the node about to be settled is in force there, so naming that node asks for the reading.
+        The factory face already asks with nobody writing a layer; what the node's own entry adds
+        is a narrower number winning, and the close judges against exactly what this form asked
+        for."""
         sb = self.a_line()                     # no cycle policy, no project threshold
         set_config(sb, TICKET.line, TICKET.at, '--node', NODE)
 
         asked = _run_proc(sb.root, [HANDOFF_PY, '--form', 'cyc', NODE]).stdout
-        unnamed = self.form(sb)
 
         self.assertIn(f'"reading":{{"{TICKET.reading}":', asked)
-        self.assertNotIn('"reading"', unnamed,
-                         'a form that names no node claimed a layer a node states')
 
     @requires_plugin(POOL.plugin)
     def test_the_pool_line_never_becomes_a_ticket_slot(self):
-        """The pool slot is computed by the issue tool: this line configured it, yet the key still does
-        not appear on the form."""
+        """The pool slot is computed by the issue tool: this line configured it, yet the key still
+        does not appear on the form -- the one reading slot a form carries is a session's own
+        measurement."""
         text = self.form(self.a_line((POOL.line, POOL.at)))
 
         self.assertNotIn(POOL.reading, text)
-        self.assertNotIn('"reading"', text)
+        self.assertIn('"reading"', text)
 
     @requires_plugin(TICKET.plugin)
     def test_the_form_writes_nothing(self):

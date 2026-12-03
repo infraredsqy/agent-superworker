@@ -763,9 +763,11 @@ class TestShelvedPolicy(Base):
         is a special case."""
         self.a_refused_line(POOL.line)
 
-    def a_numeric_policy_lands(self, line):
+    def a_numeric_policy_lands(self, debt):
         """A plugin's numeric knob (the kind `number`): a positive number lands as the number itself,
-        and `unset` drops the entry -- the same clearing word every cycle-layer knob answers to."""
+        and `unset` drops the entry -- the declaration's factory number is what shows through then,
+        the widest layer a knob with a `default` has."""
+        line = debt.line
         sb = self.pair()
         proc = sb.set_policy('cyc', line, '15', cli=True)
 
@@ -778,15 +780,16 @@ class TestShelvedPolicy(Base):
 
         self.assertEqual(cleared.returncode, 0, cleared.stderr)
         self.assertNotIn(line, sb.cycle().get('policies') or {})
-        self.assertIn(f'effective {line} = -', cleared.stdout, 'the factory silence is named')
+        self.assertIn(f'effective {line} = {debt.line_default}', cleared.stdout,
+                      'the factory face is what unset reveals')
 
     @requires_plugin(TICKET.plugin)
     def test_a_numeric_policy_lands_as_a_number_and_unset_clears_it(self):
-        self.a_numeric_policy_lands(TICKET.line)
+        self.a_numeric_policy_lands(TICKET)
 
     @requires_plugin(POOL.plugin)
     def test_the_other_numeric_policy_lands_and_clears_the_same_way(self):
-        self.a_numeric_policy_lands(POOL.line)
+        self.a_numeric_policy_lands(POOL)
 
     def test_set_policy_prints_the_effective_set(self):
         """Write one, and what comes back names the value and where it now sits (a human need not

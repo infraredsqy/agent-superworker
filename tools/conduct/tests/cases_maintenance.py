@@ -194,7 +194,9 @@ class TicketDebt(Debt):
 
     plugin = 'test-audit'
     switch = 'test_audit'
+    switch_default = 'on'
     line = 'test_seconds_limit'
+    line_default = 60                     # the declaration's factory face, in force unwritten
     reading = 'test_seconds'
     method = 'sw-test-audit'
     source = 'ticket'
@@ -224,7 +226,9 @@ class PoolDebt(Debt):
 
     plugin = 'issue'
     switch = 'issue_pool'
+    switch_default = 'off'                 # the shipped factory face: the pool starts off
     line = 'issue_pool_weight_limit'
+    line_default = 40                      # the declaration's factory face, in force unwritten
     reading = 'issue_pool_weight'
     method = 'sw-issue-repair'
     source = 'pool'                        # nobody reports it: the tool computes it, so no form asks
@@ -268,10 +272,12 @@ def coding_line(test, debt, *, thresholds=True, value=None, dispatch=True, pair=
     rewrites the edge BETWEEN the node that was closed and the node the close had already picked: a
     pair with no edge between them would exercise only the no-op half of that.
 
-    `thresholds` writes this metric's line onto the cycle (without one the plugin never judges at all);
-    `value` is what the debt reads at the head's close (`None`: nothing is in hand); `dispatch` walks
-    the line one step and leaves the head's ticket behind; `pair` adds the second node -- a case whose
-    subject is the line's own settings takes just the head.
+    `thresholds` writes this metric's line onto the cycle, the switch turned on beside it (the
+    shipped factory face of the pool's switch is `off`; a line that states a threshold states the
+    switch too, the same word a real line writes); `value` is what the debt reads at the head's
+    close (`None`: nothing is in hand); `dispatch` walks the line one step and leaves the head's
+    ticket behind; `pair` adds the second node -- a case whose subject is the line's own settings
+    takes just the head.
     """
     sb = test.make()
     sb.add_node(NODE, 'Write code A', mode='auto')
@@ -279,11 +285,22 @@ def coding_line(test, debt, *, thresholds=True, value=None, dispatch=True, pair=
         sb.add_node(NODE2, 'Write code B', mode='auto', deps=[NODE])
     sb.start_cycle(nodes=[NODE, NODE2] if pair else [NODE])
     if thresholds:
-        sb.set_policy('cyc', debt.line, debt.at)
+        state_line(sb, debt)
     if dispatch:
         sb.advance()['plan']                                  # the dispatch for NODE
         debt.report(sb, NODE, value)
     return sb
+
+
+def state_line(sb, debt, value=None):
+    """Write the debt's line onto the cycle, and the switch turned on beside it.
+
+    The shipped factory face of the pool's switch is `off` (the plugin starts silent; a line that
+    wants it states it on, at any layer the switch accepts), so a scene that states a threshold
+    states the switch too. For the ticket's plugin the word is a no-op against the factory `on`.
+    """
+    sb.set_policy('cyc', debt.line, debt.at if value is None else value)
+    sb.set_policy('cyc', debt.switch, 'on')
 
 
 def close_offers(sb, *, target=None, ticket=None):
@@ -363,13 +380,17 @@ class ChannelCases:
     # ── the regression floor: with no number configured, the close carries not one word more ─────
 
     def test_without_a_threshold_the_close_and_the_graph_are_untouched(self):
-        """With not one number configured in the project, this plugin is wholly inert: the return
-        value, the graph and the ledger are byte-for-byte what they are without it.
+        """With the plugin switched off, the close's return value, the graph and the ledger are
+        byte-for-byte what they are without it.
 
-        Two projects walk the same line, the one difference being that one of them wrote one more line
-        onto its cycle. The configured one still inserts **nothing** (the number is under the line),
-        so the two ledgers must match word for word -- the policies slot aside (it is supposed to
-        differ). Timestamps are a legitimate difference, and nothing else may change by a word.
+        Two projects walk the same line, the one difference being that one of them wrote one more
+        line onto its cycle. The configured one still inserts **nothing** (the number is under the
+        line), so the two ledgers must match word for word -- the policies slot aside (it is
+        supposed to differ). The quiet half is the switch's own doing now: a declaration that
+        carries a factory line is in force with nobody writing a layer, so "not one number
+        configured" is a project that stated the threshold itself, and switching the plugin off is
+        what takes its judgement off the close. Timestamps are a legitimate difference, and nothing
+        else may change by a word.
         """
         def walked(data):
             """Drop the policies slot from the ledger: what the close wrote is all in what is left."""
@@ -379,6 +400,7 @@ class ChannelCases:
             return data
 
         control = coding_line(self, self.DEBT, thresholds=False, value=self.DEBT.under)
+        set_config(control, self.DEBT.switch, 'off')
         configured = coding_line(self, self.DEBT, thresholds=True, value=self.DEBT.under)
 
         control_action = control.settle(NODE)
@@ -542,7 +564,7 @@ class ChannelCases:
         sb.add_node(NODE3, 'Write code C', mode='auto', deps=[NODE])
         sb.start_cycle(nodes=[NODE, NODE2, NODE3])
         sb.set_policy('cyc', 'parallel', 3)
-        sb.set_policy('cyc', self.DEBT.line, self.DEBT.at)
+        state_line(sb, self.DEBT)
         sb.advance()['plan']                                  # the dispatch for NODE
         self.DEBT.report(sb, NODE, self.DEBT.over)
 
@@ -670,11 +692,12 @@ class TestPoolChannel(ChannelCases, Base):
 
 
 class SwitchCases:
-    """The plugin's switch: an ordinary word knob on the resolution chain, and never set = on.
+    """The plugin's switch: an ordinary word knob on the resolution chain, and never set = the
+    declaration's factory face.
 
     The switch is the declaration's own `enable_knob`, merged into the one knob table and enforced by
     `plugin_host` for every plugin alike -- so this class drives the same close through each layer of
-    the chain, differing only in which layer states `off`.
+    the chain, differing only in which layer states `off` (or, for a plugin that ships off, `on`).
     """
 
     DEBT = None
@@ -729,14 +752,19 @@ class SwitchCases:
         self.assertEqual(sb.dag()['nodes'][NODE2]['dependencies'], [NODE],
                          'the edge the plugin would have rewritten is untouched')
 
-    def test_a_project_that_never_set_it_inserts_the_node(self):
-        """A project that never set this knob: a crossed line still inserts -- that is the factory
-        default in the declaration, and the behaviour since this plugin appeared."""
+    def test_a_project_that_never_set_it_reads_the_factory_face(self):
+        """A project that never set this knob reads the declaration's factory value, and the close
+        answers accordingly: the plugin that ships on inserts on a crossed line; the one that ships
+        off (the pool) stays silent -- stating it on is the line's own move, the same word every
+        layer writes."""
         sb = self.crossed_line()
 
         self.assertEqual(pipeline.resolve_knob(sb.root, self.DEBT.switch, cycle=sb.cycle(), node=NODE),
-                         'on')
-        self.assert_inserted(sb, sb.settle(NODE))
+                         self.DEBT.switch_default)
+        if self.DEBT.switch_default == 'on':
+            self.assert_inserted(sb, sb.settle(NODE))
+        else:
+            self.assert_not_inserted(sb, sb.settle(NODE))
 
     def test_the_knob_is_the_one_the_declaration_names(self):
         """The name, the kind and the factory value all come out of the declaration: there is no
@@ -748,7 +776,7 @@ class SwitchCases:
         """
         spec = pipeline.knob_specs()[self.DEBT.switch]
         self.assertEqual(spec['kind'], 'switch')
-        self.assertEqual(spec['default'], 'on')
+        self.assertEqual(spec['default'], self.DEBT.switch_default)
         decl = next(plugin['decl'] for plugin in pipeline.registry().load_all()
                     if plugin['name'] == self.DEBT.plugin)
         self.assertEqual(decl['enable_knob'], self.DEBT.switch)
@@ -834,21 +862,24 @@ class ThresholdCases:
         sb.add_node(NODE, 'Write code', mode='auto')
         sb.start_cycle()
 
-        sb.set_policy('cyc', self.DEBT.line, self.DEBT.at)
+        state_line(sb, self.DEBT)
 
         self.assertEqual(pipeline.resolve_knob(sb.root, self.DEBT.line, cycle=sb.cycle()),
                          self.DEBT.at)
         self.assertEqual(pipeline.knob_sources(sb.root, cycle=sb.cycle())[self.DEBT.line], 'cycle')
         self.assertEqual(sb.instruct_list(), [], 'the account is for things somebody said')
 
-    def test_a_line_without_it_carries_none(self):
-        """A line that never configured it does not carry this key at all: it resolves to nothing,
-        and the plugin is simply inert for it."""
+    def test_a_line_that_never_stated_it_reads_the_factory_number(self):
+        """A line that never configured it reads the declaration's factory number: the threshold is
+        in force from the moment the plugin is installed (the declaration is the machine's only
+        home for a number -- the settings write the project and line layers only), and the line's
+        own `policies` slot carries nothing."""
         sb = self.make()
         sb.add_node(NODE, 'Write code', mode='auto')
         sb.start_cycle()
 
-        self.assertIsNone(pipeline.resolve_knob(sb.root, self.DEBT.line, cycle=sb.cycle()))
+        self.assertEqual(pipeline.resolve_knob(sb.root, self.DEBT.line, cycle=sb.cycle()),
+                         self.DEBT.line_default)
         self.assertIsNone(sb.cycle().get('policies'))
 
     def test_a_threshold_stated_on_the_project_counts_too(self):
@@ -860,6 +891,7 @@ class ThresholdCases:
         sb.add_node(NODE2, 'Write code B', mode='auto', deps=[NODE])
         sb.start_cycle(nodes=[NODE, NODE2])
         set_config(sb, self.DEBT.line, self.DEBT.at)     # the project layer, not the line's own
+        set_config(sb, self.DEBT.switch, 'on')           # the pool ships off; the scene opens it
         sb.advance()['plan']
         self.DEBT.report(sb, NODE, self.DEBT.over)
 
@@ -880,7 +912,7 @@ class ThresholdCases:
         sb.add_node(NODE2, 'Write code B', mode='auto', deps=[NODE])
         sb.start_cycle(nodes=[NODE, NODE2])
         set_config(sb, self.DEBT.line, self.DEBT.at * 3)
-        sb.set_policy('cyc', self.DEBT.line, self.DEBT.at)
+        state_line(sb, self.DEBT)
         sb.advance()['plan']
         self.DEBT.report(sb, NODE, self.DEBT.over)
 
@@ -919,7 +951,7 @@ class ScopeCases:
         sb.add_node(NODE, 'Write copy', mode='auto')
         sb.add_node(NODE2, 'Write copy 2', mode='auto', deps=[NODE])
         sb.start_cycle(nodes=[NODE, NODE2], kind='doc')
-        sb.set_policy('cyc', self.DEBT.line, 1)
+        state_line(sb, self.DEBT, 1)
         sb.advance()['plan']
         self.DEBT.report(sb, NODE, self.DEBT.over)
 
@@ -985,18 +1017,19 @@ class TestPoolScope(ScopeCases, Base):
     DEBT = POOL
 
     def test_the_pool_number_is_asked_of_the_tool_that_owns_the_pool(self):
-        """The pool's number is asked of the tool that owns the pool, and it is not asked when the
-        line is under its line: `ctx.capture` is the one road, so the child process count says which
-        half ran."""
+        """The pool's number is asked of the tool that owns the pool: the line is in force from the
+        declaration's factory face on, so the only way to know the pool is under it is to ask --
+        `ctx.capture` is the one road, and the child process count says which half ran. The one
+        ask-less state is the switch off: the gate skips the plugin before any number is wanted."""
         sb = self.make()
         sb.add_node(NODE, 'Write code A', mode='auto')
         sb.add_node(NODE2, 'Write code B', mode='auto', deps=[NODE])
         sb.start_cycle()
         sb.advance()['plan']
         self.DEBT.report(sb, NODE, None)           # the ticket carries nothing, as always
-        self.DEBT.repay(sb, self.DEBT.under)       # the pool is in hand, but no line is configured
+        self.DEBT.repay(sb, self.DEBT.under)       # the pool is in hand, but under the line
 
-        # nothing configured: the plugin contributes nothing and starts no child
+        # the switch off (the factory face, nothing stated): the plugin is skipped whole, no child
         ticket = sb.read_signal('cyc', NODE)
         calls = []
         real = pipeline._capture
@@ -1008,15 +1041,21 @@ class TestPoolScope(ScopeCases, Base):
         with patched(pipeline, '_capture', spy):
             self.assertEqual(close_offers(sb, ticket=ticket), [])
         self.assertEqual([], [c for c in calls if 'issue_manager.py' in ' '.join(c)],
-                         'the pool tool was asked with nothing configured')
+                         'the pool tool was asked while the plugin was switched off')
 
-        # configure the pool line, over the pool's own weight: now the tool is asked
+        # the switch on: the line is in force (the factory 40 unwritten), so the tool is asked even
+        # though the pool is under it -- asking is how the close knows that
+        sb.set_policy('cyc', self.DEBT.switch, 'on')
+        with patched(pipeline, '_capture', spy):
+            self.assertEqual(close_offers(sb, ticket=ticket), [])
+        asked = [c for c in calls if 'issue_manager.py' in ' '.join(c)]
+        self.assertTrue(asked, f'the pool number did not come from the pool tool: {calls}')
+
+        # the pool line drawn in at 1, under the pool's own weight: the offer lands
         sb.set_policy('cyc', self.DEBT.line, 1)
         with patched(pipeline, '_capture', spy):
             offers = close_offers(sb, ticket=ticket)
         self.assertEqual(1, len(offers), offers)
-        self.assertTrue([c for c in calls if 'issue_manager.py' in ' '.join(c)],
-                        f'the pool number did not come from the pool tool: {calls}')
 
     def test_the_pool_number_is_never_asked_of_a_note(self):
         """Where the pool's number comes from is the tool, and the generated spec says so outright:
@@ -1070,7 +1109,7 @@ class DedupCases:
         sb.add_node(NODE2, 'Write code B', mode='auto', deps=[NODE])
         sb.add_node(NODE3, 'Write code C', mode='auto', deps=[NODE])
         sb.start_cycle(nodes=[NODE, NODE2, NODE3])
-        sb.set_policy('cyc', self.DEBT.line, self.DEBT.at)
+        state_line(sb, self.DEBT)
         sb.advance()['plan']
         self.DEBT.report(sb, NODE, self.DEBT.over)
         # walk one slot at a time (parallel pressed to 1 first): each close advances only its own node,
@@ -1117,7 +1156,7 @@ class DedupCases:
         sb.add_node('dddddddd-4444-4444-8444-dddddddddddd', 'an old debt pass',
                     status='shelved', inserted_by=self.DEBT.method)
         sb.start_cycle(nodes=[NODE, NODE2])
-        sb.set_policy('cyc', self.DEBT.line, self.DEBT.at)
+        state_line(sb, self.DEBT)
         sb.advance()['plan']
         self.DEBT.report(sb, NODE, self.DEBT.over)
 
@@ -1210,8 +1249,8 @@ class TestTheTwoLinesInOneClose(Base):
         sb.add_node(NODE, 'Write code A', mode='auto')
         sb.add_node(NODE2, 'Write code B', mode='auto', deps=[NODE])
         sb.start_cycle(nodes=[NODE, NODE2])
-        sb.set_policy('cyc', TICKET.line, TICKET.at)
-        sb.set_policy('cyc', POOL.line, POOL.at)
+        state_line(sb, TICKET)
+        state_line(sb, POOL)
         sb.advance()['plan']                                  # the dispatch for NODE
         POOL.repay(sb, pool)
         TICKET.report(sb, NODE, ticket)
@@ -1348,7 +1387,7 @@ class TestTheTwoLinesInOneClose(Base):
         sb.add_node(NODE, 'Write code A', mode='auto')
         sb.add_node(NODE2, 'Write code B', mode='auto', deps=[NODE])
         sb.start_cycle(nodes=[NODE, NODE2])
-        sb.set_policy('cyc', kept.line, kept.at)
+        state_line(sb, kept)
         sb.advance()['plan']                                  # the dispatch for NODE
         POOL.repay(sb, POOL.over)
         TICKET.report(sb, NODE, TICKET.over)

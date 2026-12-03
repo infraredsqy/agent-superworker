@@ -410,7 +410,8 @@ class TestTheRegistry(PluginBase):
         knobs = registry.knob_specs()
         for debt in (TICKET, POOL):
             self.assertEqual(knobs[debt.switch]['kind'], 'switch')
-            self.assertEqual(knobs[debt.switch]['default'], 'on')
+            self.assertEqual(knobs[debt.switch]['default'], debt.switch_default,
+                             f'{debt.plugin}: the factory face of the switch moved')
             self.assertEqual(knobs[debt.line]['kind'], 'number')
 
         self.assertEqual(sorted(debt.method for debt in (TICKET, POOL)),
@@ -428,6 +429,40 @@ class TestTheRegistry(PluginBase):
         # the merged table is what every door reads the same names from
         for debt in (TICKET, POOL):
             self.assertIn(debt.line, pipeline.knob_specs())
+
+    @requires_plugin('file-split', 'review', TICKET.plugin, POOL.plugin)
+    def test_the_shipped_thresholds_carry_their_factory_numbers(self):
+        """The shipped inspections state their factory number in the declaration, and the reading
+        side has it in force with nobody writing a layer: 1500 lines, 60 seconds, weight 40, and
+        the review ceiling's count 1. The declaration is the machine's only home for a number (the
+        settings write the project and line layers only), so a project that states nothing still
+        reads the factory line -- and `max_review_rounds`' three states travel the chain exactly as
+        stored: a written 0 in force, `unlimited` the word, only unset back to the factory 1."""
+        registry = pipeline.registry()
+        self.assertEqual([], registry.validate(), 'a shipped declaration does not validate')
+        knobs = registry.knob_specs()
+        self.assertEqual(knobs['split_line_threshold']['default'], 1500)
+        self.assertEqual(knobs['test_seconds_limit']['default'], 60)
+        self.assertEqual(knobs['issue_pool_weight_limit']['default'], 40)
+        self.assertEqual(knobs['max_review_rounds']['kind'], 'count')
+        self.assertEqual(knobs['max_review_rounds']['default'], 1)
+
+        sb = self.finished_head()
+        line = sb.cycle()
+        self.assertEqual(pipeline.resolve_knob(sb.root, 'split_line_threshold', cycle=line), 1500)
+        self.assertEqual(pipeline.resolve_knob(sb.root, 'test_seconds_limit', cycle=line), 60)
+        self.assertEqual(pipeline.resolve_knob(sb.root, 'issue_pool_weight_limit', cycle=line), 40)
+        self.assertEqual(pipeline.resolve_knob(sb.root, 'max_review_rounds', cycle=line), 1)
+
+        sb.set_policy('cyc', 'max_review_rounds', 0)
+        self.assertEqual(pipeline.resolve_knob(sb.root, 'max_review_rounds', cycle=sb.cycle()), 0,
+                         'the written 0 is the value in force')
+        sb.set_policy('cyc', 'max_review_rounds', 'unlimited')
+        self.assertEqual(pipeline.resolve_knob(sb.root, 'max_review_rounds', cycle=sb.cycle()),
+                         'unlimited', 'the one word for "no ceiling" travels whole')
+        sb.config('unset', 'max_review_rounds', cycle='cyc')
+        self.assertEqual(pipeline.resolve_knob(sb.root, 'max_review_rounds', cycle=sb.cycle()), 1,
+                         'only unset is the absence: the factory 1 shows through')
 
     @requires_plugin(TICKET.plugin, POOL.plugin)
     def test_the_cells_and_kinds_are_the_ones_the_core_knows(self):
@@ -583,8 +618,8 @@ class TestTheRegistry(PluginBase):
         """A threshold that carries a factory `default` is in force with nobody writing it: the
         ticket form asks the worker for the number and the close judges against the default.
 
-        A declaration with no default is the other half -- the shipped plugin declares none, so
-        nothing is asked until somebody writes a line (that half is the case above).
+        A declaration with no default is the other half -- nothing is asked until somebody writes a
+        line (that half is the case above).
         """
         sb = self.finished_head(reading={'audit_score': 12})
         write_plugin(self.plugins(), 'audit', {

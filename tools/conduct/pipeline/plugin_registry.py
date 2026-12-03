@@ -695,6 +695,10 @@ class _StandIn:
     **No child process starts and nothing is written.** `capture` answers the empty text without
     running anything, `run` does nothing, and `spec_path` only spells a landing spot: the validator
     must not perform a graph edit or open a session to find out whether an implementation lies.
+
+    The record-tree doors are the runtime's (`plugin_host.Context`), answered as an empty project
+    would: the layouts come from the store's one spelling, and every file a door reads is absent in
+    the stand-in project, which is the answer each door carries for an absence.
     """
 
     def __init__(self, decl: dict, project):
@@ -734,6 +738,62 @@ class _StandIn:
         """Where a node's own text would land -- a placeholder, because that layout is not this
         file's to spell (`nodes.py` owns it, and nothing here writes a file)."""
         return str(self.project / 'stand-in' / f'{node_id}.md')
+
+    def record_dir(self) -> Path:
+        return _store_doors().ledger_dir(self.project)
+
+    def project_settings(self):
+        return _json_soft(_store_doors().project_config_path(self.project))
+
+    def worktree_dir(self, node_id):
+        found = _store_doors().worktree_dir(self.project, node_id)
+        return str(found) if found is not None else None
+
+    def read_cycles(self) -> list:
+        return _store_doors().read_cycles(self.project)
+
+    def host_capability(self) -> dict:
+        path = _store_doors().host_capability_path(self.project)
+        stated = _json_soft(path)
+        stated = stated if isinstance(stated, dict) else {}
+        return {'path': path.as_posix(), 'fork': stated.get('fork') is True}
+
+    def read_route_session(self, cycle_id: str) -> dict:
+        path = _store_doors().route_session_path(self.project, cycle_id)
+        anchor = _json_soft(path)
+        anchor = anchor if isinstance(anchor, dict) else {}
+        session = anchor.get('session')
+        session = session if isinstance(session, str) and session else None
+        return {'path': path.as_posix(), 'session': session}
+
+    def declaration(self, impl_path):
+        folder = Path(impl_path).resolve().parent
+        decl = _json_soft(folder / DECLARATION)
+        return decl if isinstance(decl, dict) else None
+
+
+_STORE = None
+
+
+def _store_doors():
+    """`pipeline/store.py`, fetched by path: the engine's one spelling of the record layouts the
+    stand-in's doors hand over -- this file spells no `.superworker` of its own."""
+    global _STORE
+    if _STORE is None:
+        path = Path(__file__).resolve().parent / 'store.py'
+        _STORE = _loader().load_by_path('pf_plugin_store_doors', path, register=True, reuse=True)
+    return _STORE
+
+
+def _json_soft(path: Path):
+    """One JSON file read the way every door reads it: the parsed value, or `None` when it is not
+    there or does not read. The tolerance is the runtime door's decision (`plugin_host` decides it
+    once); the stand-in hands the same answer, and in an empty project that answer is always
+    "absent"."""
+    try:
+        return json.loads(path.read_text(encoding='utf-8'))
+    except (OSError, ValueError):
+        return None
 
 
 def _cell_value(cell: dict):

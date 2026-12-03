@@ -13,12 +13,12 @@ reads.
 Not every knob takes every layer: a core setting is how this project or this machine behaves (the
 project and global layers), while a knob a plugin declares walks the whole chain. A write into a
 layer the knob does not take is refused here, naming the layers it does take. The line's own knobs
-are the mirror image in two grades: a folded knob (`when_shelved` / `stop_after_nodes` / `model` /
-`spawner`) takes the cycle layer only, and this command is its one door -- a wide write of one of
-them is refused, because a value in a project or a global file would be a setting nothing reads.
-`parallel` is a chain knob (the line, the project, the machine, the factory 1): a line that states
-no width inherits, and `config set parallel <n> --cycle <line>` is still how its own slot is
-written. `kind` rides on the line record too, in its own cell -- the record's `kind` key, never the
+are the mirror image in two grades: a folded knob (`when_shelved` / `spawner`) takes the cycle layer
+only, and this command is its one door -- a wide write of one of them is refused, because a value in
+a project or a global file would be a setting nothing reads. `parallel` and `model` are chain knobs
+(the line, then the project -- and for the width, the machine and the factory 1): a line that states
+none inherits, and `config set parallel <n> --cycle <line>` is still how its own slot is written.
+`kind` rides on the line record too, in its own cell -- the record's `kind` key, never the
 `policies` slot; the default `code` is the absent key, so `config set kind code --cycle <line>`
 clears the cell rather than writing a word for the default.
 

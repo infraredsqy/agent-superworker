@@ -317,7 +317,7 @@ class Sandbox:
 
         `note` comes through `extra`; `cycle` / `node` name the binding by hand, which is what a
         session does while two lines run side by side. How far a line runs is not recorded here --
-        that is the line's own `stop_after_nodes` policy (see `set_policy`).
+        the stop point lives in the graph, on the node's own `mode` (`add_node`).
         """
         args = ['instruction', 'add', '--text', text]
         if scope:

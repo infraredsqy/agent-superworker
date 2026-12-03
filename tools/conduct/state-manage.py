@@ -130,7 +130,7 @@ def _target_layer(args) -> str:
 #: for one thing, and changing one while forgetting the other forks that command's behaviour from its
 #: `--help`.
 _ROUTES = {
-    ('init', None): lambda a: cmd_init(a.project, a.mode, a.own_repo),
+    ('init', None): lambda a: cmd_init(a.project, a.own_repo),
     ('register', None): lambda a: cmd_register(a.project),
     ('migrate', None): lambda a: cmd_migrate(a.generation, a.project, a.home),
     ('clean-temp', None): lambda a: cmd_clean_temp(a.project, a.node, a.yes, a.force),
@@ -414,32 +414,35 @@ def main(argv=None) -> None:
     p_cfg = sub.add_parser(
         'config',
         help="One knob on one chain: factory default, then global, project, this line and this "
-             "node -- the narrowest layer that states it wins. The line's own knobs (`parallel` / "
-             "`when_shelved` / `stop_after_nodes` / `model` / `spawner`) take the line layer only: "
-             "`config set <key> <value> --cycle <id>` is their door",
-        description='Every setting is a knob with a kind, and one chain: this node -> this line -> '
+             "node -- the narrowest layer that states it wins. The line's policy `when_shelved` "
+             "takes the line layer only (`config set <key> <value> --cycle <id>` is its door), "
+             "while `parallel` and `model` take the project layer too",
+        description="Every setting is a knob with a kind, and one chain: this node -> this line -> "
                     'this project -> this machine -> factory default. Narrower layers cover wider '
                     'ones, and the same name may be stated on several layers at once: the '
                     'resolution is deterministic, and `list` / `get` always say which layer the '
                     'value in force came from. The table is the built-in settings plus every knob the '
                     'installed plugins declare -- `list` prints it, and a name nobody declares is '
-                    'refused. Not every knob takes every layer: a core setting takes the project and '
-                    'global layers, a plugin\'s knob takes all four (`set` names the layers a knob '
-                    'takes when it refuses one). The line\'s own knobs -- `parallel`, '
-                    '`when_shelved`, `stop_after_nodes`, `model`, `spawner`, plus every knob a '
-                    'declaration brings that takes the line layer -- ARE cycle-layer knobs: '
-                    '`config set <key> <value> --cycle <id>` writes them onto the line record, and '
-                    'a wide write of one of them is refused, because a value in a project or a '
-                    'global file would be a setting nothing reads (`get` without `--cycle` refuses '
-                    'them the same way). '
-                    'The two file layers are `~/.superworker/config.json` (global: travels with the '
-                    'person and the machine, never generated for you) and `<project>/.superworker/'
+                    'refused. Not every knob takes every layer: the engine\'s cells take the layers '
+                    'they declare -- the line\'s own policy `when_shelved` takes the line layer '
+                    'only, so naming `--cycle <id>` is how it is read and written, and `key` widens '
+                    'to it exactly then; the line\'s `model` route takes the line layer and the '
+                    'project layer, so a wide read answers the route this line inherits and '
+                    '`--cycle <id>` carries the line\'s own on top; the line\'s `kind` takes the '
+                    'line layer only too, and its value lands on the `kind` field of the line record '
+                    'itself rather than in its `policies` slot -- the settings verbs are still its '
+                    'only door; `parallel` takes the line layer and the two wide ones too, so a '
+                    'plain wide read answers it and a line naming `--cycle <id>` carries its own '
+                    'width on top -- and a plugin\'s knob takes all four by default. The two file '
+                    'layers are `~/.superworker/config.json` (global: travels with the person and '
+                    'the machine, never generated for you) and `<project>/.superworker/'
                     'config.json` (travels with the project; `init` puts an empty `{}` there); the '
                     'two narrow ones ride on the cycle record and on one node\'s own '
                     '`config.json`. `set` stores a value and `unset` drops that one layer\'s entry '
                     '-- a switch is turned off by setting `off`, while dropping its entry is '
-                    '`unset`. `set` / `unset` write exactly one layer: the project layer unless '
-                    '--global / --cycle / --node says otherwise.',
+                    '`unset`; for a number / integer / word `off` is not a value, and `unset` is '
+                    'the only way off. `set` / `unset` write exactly one layer: the project layer '
+                    'unless --global / --cycle / --node says otherwise.',
         formatter_class=argparse.RawDescriptionHelpFormatter)
     cfg_sub = p_cfg.add_subparsers(dest='config_command')
     knob_choices = sorted(knobs.specs())
@@ -629,25 +632,20 @@ def main(argv=None) -> None:
     p_init = sub.add_parser(
         'init',
         help='Put `.superworker/` in place: the one setup act, run once per project',
-        description='Write `.superworker/.gitignore` and `.superworker/.gitattributes`, and decide whether this '
-                    'project commits its `.superworker/` or keeps that directory to itself. `--local` (the '
-                    'default) writes one line into the repository\'s `info/exclude` -- a per-clone '
-                    'file, so no teammate ever sees a line about a directory that does not exist '
-                    'for them -- and gives `.superworker/` its own repository unless `--no-own-repo`. '
-                    '`--commit` takes the exclude line back out and lets `.superworker/` travel with the '
-                    'project. Idempotent: re-running it never does anything twice, and switching '
-                    'modes is just running it again with the other flag.',
+        description='Write the four layout files, keep `.superworker/` out of the project repository '
+                    'with one line in its `info/exclude` (a per-clone file, so no teammate ever sees '
+                    'a line about a directory that does not exist for them), and register the merge '
+                    'driver. The records belong to the machine that runs the pipeline: a record '
+                    'directory the project\'s git already tracks is refused outright -- taking it '
+                    'back out of history is a person\'s decision, not a flag. Gives `.superworker/` '
+                    'its own repository unless `--no-own-repo`. Idempotent: re-running it never does '
+                    'anything twice.',
         formatter_class=argparse.RawDescriptionHelpFormatter)
     p_init.add_argument('--project', default=None, help='Project root (default: current directory)')
-    p_mode = p_init.add_mutually_exclusive_group()
-    p_mode.add_argument('--local', dest='mode', action='store_const', const='local', default='local',
-                        help='Keep `.superworker/` out of the project\'s repository (the default)')
-    p_mode.add_argument('--commit', dest='mode', action='store_const', const='commit',
-                        help='Let `.superworker/` go into the project\'s repository')
     p_init.add_argument('--own-repo', dest='own_repo', action='store_true', default=True,
-                        help='Local mode only: give `.superworker/` a repository of its own (the default)')
+                        help='Give `.superworker/` a repository of its own (the default)')
     p_init.add_argument('--no-own-repo', dest='own_repo', action='store_false',
-                        help='Local mode only: leave `.superworker/` as plain ignored files')
+                        help='Leave `.superworker/` as plain ignored files')
 
     p_reg = sub.add_parser(
         'register',
@@ -666,13 +664,16 @@ def main(argv=None) -> None:
                     'named on the command line (`0.1.0`) -- the records 0.1.x wrote. The directory '
                     'rename comes first; then its attachments follow: the repository\'s ignore line, '
                     'the record directory\'s `.gitattributes`, its usage note, the merge driver\'s '
-                    'registration, the machine layer\'s settings (copied, never over a file already '
-                    'at the new home), and every stored `plan_path` value that still names the old directory. The '
-                    'records are '
-                    'then swept to LF. A workspace whose records are already moved is empty work. '
-                    'Five states refuse instead of guessing -- both directories present, an old '
-                    'directory nobody init-ed, one the project\'s git tracks, a run in flight, a '
-                    'parallel-mode worktree -- and each says to consult an agent.',
+                    'registration, and the machine layer\'s settings (copied, never over a file '
+                    'already at the new home). The records are then swept to LF. A stored `plan_path` '
+                    'that still names the old directory is its owner\'s to repoint: the pool\'s own '
+                    'plugin is asked through its door, and the report carries what it answered -- a '
+                    'project whose plugins carry no door gets one warning naming the step as undone. '
+                    'A workspace whose records are already moved is empty work. Five states refuse '
+                    'instead of guessing -- both locations occupied (a plain file at the record root '
+                    'is occupied too), an old directory nobody init-ed, one the project\'s git '
+                    'tracks, a run in flight, a parallel-mode worktree -- and each says to consult '
+                    'an agent.',
         formatter_class=argparse.RawDescriptionHelpFormatter)
     p_mig.add_argument('generation', nargs='?', default=None, metavar='GENERATION',
                        help='Which writer laid these records down; without it, the known ones are '

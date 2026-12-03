@@ -35,14 +35,13 @@
 | `kind` | 线的类型 | `code`（缺省，缺省时不落盘）/ `art` / `doc` / `none`；按类型订阅的插件只在对得上的线上被问 |
 | `policies.when_shelved` | 搁置时怎么办 | 自己的节点没交付（于是被搁置）时：`stop`（缺省，停下等人）还是 `continue`（接着挑下一个）。**两种取值下节点都标 `shelved`** |
 | `policies.parallel` | 同时持有几个节点 | 正整数；线不写就沿链继承（项目层 → 机器层 → 出厂 1） |
-| `policies.stop_after_nodes` | 跑够几个节点就停 | 正整数；不写就没有这个停点，也放宽不了节点自己的 mode |
-| `policies.model` | 会话用什么模型 | `provider/model`，落在线记录上的一个词旋钮；派发链不读它 —— 会话的模型归 spawner 一侧当场定 |
+| `policies.model` | 会话用什么模型 | `provider/model`，收线层与项目层：宽读回答该线继承的 route，`--cycle <线>` 才带线自己的；派发链不读它 —— 会话的模型归 spawner 一侧当场定 |
 | `policies.spawner` | 会话由谁开 | `dsh` / `zcode` |
 
-这些名字收 `cycle` 层（`parallel` 连项目与全局两层一起收）：`policies.` 是策略的落点，`kind`
+这些名字收 `cycle` 层（`parallel` / `model` 连项目层一起收）：`policies.` 是策略的落点，`kind`
 在记录自己的格子上，写它们的门是 `sw config set <键> <值> --cycle <线>`（数值/词条用 `off`
-取消）。`when_shelved` / `stop_after_nodes` / `model` / `spawner` 这几个宽层写它们会被当场
-拒绝，`config get` 不点名线也拒读 —— 宽层里的一个值没有读者，这正是这张表不许出现的东西。
+取消）。`when_shelved` / `spawner` 这几个宽层写它们会被当场拒绝，`config get` 不点名线也拒读
+—— 宽层里的一个值没有读者，这正是这张表不许出现的东西。
 （链本身、以及哪些旋钮落在哪些层，见 [`./conduct-state.md`](./conduct-state.md) 的「设置」一节。）
 
 `state.json` 顶层还有一个 `current`：默认线指针，`cycle start` 写下，缺 `--cycle` 的调用先走它。
@@ -55,7 +54,7 @@
 | `paused` | 暂停 | 显式暂停位在；不再认领、不再开会话，在手的照常结算 |
 | `archived` | 归档 | 子图全交付且手里空着 —— 一个里程碑。染色是显式的继续 |
 | `running` | 在跑 | 手里持有节点 |
-| `waiting` | 等人 | 手里没活，但门前有一道停闸：`checkpoint` 未批、节点被搁置未救、或跑够 `stop_after_nodes` |
+| `waiting` | 等人 | 手里没活，但门前有一道停闸：`checkpoint` 未批、或节点被搁置未救 |
 | `idle` | 空转 | 手里没活，门前也没有闸 |
 
 ## 三、轴 ③ 交接单上的判决

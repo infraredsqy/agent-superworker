@@ -20,10 +20,10 @@ from .actions import (_ask, _close_commands, _dispatch_many, _holding_tail, _ins
                       _stop_action, attention_items)
 
 
-def stop_criterion(cycle: dict, node: dict | None) -> tuple:
-    """(must_stop, why). Invariant: the line's count may only TIGHTEN the stop rule.
+def stop_criterion(node: dict | None) -> tuple:
+    """(must_stop, why). Only the node's own `mode` speaks here.
 
-    **Whether this line runs on is decided first by the node's own mode, and the human gate sits in
+    **Whether this line runs on is decided by the node's own mode, and the human gate sits in
     a different place in each of the three tiers.** `auto` has no human gate: the close opens the
     next node itself; `manual`'s gate is in the slot's session -- the whole slot is a back-and-forth
     with the user, and `completed` on the note is the user's own "mark it done, carry on", so the
@@ -31,10 +31,9 @@ def stop_criterion(cycle: dict, node: dict | None) -> tuple:
     and stops, and the next node opens only once the human has approved the delivery
     (`sw dag approve`).
 
-    Only then does the line's own `stop_after_nodes` get its word: once this many of its nodes have
-    closed, the line stops too. That count rides on the line record (`sw config set stop_after_nodes
-    <n> --cycle <line>`), it is read after the mode, and it can therefore add a stop point but
-    never take the checkpoint gate away; absent, it adds nothing.
+    The line's own `when_shelved` then says whether a round that did not deliver stops the line.
+    Those are the only two stop points there are, and both are laid down before the line runs: a
+    count in the settings could only add a hidden third one.
 
     `_settle_plan` uses this same rule for the session's own closing call, and nothing a caller says
     can pry it open: the settle takes no `--continue` / `--stop`, so the rule is the only voice.
@@ -43,12 +42,6 @@ def stop_criterion(cycle: dict, node: dict | None) -> tuple:
     if mode == 'checkpoint':
         return True, ('node mode=checkpoint: this round is done, and the next node opens only '
                       'once you approve it')
-    cap = cycle_policy(cycle).get('stop_after_nodes')
-    if isinstance(cap, int) and cap >= 1:
-        # "stop after N": this close is the Nth -- by now all N nodes have been delivered.
-        done = len(cycle.get('path') or []) + 1
-        if done >= cap:
-            return True, f'line policy stop_after_nodes={cap}: stop after {cap} nodes'
     return False, ''
 
 
@@ -74,15 +67,13 @@ def line_stop_gate(cycle: dict, nodes: dict) -> dict | None:
     """A derived stop gate read off the line's path, its policies and the graph: whether this line is
     blocked from picking any new node right now without human action.
 
-    Three gates, checked in order (node-level human gates first, then the line count):
+    Two gates, checked in order:
 
       1. Unapproved checkpoint: the most recent step on the path delivered a `mode=checkpoint` node
          whose current graph status is still `completed` and whose approval does not cover that
          delivery (`sw dag approve <node>` clears it).
       2. Shelved stop: the most recent step did not deliver, the line's `when_shelved` is not
          `continue`, and that node is still `shelved` on the graph (`sw dag revive <node>` clears it).
-      3. `stop_after_nodes`: the path has reached the configured count
-         (`sw config unset stop_after_nodes --cycle <id>` clears it).
 
     A gate is a reading, never a record: nothing on disk says "stopped", and the gate re-derives
     itself off the records every time it is asked. Anything that clears its own condition -- an
@@ -110,12 +101,6 @@ def line_stop_gate(cycle: dict, nodes: dict) -> dict | None:
                                f'is shelved; to carry on: sw dag revive {last["node"]}, then '
                                f'sw advance --cycle {cycle["id"]} --json')}
 
-    cap = policy.get('stop_after_nodes')
-    if isinstance(cap, int) and cap >= 1 and len(path) >= cap:
-        return {'kind': 'stop_after_nodes', 'node_id': (last or {}).get('node'),
-                'reason': (f'line policy stop_after_nodes={cap}: stop after {cap} nodes '
-                           f'(ran {len(path)}); to carry on: sw config unset stop_after_nodes '
-                           f'--cycle {cycle["id"]}, then sw advance --cycle {cycle["id"]} --json')}
     return None
 
 
@@ -131,8 +116,7 @@ def cycle_derived_state(cycle: dict, nodes: dict) -> str:
         return 'archived'
     if _holding_ids(cycle):
         return 'running'
-    gate = line_stop_gate(cycle, nodes)
-    if gate is not None and gate['kind'] in ('checkpoint', 'shelved'):
+    if line_stop_gate(cycle, nodes) is not None:
         return 'waiting'
     return 'idle'
 
@@ -446,7 +430,7 @@ def _settle_plan(project: Path, cycle: dict, node_id: str, sig: dict,
         # A one-slot line's close is its whole round, so the gate is asked whatever the graph has
         # next. A line holding several asks only when nothing was filled: a slot that CAN be
         # refilled carries the line on regardless.
-        must_stop, why = stop_criterion(cycle, node_row(dag, node_id))
+        must_stop, why = stop_criterion(node_row(dag, node_id))
         if must_stop:
             decision, stop_why = 'stop', why
 
@@ -538,9 +522,6 @@ def _settle_plan(project: Path, cycle: dict, node_id: str, sig: dict,
             if mode_for(node_id, dag) == 'checkpoint':
                 reason += (f'; to carry on: sw dag approve {node_id}, then '
                            f'sw advance --cycle {cycle["id"]} --json')
-            elif policy.get('stop_after_nodes'):
-                reason += (f'; to carry on: sw config unset stop_after_nodes '
-                           f'--cycle {cycle["id"]}, then sw advance --cycle {cycle["id"]} --json')
         elif not filled and carry_on:
             # Nothing is being filled: either this line still holds work (the baton is on those
             # closes), or the graph has nothing it can pick -- and then say which of the two.

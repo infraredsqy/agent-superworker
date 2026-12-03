@@ -19,9 +19,12 @@ claiming is how work is taken, not a property of a line. What lives here is the 
 A line's policies are cycle-layer knobs (`state/knobs.py`'s table): their kind, vocabulary and
 factory value are read off the knob table and this file keeps no second copy, so the word face
 (`sw config set <key> <value> --cycle <id>`), the chain's own reading and this record-side writer
-cannot drift apart. `parallel` and `kind` take wide layers too (`parallel`: project, global) or a
-chain slot of their own (`kind` lives on the record's `kind` cell, not in `policies`), so neither is
-folded into `cycle_policy` -- the chain reads them.
+cannot drift apart. A knob that also takes a wide layer (`parallel` and `model`) is a chain knob --
+the chain reads it with its own fall-through to the project layer, so folding it here would read as
+"one line can override the project" where the chain says otherwise -- and `kind` is a chain knob of
+the other kind: its value lives on the record's `kind` cell, never in `policies`, so the two
+spellings of a line's make-up do not melt into one another. The readings that print a whole set lay
+the chain's answers on top (`_policy_line`, the `Policy:` row).
 
 A line carries no status word. The five states a human reads -- running / waiting / paused /
 archived / idle -- are derived (`planner`'s `cycle_derived_state` through `_load_pipeline`): the
@@ -548,9 +551,8 @@ def cmd_cycle_current() -> None:
         # ● running, ○ waiting on a human or paused -- one glance says whether this line moves on
         # by itself.
         mark = '●' if word == 'running' else '○'
-        policy = ', '.join(f'{k}={v}' for k, v in cycle_policy(c).items())
         print(f'{mark} {c["id"]} — {c.get("title","")}  [{word}]  kind: {cycle_kind_of(c)}')
-        print(f'  Policy: {policy}  Steps walked: {len(c.get("path") or [])}')
+        print(f'  Policy: {_policy_line(c)}  Steps walked: {len(c.get("path") or [])}')
         holding = _holding_of(c)
         if holding:
             for item in holding:
@@ -747,8 +749,8 @@ _SPECS = {key: cell for key, cell in knobs.specs().items()
           and 'cycle' in knobs.layers_of(cell)
           and not ({'project', 'global'} & set(knobs.layers_of(cell)))}
 #: The gate table: every knob that takes the cycle layer at all -- the same cells the chain reads,
-#: so a write refuses exactly what a read would skip. `parallel` and `kind` live here beside the
-#: folded set.
+#: so a write refuses exactly what a read would skip. `parallel`, `model` and `kind` live here
+#: beside the folded set.
 POLICY_SPECS = {key: cell for key, cell in knobs.specs().items()
                 if 'cycle' in knobs.layers_of(cell)}
 #: The knobs every line carries a value for, in the order a reading prints them. Their defaults are
@@ -757,8 +759,8 @@ POLICY_DEFAULTS = {key: spec['default'] for key, spec in _SPECS.items()
                    if spec.get('default') is not None}
 POLICY_VALUES = {key: tuple(_SPECS[key].get('values') or ())
                  for key in POLICY_DEFAULTS if _SPECS[key]['kind'] == 'word'}
-#: Integer policies: an integer value, with `off` to cancel. `stop_after_nodes` lives here (a count
-#: with no default). `parallel` does not: it takes the wide layers too, so the chain reads it.
+#: Integer policies: an integer value, with `off` to cancel. `parallel` does not live here: it
+#: takes the wide layers too, so the chain reads it -- today the folded set carries no integer.
 POLICY_COUNTS = tuple(sorted(key for key, spec in _SPECS.items() if spec['kind'] == 'integer'))
 #: Numeric policies: no candidate table, the value parses as a number; `off` cancels (absent means
 #: "not configured"). The thresholds of the plugins that declare a metric land here -- they are
@@ -766,7 +768,8 @@ POLICY_COUNTS = tuple(sorted(key for key, spec in _SPECS.items() if spec['kind']
 POLICY_NUMBERS = tuple(sorted(key for key, spec in _SPECS.items() if spec['kind'] == 'number'))
 #: Word policies: the value must be in the candidate table, `off` clears it, and there is no
 #: default -- a line that never configured it falls to the next level of the chain, and nothing
-#: changes. `model` and `spawner` live here, and so does a plugin's word knob that names no default.
+#: changes. `spawner` lives here, and so does a plugin's word knob that names no default; `model`
+#: does not (it takes the project layer too, so the chain reads it).
 POLICY_WORDS = tuple(sorted(key for key, spec in _SPECS.items()
                             if spec['kind'] == 'word' and spec.get('default') is None
                             and key not in POLICY_DEFAULTS))
@@ -783,10 +786,10 @@ def cycle_policy(cycle: dict) -> dict:
     plus every value the line states on its own record, parsed by its kind.
 
     A value the kind refuses (a hand-edited record) is read as not stated rather than raising: the
-    reading side of a state record is tolerant, the writing side is what refuses. `parallel` and
-    `kind` are not in the set -- the chain reads them (`pipeline.cycle_parallel`, and the record's
-    own `kind` cell); the verbs that print a whole set lay the chain's width on top when a reader
-    asks for it.
+    reading side of a state record is tolerant, the writing side is what refuses. `parallel`,
+    `model` and `kind` are not in the set -- the chain reads the first two (`pipeline.cycle_parallel`,
+    and `_policy_line`'s route reading below) and the record's own `kind` cell carries the third; the
+    readings that print a whole set lay the chain's answers on top.
     """
     stated = cycle.get('policies') or {}
     out = dict(POLICY_DEFAULTS)
@@ -798,6 +801,22 @@ def cycle_policy(cycle: dict) -> dict:
         if parsed is not None:
             out[key] = parsed
     return out
+
+
+def _policy_line(cycle: dict) -> str:
+    """The set the `Policy:` row prints: the folded policies, then the two chain knobs laid on top --
+    the width and the route take the wide layers too, so neither is folded and both are answered by
+    the chain. The route is laid on only when somebody states one: an unset route everywhere is the
+    absence of the key, which is exactly how a reader reads it."""
+    pipeline = _load_pipeline()
+    parallel = pipeline.cycle_parallel(None, cycle)
+    route = {key: (value, _source) for key, (value, _source)
+             in knobs.resolve(None, cycle=cycle).items()}.get('model', (None, None))[0]
+    chain = {'parallel': parallel}
+    if isinstance(route, str) and route:
+        chain['model'] = route
+    merged = {**cycle_policy(cycle), **chain}
+    return ', '.join(f'{key}={value}' for key, value in merged.items())
 
 
 def _parse_policy_value(key: str, text: str):

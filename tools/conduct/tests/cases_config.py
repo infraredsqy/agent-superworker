@@ -15,10 +15,12 @@ What is worth a case here, because each fails silently otherwise:
   * which layers a knob takes is its own business: a core setting takes the project and global layers
     only, while a declared knob takes all four unless its own `layers` cell names a narrower set -- a
     write anywhere else is refused, naming the layers it does take
-  * the line's own knobs (`when_shelved` / `parallel` / `stop_after_nodes` / `model` / `spawner`)
-    take the cycle layer only: `set` / `unset` name the line with `--cycle <id>` and land on the
-    line record's `policies` cell; a wide write of one is refused, a wide `list` leaves them out,
-    and a wide `get` refuses naming the flag that is missing
+  * the line's own knobs are two grades: a folded knob (`when_shelved` / `spawner` / `kind`) takes
+    the cycle layer only -- `set` / `unset` name the line with `--cycle <id>` and land on the line
+    record's `policies` cell, a wide write of one is refused, a wide `list` leaves it out, and a
+    wide `get` refuses naming the flag that is missing -- while `parallel` and `model` take the
+    project layer too: a wide read answers what a line inherits and `--cycle <id>` carries the
+    line's own on top
   * `list` prints `key = value (layer)`; `get` prints the value alone (that one line is what a skill
     reads), and `-` when no layer states it and there is no factory value
   * `--global` reads the machine layer alone: the person's own default, before any project states
@@ -237,24 +239,44 @@ class TestConfig(unittest.TestCase):
 
     def test_the_line_knobs_read_their_kinds(self):
         """One line knob per kind boundary: the word knob with a vocabulary refuses a word off it,
-        the counts take a positive integer, and `unset` is how an entry is dropped."""
+        and `unset` is how an entry is dropped. A retired policy word (`stop_after_nodes`) refuses
+        like any unknown key."""
         self.assertEqual(0, self.state('cycle', 'create', 'c1').returncode)
         self.assertEqual(0, self.set_('when_shelved', 'continue', '--cycle', 'c1').returncode)
-        self.assertEqual(0, self.set_('stop_after_nodes', '3', '--cycle', 'c1').returncode)
         self.assertEqual(0, self.set_('spawner', 'dsh', '--cycle', 'c1').returncode)
         policies = self.read_state()['cycles'][0]['policies']
-        self.assertEqual({'when_shelved': 'continue', 'stop_after_nodes': 3, 'spawner': 'dsh'},
-                         policies)
+        self.assertEqual({'when_shelved': 'continue', 'spawner': 'dsh'}, policies)
 
-        for key, value in (('when_shelved', 'maybe'), ('stop_after_nodes', '0'),
+        for key, value in (('when_shelved', 'maybe'), ('stop_after_nodes', '3'),
                            ('spawner', 'claude'), ('parallel', '1.5'), ('kind', 'prose')):
             with self.subTest(key=key, value=value):
                 refused = self.set_(key, value, '--cycle', 'c1')
                 self.assertNotEqual(0, refused.returncode, f'{key}={value} must be refused')
                 self.assertIn(key, refused.stderr)
-        self.assertEqual({'when_shelved': 'continue', 'stop_after_nodes': 3, 'spawner': 'dsh'},
+        self.assertEqual({'when_shelved': 'continue', 'spawner': 'dsh'},
                          self.read_state()['cycles'][0]['policies'],
                          'a refused write leaves the line record untouched')
+
+    def test_the_model_route_takes_the_line_layer_and_the_project_layer(self):
+        """`model` is a chain knob: `--cycle <id>` carries the line's own route on top, a wide write
+        lands on the project layer and a wide read answers the route the line inherits -- and a
+        word route is free text, so any word is a route."""
+        self.assertEqual(0, self.state('cycle', 'create', 'c1').returncode)
+        self.assertEqual(0, self.set_('model', 'prov/line', '--cycle', 'c1').returncode)
+        self.assertEqual({'model': 'prov/line'}, self.read_state()['cycles'][0]['policies'])
+        self.assertEqual(('prov/line', 'cycle c1'), self.effective('--cycle', 'c1')['model'])
+
+        self.assertEqual(0, self.set_('model', 'prov/project').returncode)
+        self.assertEqual(('prov/project', 'project .superworker/config.json'),
+                         self.effective()['model'],
+                         'the project layer answers the route every line inherits')
+        self.assertEqual(('prov/line', 'cycle c1'), self.effective('--cycle', 'c1')['model'],
+                         "the line's own slot sits on top of the project's fall-through")
+
+        self.assertEqual(0, self.unset('model', '--cycle', 'c1').returncode)
+        self.assertEqual(('prov/project', 'project .superworker/config.json'),
+                         self.effective('--cycle', 'c1')['model'],
+                         'unset steps back to the fall-through, it does not pin anything')
 
     def test_kind_lands_on_its_own_cell(self):
         """`kind` is a cycle-layer knob whose value is NOT a policy: it rides on the record's `kind`

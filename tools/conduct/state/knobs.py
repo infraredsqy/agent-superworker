@@ -25,16 +25,16 @@ pair, and the labels the command line prints come from `source_label`.
 built-in *setting* is how this project and this machine behave -- `max_agents` is not a property of
 one line or of one node's run, and neither reader asks those layers -- so it takes the two wide ones
 only (`SETTING_LAYERS`). The line's own knobs are the mirror image in two grades: a **folded** knob
-(`when_shelved` / `stop_after_nodes` / `model` / `spawner`) takes the line layer only, and every
-reader of one truncates the chain to the line record; a **chain** knob takes the wide layers too
-(`parallel`: the line, then the project, then the machine, then the factory 1) -- the line's slot
-sits on top of the fall-through, and the plan's slot count and a line's opening pin read the whole
-chain. `kind` rides on the line record too, in its own cell (the record's `kind` key, not
-`policies` -- see `_cycle_layer`). A knob a plugin declares is read through the whole chain by the
-plugin host, so it takes all four unless its own declaration narrows the set (`layers`, copied in by
-`plugin_registry.knob_specs`). A value hand-written into a layer the knob does not take is
-*reported* when that layer file is read and never quietly ignored: a setting nobody reads is exactly
-the complaint this table exists to end.
+(`when_shelved` / `spawner`) takes the line layer only, and every reader of one truncates the chain
+to the line record; a **chain** knob takes the wide layers too (`parallel`: the line, then the
+project, then the machine, then the factory 1; `model`: the line, then the project -- the spawner
+side answers what is left) -- the line's slot sits on top of the fall-through, and the plan's slot
+count and a line's opening pin read the whole chain. `kind` rides on the line record too, in its own
+cell (the record's `kind` key, not `policies` -- see `_cycle_layer`). A knob a plugin declares is
+read through the whole chain by the plugin host, so it takes all four unless its own declaration
+narrows the set (`layers`, copied in by `plugin_registry.knob_specs`). A value hand-written into a
+layer the knob does not take is *reported* when that layer file is read and never quietly ignored: a
+setting nobody reads is exactly the complaint this table exists to end.
 
 `worktree_mode`'s factory value is a condition rather than a constant (`fork` in a git project, `off`
 otherwise), so its cell states no default and `default_of` computes it. A knob with no default at all
@@ -126,7 +126,7 @@ BUILTIN = {
     },
     # The line's own knobs: a knob that takes the line layer rides on the line record, so
     # `sw config set <key> <value> --cycle <id>` is the one door that writes it there. A knob that
-    # takes a wide layer too (`parallel`) is a chain knob: the chain reads it with its own
+    # takes a wide layer too (`parallel`, `model`) is a chain knob: the chain reads it with its own
     # fall-through, and the line's slot sits on top. `kind` rides on the record as well, but in its
     # own cell (see `_cycle_layer`): a line's make-up is not a policy.
     'when_shelved': {
@@ -155,21 +155,15 @@ BUILTIN = {
                    'them; the value rides on the record\'s `kind` cell, and the default `code` '
                    'writes no key at all',
     },
-    'stop_after_nodes': {
-        'kind': 'integer',
-        'default': None,
-        'layers': ('cycle',),
-        'summary': 'stop this line once this many of its nodes have closed (the line\'s own stop '
-                   'point, added on top of the node\'s own `mode`); unset means no count',
-    },
     'model': {
         'kind': 'word',
         'default': None,
-        'layers': ('cycle',),
-        'summary': 'the model word this line carries on its record (free text); nothing in this '
-                   'tree reads it -- a session\'s model is answered on the spawner side '
-                   '(`DSH_CONDUCT_SPAWN_MODEL`, else the spawner\'s own default; the dsh spawner '
-                   'states none)',
+        'layers': ('cycle', 'project'),
+        'summary': 'which model the sessions this line opens use (`provider/model`, carried '
+                   'whole to the opener; a call\'s own --model wins over it); a line that states '
+                   'none inherits the project layer, and unset everywhere leaves the call and '
+                   'the spawner side in charge -- this tree\'s dispatch chain still does not '
+                   'read it (the session\'s model is answered on the spawner side)',
     },
     'spawner': {
         'kind': 'word',

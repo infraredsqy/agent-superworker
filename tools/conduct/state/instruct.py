@@ -311,9 +311,10 @@ def cmd_instruction_add(text: str, scope: str, target: str, said_by: str,
     direction -- `global` + `stage` -- because missing a real constraint is silent while an
     over-broad one is merely noisy.
 
-    **How far a line runs is not recorded here.** "Stop after three nodes" is the line's own
-    `stop_after_nodes` knob (`sw config set stop_after_nodes 3 --cycle <line>`): the stop rule reads
-    the line record, and an entry in this account takes no part in stopping.
+    **How far a line runs is not recorded here.** To stop part-way, draw that node as
+    `mode=checkpoint` -- the stop point lives in the graph, where it reads as a human gate waiting
+    for approval. The stop rule reads the graph and the line record, and an entry in this account
+    takes no part in stopping.
 
     `--scope` is what the entry is scoped to (`global`, or `cycle` for the line it was said on).
     `--cycle` is the caller naming that binding itself, which the state cannot do on its own while

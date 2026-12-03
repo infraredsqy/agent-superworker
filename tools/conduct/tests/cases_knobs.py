@@ -58,14 +58,14 @@ STATE_DIR = CONDUCT_DIR / 'state'
 #: The settings the core itself reads, stated here as the expectation and never asked of the tool.
 #: They come in three groups, and the line between them is the LAYERS cell: the three **wide**
 #: settings (`max_agents` / `test_tier` / `worktree_mode`) take the project and global layers; the
-#: **folded** knobs (`when_shelved` / `stop_after_nodes` / `model` / `spawner` / `kind`) take the
-#: cycle layer only -- a knob no wide layer can carry, which is why `sw config set --cycle` is the
-#: one door that writes it; and **parallel** is a chain knob: it takes the cycle layer and the two
-#: wide ones, so a line that states no width inherits (project, machine, factory 1). `cases_config`
+#: **folded** knobs (`when_shelved` / `spawner` / `kind`) take the cycle layer only -- a knob no
+#: wide layer can carry, which is why `sw config set --cycle` is the one door that writes it; and
+#: **parallel / model** are chain knobs: they take the cycle layer and the project layer (the width
+#: goes on to the machine and the factory 1), so a line that states none inherits. `cases_config`
 #: pins the word face; `cases_node` / `cases_parallel_slots` pin the readers.
 SETTING_NAMES = {'max_agents', 'test_tier', 'worktree_mode'}
-FOLDED_KNOB_NAMES = {'when_shelved', 'stop_after_nodes', 'model', 'spawner', 'kind'}
-LINE_KNOB_NAMES = FOLDED_KNOB_NAMES | {'parallel'}
+FOLDED_KNOB_NAMES = {'when_shelved', 'spawner', 'kind'}
+LINE_KNOB_NAMES = FOLDED_KNOB_NAMES | {'parallel', 'model'}
 #: A node id the graph knows nothing about: the node layer is one run's own file, not a DAG lookup.
 NODE = 'deadbeef-0000-1111-2222-333344445555'
 
@@ -228,9 +228,13 @@ class TestKnobTable(_Sandbox):
             self.assertEqual(('cycle',), knobs().layers_of(table[name]), name)
         self.assertEqual(('cycle', 'project', 'global'), knobs().layers_of(table['parallel']),
                          'the width is a chain knob: the line states it, the wide layers inherit')
+        self.assertEqual(('cycle', 'project'), knobs().layers_of(table['model']),
+                         'the route is a chain knob too: the line states it, the project inherits')
         self.assertEqual(1, knobs().default_of('parallel'), 'the line knobs carry factory values too')
-        self.assertIsNone(knobs().default_of('stop_after_nodes'),
-                          'a count no layer states is no count -- that is the honest default')
+        self.assertIsNone(knobs().default_of('model'),
+                          'a route nobody states is no route -- that is the honest default')
+        self.assertNotIn('stop_after_nodes', table,
+                         'the node-stop count is gone: a stop point is the node\'s own `mode`')
 
     def test_a_setting_takes_the_two_wide_layers_and_a_declared_knob_takes_all_four(self):
         """Which layers a knob takes is its own cell: the settings are how this project and this
@@ -343,14 +347,16 @@ class TestKnobChain(_Sandbox):
     def test_every_carried_knob_is_in_the_reading_even_with_no_value(self):
         """A reading answers for every knob its layers can carry, and for no other: a folded knob is
         left out of a wide reading (the wide `list` is the project's vocabulary) rather than printed
-        at a factory value no reader of that reading uses -- while a chain knob (`parallel`) is in
-        every reading, because the wide layers carry it."""
+        at a factory value no reader of that reading uses -- while a chain knob (`parallel` /
+        `model`) is in every reading, because the wide layers carry it."""
         effective = knobs().resolve(str(self.root))
         self.assertEqual(SETTING_NAMES, set(effective) & SETTING_NAMES)
         self.assertNotIn('when_shelved', effective,
                          'a folded knob has no wide reading, so a wide reading does not answer for it')
         self.assertEqual((1, 'builtin'), effective['parallel'],
                          'the chain knob is answered everywhere, at the factory 1 underneath')
+        self.assertEqual((None, 'builtin'), effective['model'],
+                         'the route is a chain knob too, resting on None when nobody states one')
         self.assertEqual((None, 'builtin'), effective['audit_limit'],
                          'a knob with no factory value rests on None, not on a guess')
 
@@ -358,8 +364,6 @@ class TestKnobChain(_Sandbox):
         self.assertTrue(LINE_KNOB_NAMES <= set(carried),
                         'naming the line widens the reading to the line\'s own knobs')
         self.assertEqual((1, 'builtin'), carried['parallel'])
-        self.assertEqual((None, 'builtin'), carried['stop_after_nodes'],
-                         'a count with no factory value reads as "no count"')
         self.assertEqual(('code', 'builtin'), carried['kind'],
                          'the work kind carries a factory value like any other knob')
 
@@ -388,7 +392,9 @@ class TestKnobChain(_Sandbox):
     def test_a_cycle_value_nobody_can_parse_is_not_stated(self):
         """The cycle layer is a state record, and this tool reads those tolerantly: a hand-edited
         value that fails its kind -- a plugin's threshold or one of the line's own knobs -- drops
-        out of the resolution instead of stopping it."""
+        out of the resolution instead of stopping it. A key no knob declares any more (a word the
+        table retired) is skipped the same way: an old record that still carries it reads as if it
+        had never been written."""
         self.write_project({'max_agents': 4})
         effective = knobs().resolve(str(self.root), cycle={'id': 'c1',
                                                            'policies': {'max_agents': 'three'}})
@@ -399,26 +405,37 @@ class TestKnobChain(_Sandbox):
                                                                     'stop_after_nodes': 0}})
         self.assertEqual((1, 'builtin'), effective['parallel'],
                          'a count the kind refuses is not stated; the factory value shows through')
-        self.assertEqual((None, 'builtin'), effective['stop_after_nodes'],
-                         'no parseable count is no count')
+        self.assertNotIn('stop_after_nodes', effective,
+                         'a retired policy word is skipped like any unknown word on a record')
 
     def test_a_line_knob_is_answered_by_the_record_the_reading_names(self):
         """The line's own knobs read off the cycle record when -- and only when -- that line is in
         the reading: a folded knob stated on `c1` is in force for `c1`, invisible to a wide
-        reading; `parallel` stated on `c1` is in force for `c1` too, but the wide layers still
-        answer it (the chain knob's fall-through)."""
+        reading; `parallel` or `model` stated on `c1` is in force for `c1` too, but the wide layers
+        still answer it (the chain knob's fall-through)."""
         knobs_mod = knobs()
-        record = {'id': 'c1', 'policies': {'parallel': 2, 'stop_after_nodes': 3,
+        record = {'id': 'c1', 'policies': {'parallel': 2, 'model': 'prov/route',
                                            'when_shelved': 'continue'},
                   'kind': 'art'}
 
         self.assertNotIn('when_shelved', knobs_mod.resolve(str(self.root)))
         carried = knobs_mod.resolve(str(self.root), cycle=record)
         self.assertEqual((2, 'cycle'), carried['parallel'])
-        self.assertEqual((3, 'cycle'), carried['stop_after_nodes'])
+        self.assertEqual(('prov/route', 'cycle'), carried['model'])
         self.assertEqual(('continue', 'cycle'), carried['when_shelved'])
         self.assertEqual(('art', 'cycle'), carried['kind'],
                          'the work kind reads off its own record cell, not out of `policies`')
+
+        self.write_project({'model': 'prov/wide'})
+        inherited = knobs_mod.resolve(str(self.root), cycle={'id': 'c1'})
+        self.assertEqual(('prov/wide', 'project'), inherited['model'],
+                         'a line that states no route inherits the project\'s')
+        self.assertEqual(('prov/route', 'cycle'),
+                         knobs_mod.resolve(str(self.root), cycle=record)['model'],
+                         'the line\'s own route sits on top of the project\'s fall-through')
+        wide = knobs_mod.resolve(str(self.root))
+        self.assertEqual(('prov/wide', 'project'), wide['model'],
+                         'the wide read answers the route every line inherits')
 
 
 class TestKnobTicketReadings(_Sandbox):

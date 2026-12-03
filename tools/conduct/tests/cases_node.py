@@ -380,52 +380,20 @@ class TestStopRule(Base):
         self.assertEqual(sb.plan('cyc')['action'], 'stop_pipeline',
                          'the checkpoint gate stands after the close')
 
-    def test_the_lines_own_count_can_tighten_it(self):
-        sb = self.make()
-        ids = sb.add_chain(3)
-        sb.start_cycle(nodes=ids)
-        sb.set_policy('cyc', 'stop_after_nodes', 2)
-        final, _ = self.run_to_stop(sb)
-
-        self.assertEqual(final['action'], 'stop_pipeline')
-        self.assertIn('stop_after_nodes=2', final['reason'])
-        self.assertIn('config unset stop_after_nodes --cycle cyc', final['reason'])
-        self.assertEqual(sb.path_nodes(), ids[:2])
-        self.assertEqual(sb.dag_status(ids[2]), 'todo')
-
-    def test_the_second_close_is_where_a_cap_of_two_stops(self):
-        """Stop after N: at the N-th settle every one of them has already been delivered."""
-        sb = self.make()
-        ids = sb.add_chain(3)
-        sb.start_cycle(nodes=ids)
-        sb.set_policy('cyc', 'stop_after_nodes', 2)
-        final, driver = self.run_to_stop(sb)
-
-        self.assertEqual(sb.path_nodes(), ids[:2])
-        self.assertEqual(len(driver.dispatched), 2)
-        self.assertEqual(final['action'], 'stop_pipeline')
-
-    def test_a_stop_after_nodes_one_means_one_node(self):
-        """The v1 defect this pins: an off-by-one in the cap ran one node too many."""
-        sb = self.make()
-        ids = sb.add_chain(3)
-        sb.start_cycle(nodes=ids)
-        sb.set_policy('cyc', 'stop_after_nodes', 1)
-        driver = Driver(sb, worker=WorkerSession(sb))
-        final = driver.run()
-
-        self.assertEqual(final['action'], 'stop_pipeline')
-        self.assertIn('stop_after_nodes=1', final['reason'])
-        self.assertEqual(sb.path_nodes(), ids[:1])
+    # The line's own stop count is gone (A 6a44b33): a run-length limit was a stop point nobody
+    # could see, cleared only by hand-typing config unset, and it sat underneath the node's own
+    # mode. Wanting to stop after N nodes is wanting a checkpoint on that node -- the gate the
+    # case above pins. Old records that still hold the key are skipped like any unknown policy
+    # word (`cases_knobs` pins that reading).
 
 
 class TestTheGatesStandUntilAnswered(Base):
-    """The three stop gates, and the one move that clears each.
+    """The two stop gates, and the one move that clears each.
 
     A gate is a reading over the line's path, its policies and the graph -- never a record -- so
     what stands behind it is a human act on the record the gate reads: `dag approve` under a
-    checkpoint, `dag revive` under a shelved stop, `config unset` under the line's own count.
-    Whatever clears the condition lets the next pick through; nothing else has to be undone.
+    checkpoint, `dag revive` under a shelved stop. Whatever clears the condition lets the next pick
+    through; nothing else has to be undone.
     """
 
     def at_the_checkpoint_gate(self, behind='auto'):
@@ -493,25 +461,6 @@ class TestTheGatesStandUntilAnswered(Base):
         receipt = sb.advance('cyc')
         self.assertEqual(receipt['pinned'], [NODE],
                          'the revived node is itself the work that comes back')
-
-    def test_the_count_gate_is_cleared_by_unsetting_the_policy(self):
-        sb = self.make()
-        ids = sb.add_chain(2)
-        sb.start_cycle(nodes=ids)
-        sb.set_policy('cyc', 'stop_after_nodes', 1)
-        final, _ = self.run_to_stop(sb)
-
-        self.assertEqual(sb.path_nodes(), ids[:1])
-        stop = sb.plan('cyc')
-        self.assertEqual(
-            stop['reason'],
-            f'line policy stop_after_nodes=1: stop after 1 nodes (ran 1); to carry on: '
-            f'sw config unset stop_after_nodes --cycle cyc, then sw advance --cycle cyc --json')
-
-        sb.config('unset', 'stop_after_nodes', cycle='cyc')
-
-        receipt = sb.advance('cyc')
-        self.assertEqual(receipt['pinned'], [ids[1]], 'the unset let the pick through')
 
     def test_an_end_that_is_no_gate_names_the_milestone_instead(self):
         """A run that ends with its subgraph fully delivered stands behind no gate at all: the stop
@@ -986,7 +935,7 @@ class TestTheModeWord(Base):
         self.assertEqual('dispatch', action['action'], action)
         self.assertEqual('auto', action['mode'], 'the slot the dispatch reports')
 
-        must_stop, why = pipeline.stop_criterion(sb.cycle(), {'id': NODE})
+        must_stop, why = pipeline.stop_criterion({'id': NODE})
         self.assertFalse(must_stop, f'the stop rule did not reach auto: {why}')
 
 

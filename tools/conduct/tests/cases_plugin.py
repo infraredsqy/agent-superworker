@@ -465,8 +465,7 @@ class TestTheRegistry(PluginBase):
         self.assertEqual([], registry.readings())
         self.assertEqual([], registry.commands())
         self.assertEqual({'max_agents', 'test_tier', 'worktree_mode',
-                          'when_shelved', 'parallel', 'kind', 'stop_after_nodes',
-                          'model', 'spawner'},
+                          'when_shelved', 'parallel', 'kind', 'model', 'spawner'},
                          set(pipeline.knob_specs()),
                          'the core knob table is not the core\'s own '
                          '(the line\'s own knobs are the engine\'s cells too)')

@@ -4,16 +4,22 @@ What is worth a case here, and why each fails silently otherwise:
 
   * a workspace whose records moved keeps everything that was in them -- the records on LF, the
     merge attribute on the new name, the driver registered, and a `plan_path` that followed the
-    directory (a value left naming the old one makes its owner recreate that directory)
+    directory through its owner's own writer (a value left naming the old one makes its owner
+    recreate that directory)
   * the clone's own ignore line switches in the same step, and another project's line in the same
     file is left exactly as it was
   * the machine layer is **copied**, never over a file that is already at the new home
   * the lock file a 0.1.x run left behind is taken away -- the protocol now reads an empty
     `ledger.lock` as "someone is writing", so leaving it would make every later write wait out the
     timeout
-  * the five refusals each stop before a byte moves, and each names the fact and an agent
+  * the five refusals each stop before a byte moves, and each names the fact and an agent; a plain
+    file at the record root is occupied too -- a move that would overwrite it is not a move
+  * the pool's `plan_path` step belongs to the plugin that owns the pool: with a door installed the
+    values follow the move, without one the step is named undone and the record is never read
+    behind its owner's back
 """
 
+import json
 import os
 import sys
 import tempfile
@@ -43,19 +49,56 @@ OLD_MARK = '# pf working system: this ledger stays on this machine, never in the
 #: One record as 0.1.x wrote it: the platform separator, byte for byte.
 OLD_RECORD = '{\r\n  "cycles": [\r\n    {\r\n      "id": "cyc",\r\n      "title": "t",\r\n      "status": "inactive",\r\n      "holding": [],\r\n      "path": []\r\n    }\r\n  ]\r\n}'
 
-#: One record that carries a `plan_path` naming the old directory (the shape its owner keeps).
-OLD_POOL = '{\r\n  "issues": {\r\n    "i-1": {\r\n      "plan_path": ".pf/plans/i-1.md"\r\n    }\r\n  }\r\n}'
+#: One pool that carries a `plan_path` naming the old directory (the shape its owner keeps), one
+#: deeper down, and one that only begins with the old name's letters -- somebody else's directory.
+OLD_POOL = ('{\r\n  "issues": {\r\n    "i-1": {"plan_path": ".pf/plans/i-1.md"},\r\n'
+            '    "i-2": {"plan_path": "docs/.pf/plans/i-2.md"},\r\n'
+            '    "i-3": {"plan_path": ".pfnotes/keep.md"}\r\n  }\r\n}')
+
+#: A throwaway pool owner: the door the migration asks, carrying the pool's values across the move
+#: under the project's lock. This folder's implementation stands in for the shipped plugin's, so
+#: what is measured is the door's wiring -- never which plugins this checkout happens to ship.
+POOL_OWNER_IMPL = '''\
+import json
+import re
+from pathlib import Path
+
+def plan_paths_moved(change, ctx):
+    pool = Path(ctx.project) / ".superworker" / "issues" / "issues.json"
+    if not pool.is_file():
+        return {"pending": 0, "rewritten": 0}
+    data = json.loads(pool.read_text(encoding="utf-8"))
+    prefix = re.compile(r"(^|/)" + re.escape(str(change["from"])) + r"/")
+    pending = rewritten = 0
+    for issue in (data.get("issues") or {}).values():
+        if not isinstance(issue, dict):
+            continue
+        plan_path = issue.get("plan_path")
+        if not isinstance(plan_path, str):
+            continue
+        replaced = prefix.sub(lambda m: f"{m.group(1)}{change['to']}/", plan_path)
+        if replaced == plan_path:
+            continue
+        pending += 1
+        issue["plan_path"] = replaced
+        rewritten += 1
+    if rewritten:
+        pool.write_text(json.dumps(data, indent=2, ensure_ascii=False) + "\\n", encoding="utf-8")
+    return {"pending": pending, "rewritten": rewritten}
+'''
 
 #: Somebody else's project in the same repository, whose ignore line may not be touched.
 OTHER_LINE = '/elsewhere/.pf/'
 
 
-def migrate(root: Path, *args, home: Path | None = None):
+def migrate(root: Path, *args, home: Path | None = None, plugins: Path | None = None):
     argv = [STATE_MANAGE, 'migrate', *args, '--project', str(root)]
     if home is not None:
         argv += ['--home', str(home)]
     env = {k: v for k, v in os.environ.items()
            if k not in ('SUPERWORKER_HOME_DIR', 'SUPERWORKER_PLUGINS_DIR')}
+    if plugins is not None:
+        env['SUPERWORKER_PLUGINS_DIR'] = str(plugins)
     return run_argv(argv, env=env, check=False)
 
 
@@ -69,6 +112,8 @@ class TestMigrate(unittest.TestCase):
         self.root.mkdir(parents=True)
         self.home = Path(tmp.name) / 'home'
         self.home.mkdir()
+        self.plugins = Path(tmp.name) / 'plugins'
+        self.plugins.mkdir()
         git(self.root, 'init', '-b', 'main')
 
     # ── fixtures ─────────────────────────────────────────────────────────────
@@ -95,6 +140,17 @@ class TestMigrate(unittest.TestCase):
             'sw_state_migrate_case', CONDUCT_DIR / 'state' / '__init__.py',
             package_dir=CONDUCT_DIR / 'state', register=True, reuse=True).migrate
 
+    def install_pool_owner(self, impl: str = POOL_OWNER_IMPL) -> Path:
+        """One throwaway folder that owns a pool and carries the migration's door: what the plan-path
+        cases measure is the door's wiring, never which plugins this checkout happens to ship."""
+        folder = self.plugins / 'pool-owner'
+        folder.mkdir(parents=True, exist_ok=True)
+        declaration = {'name': 'pool-owner', 'summary': 'owns a pool whose plan paths follow a move',
+                       'timing': 'close', 'action': 'insert'}
+        (folder / 'plugin.json').write_text(json.dumps(declaration), encoding='utf-8')
+        (folder / 'impl.py').write_text(impl, encoding='utf-8')
+        return folder
+
     def exclude_path(self) -> Path:
         common = git(self.root, 'rev-parse', '--git-common-dir').stdout.strip()
         return (self.root / common).resolve() / 'info' / 'exclude'
@@ -107,10 +163,11 @@ class TestMigrate(unittest.TestCase):
 
     # ── the move ─────────────────────────────────────────────────────────────
     def test_the_records_move_and_every_attachment_follows(self):
+        self.install_pool_owner()
         legacy = self.seed()
         exclude = self.plant_old_exclude()
 
-        proc = migrate(self.root, '0.1.0', home=self.home)
+        proc = migrate(self.root, '0.1.0', home=self.home, plugins=self.plugins)
 
         self.assertEqual(0, proc.returncode, proc.stderr)
         record = self.root / '.superworker'
@@ -131,8 +188,15 @@ class TestMigrate(unittest.TestCase):
         self.assertNotIn(OLD_MARK, lines, 'the old marker line is still there')
         self.assertIn(OTHER_LINE, lines, "another project's line was rewritten")
 
-        pool = (record / 'issues' / 'issues.json').read_text(encoding='utf-8')
-        self.assertIn('.superworker/plans/i-1.md', pool, 'a plan path still names the old directory')
+        pool = json.loads((record / 'issues' / 'issues.json').read_text(encoding='utf-8'))
+        self.assertEqual('.superworker/plans/i-1.md', pool['issues']['i-1']['plan_path'],
+                         'a plan path still names the old directory')
+        self.assertEqual('docs/.superworker/plans/i-2.md', pool['issues']['i-2']['plan_path'],
+                         'a plan path behind a separator still names the old directory')
+        self.assertEqual('.pfnotes/keep.md', pool['issues']['i-3']['plan_path'],
+                         "a directory that merely begins with the old name was rewritten")
+        self.assertIn('Issue pool: 2 plan_path value(s) named the old record directory', proc.stdout)
+        self.assertIn("its own writer repointed 2 of them under the pool's lock", proc.stdout)
 
         self.assertFalse((record / 'meta' / 'ledger.lock').exists(),
                          'the dead lock was carried into the migrated tree')
@@ -217,6 +281,20 @@ class TestMigrate(unittest.TestCase):
         self.assertIn('consult an agent', proc.stderr)
         self.assertTrue((self.root / '.pf' / 'state.json').is_file(), 'a refusal moved a byte')
 
+    def test_a_plain_file_at_the_record_root_refuses(self):
+        """The new record directory has to be free to land, and a plain file there is not free
+        either: the move refuses instead of renaming the directory onto it."""
+        self.seed()
+        (self.root / '.superworker').write_text('not a directory', encoding='utf-8')
+
+        proc = migrate(self.root, '0.1.0', home=self.home)
+
+        self.assertNotEqual(0, proc.returncode)
+        self.assertIn('both', proc.stderr)
+        self.assertEqual('not a directory', (self.root / '.superworker').read_text(encoding='utf-8'),
+                         'a refusal overwrote the file')
+        self.assertTrue((self.root / '.pf' / 'state.json').is_file(), 'a refusal moved a byte')
+
     def test_an_old_directory_nobody_initialized_refuses(self):
         self.seed(marks=False)
 
@@ -257,6 +335,22 @@ class TestMigrate(unittest.TestCase):
         self.assertNotEqual(0, proc.returncode)
         self.assertIn('holds the record lock', proc.stderr)
         self.assertTrue(legacy.is_dir(), 'a held lock did not stop the move')
+
+    # ── the pool's own step ──────────────────────────────────────────────────
+    def test_no_pool_owner_names_the_step_undone_and_reads_nothing(self):
+        """The pool belongs to its own plugin: with no door installed, the step is one warning and
+        the record is never read behind its owner's back -- the values stand exactly as they were."""
+        self.seed()
+
+        proc = migrate(self.root, '0.1.0', home=self.home, plugins=self.plugins)
+
+        self.assertEqual(0, proc.returncode, proc.stderr)
+        pool = (self.root / '.superworker' / 'issues' / 'issues.json').read_text(encoding='utf-8')
+        self.assertIn('.pf/plans/i-1.md', pool, 'a step nobody owned rewrote the record anyway')
+        self.assertIn('not asked about its plan paths', proc.stderr)
+        self.assertIn('consult an agent', proc.stderr)
+        self.assertNotIn('Issue pool:', proc.stdout,
+                         'a step that did not happen carried no counts to report')
 
 
 if __name__ == '__main__':

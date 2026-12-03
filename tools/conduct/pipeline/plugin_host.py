@@ -70,6 +70,13 @@ WARNING = 'WARNING: plugin {name} {what}: {error}'
 #: write; a rehearsal may not).
 DOORS = {'insert': ('offer', 'offer_preview'), 'block': ('check', 'check_preview')}
 
+#: The migration's own door: the one a folder answers when a record it owns carries pointers into
+#: the record directory (`plan_paths_moved(change, ctx)`). The name lives beside the timing doors
+#: so the runtime and the plugin contract read one spelling, not two literals. It owes no rehearsal:
+#: a migration has either run or not, so there is nothing to preview -- the real door is the only
+#: face.
+PLAN_PATHS_MOVED_DOOR = 'plan_paths_moved'
+
 
 # ── the registry, as this module asks it ────────────────────────────────────
 
@@ -478,3 +485,59 @@ def gates(timing: str, ctx: Context) -> list:
         if reason:
             reasons.append(str(reason))
     return reasons
+
+
+# ── the migration's cross-record door ────────────────────────────────────────
+
+def plan_path_handover(project):
+    """The migration's cross-record step, asked of the plugin that owns that record, as one
+    callable -- or `None` when no installed folder carries the door.
+
+    `migrate` renames the record directory, and a record another module owns may carry pointers into
+    it: the issue pool's `plan_path` values do. The pool belongs to its own plugin, and the engine
+    reads no byte of that record -- so the move is handed to whoever declares the door
+    (`PLAN_PATHS_MOVED_DOOR`), and each folder's own writer counts the values still naming the old
+    directory and repoints them under its own lock. What the callable answers is the two counts the
+    migration's report carries, summed over the folders that carry the door.
+
+    The two gates that stand before a timing door stand before this one too, in the only form they
+    can take here: the folder has to be usable (a readable declaration with no problem of its own)
+    and loadable -- a plugin's own switch cannot be read without a line in hand, and a migration is
+    nobody's line. A folder without the door says nothing: the migration reports the step as undone
+    rather than reading the record behind its owner's back. A door that raises is the caller's to
+    name -- the counts are the answer, and half an answer is not one.
+    """
+    found = _registry_or_none()
+    if found is None:
+        return None
+    doors = []
+    for plugin in found.load_all():
+        try:
+            usable = found._usable(plugin)
+        except Exception:                        # noqa: BLE001 -- a broken registry read is not fatal
+            usable = False
+        if not usable:
+            continue
+        name = plugin.get('name') or '?'
+        impl = _impl_of(plugin)
+        door = getattr(impl, PLAN_PATHS_MOVED_DOOR, None) if impl is not None else None
+        if callable(door):
+            doors.append((name, door))
+    if not doors:
+        return None
+    ctx = Context(project)
+
+    def handover(change: dict) -> dict:
+        pending = rewritten = 0
+        for name, door in doors:
+            reading = door(change, ctx)
+            if not isinstance(reading, dict):
+                warn(name, 'answered the plan-path door with no counts', reading)
+                continue
+            count = reading.get('pending')
+            pending += count if isinstance(count, int) and not isinstance(count, bool) else 0
+            count = reading.get('rewritten')
+            rewritten += count if isinstance(count, int) and not isinstance(count, bool) else 0
+        return {'pending': pending, 'rewritten': rewritten}
+
+    return handover

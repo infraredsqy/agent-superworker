@@ -371,5 +371,37 @@ def main(argv=None) -> int:
     return subprocess.call([sys.executable, '-X', 'utf8', str(POOL_TOOL), *rest])
 
 
+# ── The directory move: this plugin's record carried across ──────────────────
+# The migration renames the record directory, and the pool's `plan_path` values name paths inside
+# it, so they have to follow -- but the pool belongs to this folder, and the engine reads no byte of
+# it. The engine therefore hands the two directory names to this door, and the pool's own writer does
+# the rest under the pool's own lock: one read → change → write, no second writer.
+
+_LOADER = None
+
+
+def _loader():
+    """`tools/shared/loader.py`, fetched by path: this file sits at `<checkout>/plugins/<name>/`,
+    so the checkout's `tools/shared/` is three levels up -- the same bootstrap the tool tree's own
+    files carry, at this folder's own depth."""
+    global _LOADER
+    if _LOADER is None:
+        import importlib.util
+        spec = importlib.util.spec_from_file_location(
+            'sw_shared_loader', _HERE.parents[2] / 'tools' / 'shared' / 'loader.py')
+        _LOADER = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(_LOADER)
+    return _LOADER
+
+
+def plan_paths_moved(change, ctx):
+    """The migration's hand-over: repoint the pool's `plan_path` values that name the old record
+    directory and answer the two counts the report carries. The door the engine asks of every
+    plugin folder -- this one owns the record those paths live in, so it is the one answering."""
+    storage = _loader().load_by_path('pf_issue_storage', _HERE / 'tools' / 'storage.py',
+                                     register=True, reuse=True)
+    return storage.repoint_plan_paths(ctx.project, change)
+
+
 if __name__ == '__main__':
     sys.exit(main())

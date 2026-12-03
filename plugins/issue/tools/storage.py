@@ -182,3 +182,47 @@ def _get(uid: str, data: dict) -> dict:
         return node
     print(f'Error: issue "{uid}" not found', file=sys.stderr)
     sys.exit(1)
+
+
+# ═══ The records a directory move carries ═══════════════════════════════════
+
+def _segment_prefix(dir_name: str):
+    """The prefix of one `plan_path` value that names a record directory, spelled as a path segment:
+    the directory's name at the value's start or behind a separator, and nowhere else -- a directory
+    that merely ends in that name is somebody else's and stays as it is."""
+    return re.compile(r'(^|/)' + re.escape(dir_name) + r'/')
+
+
+def repoint_plan_paths(project_root, change: dict) -> dict:
+    """Repoint the pool's `plan_path` values that name one record directory, and answer the two
+    counts the migration's report carries.
+
+    **The pool's owner writes it, under the pool's own lock.** The engine's migration renames the
+    record directory and hands the two directory names over (it reads no byte of `issues.json`);
+    this function is the whole of that step: the read → change → write runs inside `_ledger_lock`,
+    lands through `_write` (the pool's own byte contract), and touches nothing but those values --
+    every other field, free text included, travels through the round-trip untouched. An absent pool
+    answers zero of both; a pool that will not read raises, and the migration names that in one
+    warning.
+    """
+    configure(project_root)
+    prefix = _segment_prefix(str(change['from']))
+    to = str(change['to'])
+    with _ledger_lock():
+        data = _read()
+        pending = rewritten = 0
+        for issue in (data.get('issues') or {}).values():
+            if not isinstance(issue, dict):
+                continue
+            plan_path = issue.get('plan_path')
+            if not isinstance(plan_path, str):
+                continue
+            replaced = prefix.sub(lambda match: f'{match.group(1)}{to}/', plan_path)
+            if replaced == plan_path:
+                continue
+            pending += 1
+            issue['plan_path'] = replaced
+            rewritten += 1
+        if rewritten:
+            _write(data)
+    return {'pending': pending, 'rewritten': rewritten}

@@ -17,21 +17,26 @@ The reading:
 - **The attachments reuse the writers `init` uses.** The exclude line goes through the same strict
   reader and line splicer (a file this tool cannot re-encode is not rewritten), the record
   directory's own `.gitattributes` and usage note are brought to their current bytes, the driver is
-  re-registered for the new attribute name, the machine layer's settings are **copied** (`~/.pf`'s
-  `config.json` to `~/.superworker/config.json`, never over a file already there -- an install that
-  has not moved yet keeps answering where it always did), and every `plan_path` value that names the
-  old directory is rewritten -- such a value is a directory the record's owner would recreate on its
-  next write.
+  re-registered for the new attribute name, and the machine layer's settings are **copied**
+  (`~/.pf`'s `config.json` to `~/.superworker/config.json`, never over a file already there -- an
+  install that has not moved yet keeps answering where it always did).
 - **The records are swept to LF.** The 0.1.x writer put the platform separator in every record, so a
   migrated tree would otherwise carry CRLF into a repository whose `.gitattributes` now says the line
   endings are ours. The sweep is a byte replacement over the record files as they are: no record is
   re-parsed and re-serialized, so nothing a person wrote is reformatted.
+- **A record another module owns is handed to that module, never written from here.** The issue
+  pool's `plan_path` values follow the directory, but the pool belongs to its own plugin: the
+  migration reads no byte of it and writes none, it hands the two directory names to the plugin's
+  own writer (the `plan_paths_moved` door, asked through the pipeline's plugin host), which counts
+  the values still naming the old one and repoints them under the pool's own lock. What comes back
+  is reported: how many still named it, how many were repointed. A folder that carries no door
+  leaves the step undone, named in one warning -- reading the record behind its owner's back is
+  the one thing this step must not do.
 - **The migrated tree is a record tree like any other once it has moved**: the steps that write into
   it run under its own record lock, the protocol every writer in this tree holds.
 """
 
 import os
-import re
 import sys
 from pathlib import Path
 
@@ -80,10 +85,6 @@ each slot (DAG node).
 #: The comment 0.1.x planted above its `info/exclude` pattern. The migration takes it out: the line
 #: it explained is gone, so a reader of that file would be pointed at nothing.
 LEGACY_EXCLUDE_MARK = '# pf working system: this ledger stays on this machine, never in the team repo'
-
-#: A `plan_path` value may still carry the old directory's name at its start or behind a separator,
-#: and nowhere else: a directory that merely ends in the old name is somebody else's, and stays.
-OLD_PREFIX = re.compile(r'(^|/)' + re.escape(LEGACY_DIR_NAME) + r'/')
 
 
 def _holds_worktrees(ledger: Path) -> bool:
@@ -158,6 +159,21 @@ def _tracked_by_project_git(project: Path) -> bool:
     return listing.returncode == 0 and listing.stdout.strip() != ''
 
 
+def _occupied(path: Path) -> bool:
+    """Whether anything is at this location at all -- a file, a directory, whatever the name holds.
+
+    The question a caller asks when the name itself is the fact: the new record directory has to be
+    free to land, and a plain file there is not free either. Absent answers no; any other disk
+    error raises -- a position that cannot be asked is not the same fact as a free one, and folding
+    it into "free" is how a move overwrites what it could not read.
+    """
+    try:
+        path.stat()
+    except FileNotFoundError:
+        return False
+    return True
+
+
 def migration_preconditions(project) -> tuple:
     """The one reading of "may this workspace's records be moved": `(refusal, legacy_dir, record_dir)`.
 
@@ -174,7 +190,7 @@ def migration_preconditions(project) -> tuple:
     markers = _loader().load_shared('ledger').INIT_MARKERS
     if not all((legacy / marker).is_file() for marker in markers):
         return 'unrecognizable', legacy, record
-    if record.exists():
+    if _occupied(record):
         return 'both-present', legacy, record
     if _tracked_by_project_git(root):
         return 'tracked-by-git', legacy, record
@@ -301,50 +317,56 @@ def _copy_machine_layer(home) -> str:
     return 'copied'
 
 
-def _rewrite_plan_paths(record: Path) -> int:
-    """Rewrite every `plan_path` value under the record directory that names the old directory, and
-    nothing else in the file it sits in: every other field, free text included, travels untouched.
+def _plan_path_handover(project: Path):
+    """The issue pool's `plan_path` step, asked of the layer that owns that record.
 
-    The field is the whole of this step's knowledge -- which record carries it, and which tool owns
-    that record, is not the core's business. A file whose values all already name the new directory is
-    not written at all; one that changes goes back through its own writer's byte contract (sorted
-    keys, LF), so the file on disk stays a file its writer wrote.
+    The pool belongs to its own plugin, and the plugin host (the pipeline's one asker of plugin
+    doors) is where that question lives; this file borrows it by path, like every cross-package
+    neighbour. `None` when no installed folder carries the door -- the caller then reports the step
+    as undone instead of reading the record behind its owner's back.
     """
-    jsonio = _loader().load_shared('jsonio')
-    rewritten = 0
-    for path in sorted(record.rglob('*.json')):
-        if not path.is_file():
-            continue
-        try:
-            data = jsonio.read_json_strict(path, str(path.relative_to(record)))
-        except jsonio.JsonReadError as failure:
-            print(f'  Warning: {failure}. A `plan_path` still naming the old directory makes its '
-                  f'owner recreate it -- consult an agent.', file=sys.stderr)
-            continue
-        changed = _plan_paths_in(data)
-        if not changed:
-            continue
-        jsonio.atomic_write_json(path, data, sort_keys=True)
-        rewritten += changed
-    return rewritten
+    try:
+        from .store import HERE as _conduct, _loader
+        package = _loader().load_by_path('sw_state_migrate_pipeline_pkg',
+                                         _conduct / 'pipeline' / '__init__.py',
+                                         package_dir=_conduct / 'pipeline',
+                                         register=True, reuse=True)
+        return package.plugin_host.plan_path_handover(project)
+    except Exception:                            # noqa: BLE001 -- a degraded tree still migrates
+        return None
 
 
-def _plan_paths_in(value) -> int:
-    """Walk one record's value, rewrite the `plan_path` strings in it, and count what changed."""
-    changed = 0
-    if isinstance(value, dict):
-        for key, item in value.items():
-            if key == 'plan_path' and isinstance(item, str):
-                replaced = OLD_PREFIX.sub(lambda match: f'{match.group(1)}{LEDGER_NAME}/', item)
-                if replaced != item:
-                    value[key] = replaced
-                    changed += 1
-            else:
-                changed += _plan_paths_in(item)
-    elif isinstance(value, list):
-        for item in value:
-            changed += _plan_paths_in(item)
-    return changed
+def _hand_over_plan_paths(handover) -> tuple:
+    """Hand the pool's `plan_path` step to its owner and report what it answered:
+    `(pending, rewritten, warning)`.
+
+    **No byte of `issues.json` is read or written here.** The handover counts the values still
+    naming the old directory and repoints them in the pool's own byte contract, under the pool's
+    own lock; what this step reports is that reading -- and, when no writer was handed in or the
+    writer failed, one warning naming what the workspace is like without the step (a `plan_path`
+    still naming the old directory is a directory the pipeline would recreate).
+    """
+    consequence = ('a plan_path still naming the old directory makes the pipeline recreate it -- '
+                   'consult an agent.')
+    if handover is None:
+        return 0, 0, ('The issue pool was not asked about its plan paths: the pool belongs to its '
+                      'own plugin, and no pool writer was handed to the migration, so nothing of '
+                      f'it was read or written; {consequence}')
+    try:
+        reading = handover({'from': LEGACY_DIR_NAME, 'to': LEDGER_NAME})
+    except (Exception, SystemExit) as failure:
+        return 0, 0, (f'The issue pool\'s plan paths were not repointed: its own writer failed '
+                      f'({failure}); {consequence}')
+    pending = reading.get('pending') if isinstance(reading, dict) else 0
+    rewritten = reading.get('rewritten') if isinstance(reading, dict) else 0
+    pending = pending if isinstance(pending, int) and not isinstance(pending, bool) and pending >= 0 else 0
+    rewritten = (rewritten if isinstance(rewritten, int) and not isinstance(rewritten, bool)
+                 and rewritten >= 0 else 0)
+    if pending <= rewritten:
+        return pending, rewritten, None
+    return pending, rewritten, ('The issue pool\'s plan paths were only partly repointed: '
+                                f'{pending - rewritten} of {pending} value(s) still name the old '
+                                f'directory after its writer ran; {consequence}')
 
 
 def _sweep_records_to_lf(record: Path) -> tuple:
@@ -387,6 +409,7 @@ def cmd_migrate(generation: str | None = None, project: str | None = None,
     root = Path(project).expanduser().resolve() if project else _resolve_project_root(Path.cwd())
     refusal, legacy, record = migration_preconditions(root)
     if refusal is None:
+        handover = _plan_path_handover(root)
         legacy.rename(record)
         dead_lock = _clear_dead_lock(record)
         with _ledger_lock(str(root)):
@@ -395,7 +418,7 @@ def cmd_migrate(generation: str | None = None, project: str | None = None,
             usage = _repair_usage_note(record)
             command = register_driver(root)
             machine = _copy_machine_layer(home)
-            plan_paths = _rewrite_plan_paths(record)
+            pending, rewritten, plan_warning = _hand_over_plan_paths(handover)
             changed, seen = _sweep_records_to_lf(record)
         print(f'Moved: {legacy} -> {record}')
         print(f'Ignore line: {exclude}')
@@ -403,7 +426,11 @@ def cmd_migrate(generation: str | None = None, project: str | None = None,
         print(f'Usage note: {usage}')
         print(f'Merge driver: registered (merge.superworker.driver = {command})')
         print(f'Machine layer: {machine}')
-        print(f'Plan paths rewritten: {plan_paths}')
+        if pending > 0:
+            print(f'Issue pool: {pending} plan_path value(s) named the old record directory; '
+                  f'its own writer repointed {rewritten} of them under the pool\'s lock.')
+        if plan_warning:
+            print(f'  Warning: {plan_warning}', file=sys.stderr)
         print(f'Records on LF: {changed} of {seen} rewritten' if changed
               else f'Records on LF: all {seen} already were')
         if dead_lock:

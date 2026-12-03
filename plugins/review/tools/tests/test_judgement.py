@@ -1,13 +1,16 @@
 """The review plugin's judgement chain: one round, walked branch by branch.
 
 The five questions the drain seam hands this plugin, in the order the implementation asks them --
-`none` line, passed round, ceiling, fork grounds, the insert -- with the fork grounds faked at the
-file level (`meta/host.json` and `meta/routes/<line>.json` written by hand into a temp project).
-No session is ever opened: what is pinned is the criterion, never the wording.
+`none` line, passed round, ceiling, fork grounds, the insert -- with the fork grounds read through
+hand-built doors over a temp project (the same two files the engine's doors read, `meta/host.json`
+and `meta/routes/<line>.json`, written by hand). No session is ever opened: what is pinned is the
+criterion, never the wording.
 
 Before the five stands the switch: this tree's declaration ships it off at the factory, so a code
 line that states nothing is never asked at all -- the code-line scenes below state it on at the
-line, which is where a real line's own switch word lands.
+line, which is where a real line's own switch word lands. The knob door reads the declaration's own
+`default` as the chain's last layer, the way the real resolution chain does: a scene that states
+nothing readable for `max_review_rounds` passes an explicit `None`.
 
 How to run (either works):
 
@@ -35,13 +38,20 @@ _SPEC.loader.exec_module(review)
 #: The dedupe identity this plugin hangs on a node -- its own name, as the landed `inserted_by` reads.
 IDENTITY = 'review'
 
+#: The declaration beside the implementation, read once: the knob door's last layer, and the face
+#: the factory ships.
+DECLARATION = json.loads((HERE.parents[1] / 'plugin.json').read_text(encoding='utf-8'))
+
 
 class Ctx:
     """A drain context, hand-built: the line, the graph, and the few doors the judgement knocks on.
 
     `node_id` is the node the settle just closed -- the fact the drain seam names because the
     record's `path` step has not landed yet. Nothing here reads a project behind the scene: the
-    grounds files are read under `project`, which the tests fill with hand-written bytes.
+    grounds files are read under `project` through the same two doors the engine hands a plugin,
+    which the tests fill with hand-written bytes. An explicit `None` handed for a knob is the
+    chain stating nothing readable for it; anything unstated falls to the declaration's own
+    `default`, the chain's last layer.
     """
 
     def __init__(self, root: Path, cycle: dict, nodes: dict, node_id: str | None = None,
@@ -56,7 +66,31 @@ class Ctx:
         self._knobs = dict(knobs or {})
 
     def knob(self, name):
-        return self._knobs.get(name)
+        if name in self._knobs:
+            return self._knobs[name]
+        return DECLARATION['knobs'].get(name, {}).get('default')
+
+    def declaration(self, impl_path):
+        return DECLARATION
+
+    def host_capability(self) -> dict:
+        path = self.project / '.superworker' / 'meta' / 'host.json'
+        try:
+            stated = json.loads(path.read_text(encoding='utf-8'))
+        except (OSError, ValueError):
+            stated = {}
+        return {'path': path.as_posix(), 'fork': isinstance(stated, dict)
+                and stated.get('fork') is True}
+
+    def read_route_session(self, cycle_id: str) -> dict:
+        path = self.project / '.superworker' / 'meta' / 'routes' / f'{cycle_id}.json'
+        try:
+            anchor = json.loads(path.read_text(encoding='utf-8'))
+        except (OSError, ValueError):
+            anchor = {}
+        session = anchor.get('session') if isinstance(anchor, dict) else None
+        session = session if isinstance(session, str) and session else None
+        return {'path': path.as_posix(), 'session': session}
 
     def nodes_inserted_by(self, identity: str) -> list:
         return sorted(uid for uid, node in self.dag['nodes'].items()
@@ -144,19 +178,20 @@ class TestTheJudgementChain(JudgementCase):
         archive -- no review node, no WARNING, the line gone quiet. The gate and the chain it reads
         are the core's (conduct's own suite drives them at every layer); what is pinned here is
         this plugin's own half of that silence, the declaration beside this implementation."""
-        decl = review.declaration()
-        self.assertEqual(decl['enable_knob'], 'review_auto',
+        self.assertEqual(DECLARATION['enable_knob'], 'review_auto',
                          'the factory cell pinned here is not the live switch')
-        cell = decl['knobs']['review_auto']
+        cell = DECLARATION['knobs']['review_auto']
         self.assertEqual(cell['kind'], 'switch')
         self.assertEqual(cell['default'], 'off', 'the factory ships the switch on again')
 
     def test_the_rounds_run_one_after_another_and_a_passed_one_ends_the_job(self):
         """A fresh drain names round 1; the next drain names round 2 and the node it follows. When
         the just-closed node is one of this plugin's own, the work was judged and passed -- the
-        drain without a new insert is the archive."""
+        drain without a new insert is the archive. (The scenes state a ceiling of 2 so the rounds
+        stand below it; at the factory 1 the first round is already the last allowed one, which the
+        count case below walks.)"""
         self.grounds()
-        first = self.offer(self.scene(policies=self.SWITCH_ON))
+        first = self.offer(self.scene(policies=self.SWITCH_ON, knobs={'max_review_rounds': 2}))
         self.assertTrue(first, 'a drained line with grounds got no round')
         self.assertEqual(f'Review round 1: cycle c1', first['title'])
         self.assertIn('acceptance review round 1', first['why'])
@@ -164,11 +199,18 @@ class TestTheJudgementChain(JudgementCase):
         self.assertIn('`method: sw-review`', one)
         self.assertIn('sw dag add <title> --cycle c1', one)
         self.assertIn('hand in `completed` **without adding any node**', one)
+        # the defect exits: a small localized bug goes to a subagent inside this round, larger
+        # defects become nodes the normal close-out dispatches -- and the session keeps its context
+        # for the judgement by delegating the bulk reading
+        self.assertIn('dispatch a subagent to fix and verify it inside this round', one)
+        self.assertIn('do not manually `sw hold` or `sw dispatch`', one)
+        self.assertIn('delegate bulk investigation', one)
         # the offer carries no explicit identity: the node's `inserted_by` lands as the plugin's
         # name, which is what the dedupe question reads back
         self.assertNotIn('identity', first)
 
-        second = self.offer(self.scene(rounds=1, policies=self.SWITCH_ON))
+        second = self.offer(self.scene(rounds=1, policies=self.SWITCH_ON,
+                                       knobs={'max_review_rounds': 2}))
         self.assertTrue(second, 'a second drain got no round')
         self.assertEqual('Review round 2: cycle c1', second['title'])
         two = second['spec_of']('uuid-2')
@@ -182,6 +224,44 @@ class TestTheJudgementChain(JudgementCase):
         # and the passed round: the node the settle just closed is one of this plugin's own
         passed = self.scene(rounds=1, closed='review-1', policies=self.SWITCH_ON)
         self.assertIsNone(self.offer(passed), 'a passed round asked for another one')
+
+    def test_the_ceiling_is_a_count_with_three_states(self):
+        """`max_review_rounds` is a count whose three states never alias: the factory 1 (the
+        declaration's own `default`, the chain's last layer) runs one round, a written 0 runs none,
+        `unlimited` runs on with every round free to add nodes, and a chain that states nothing
+        readable is the `0` answer -- the drain stays silent, no factory fallback invents a line."""
+        self.grounds()
+        self.assertEqual(DECLARATION['knobs']['max_review_rounds']['kind'], 'count')
+        self.assertEqual(DECLARATION['knobs']['max_review_rounds']['default'], 1,
+                         'the factory face of the ceiling moved')
+
+        # the factory 1, reached by stating nothing: round 1 offered, and it is the last allowed
+        factory = self.offer(self.scene(policies=self.SWITCH_ON))
+        self.assertTrue(factory, 'the factory 1 did not run the first round')
+        self.assertIn('the last allowed round', factory['why'])
+        self.assertIn('the ceiling is in force: **1 of 1**', factory['spec_of']('u1'))
+
+        # the written 0: the stated value "none of them"
+        spent = self.scene(rounds=0, knobs={'max_review_rounds': 0}, policies=self.SWITCH_ON)
+        self.assertIsNone(self.offer(spent), 'the written 0 ran a round')
+
+        # `unlimited`: the round runs on, and the spec says no ceiling is in force
+        free = self.scene(rounds=1, knobs={'max_review_rounds': 'unlimited'},
+                          policies=self.SWITCH_ON)
+        made = self.offer(free)
+        self.assertTrue(made, '`unlimited` stopped the rounds')
+        self.assertNotIn('last allowed', made['why'])
+        text = made['spec_of']('u2')
+        self.assertIn('no ceiling is in force', text)
+        self.assertNotIn('a ceiling may be in force', text)
+
+        # no readable count anywhere: the drain stays silent, the 0 answer
+        for unreadable in (None, 'plenty', 1.5):
+            quiet = self.scene(rounds=0, knobs={'max_review_rounds': unreadable},
+                               policies=self.SWITCH_ON)
+            with self.subTest(unreadable=unreadable):
+                self.assertIsNone(self.offer(quiet),
+                                  'a chain without a readable count judged anyway')
 
     def test_the_ceiling_and_the_last_allowed_round(self):
         """A line that has had its last allowed round archives; the round AT the cap is offered, and

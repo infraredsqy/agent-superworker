@@ -7,9 +7,16 @@ arrives in the `ctx` it is handed (`plugin_host.Context`) --
 
     ctx.knob(name)            the effective value of one knob down the whole chain
     ctx.nodes_inserted_by(id) the ids of the still-open (`todo`) nodes one identity inserted
+    ctx.declaration(__file__) this folder's own declaration, parsed by the engine
+    ctx.host_capability()     the host's fork statement and where it lives
+    ctx.read_route_session(id) this line's route-session anchor, through the seam
     ctx.project               this project's root -- the record tree the two machine-local files
                               the fork grounds live in are read under it (a read, never a write)
     ctx.cycle / ctx.dag / ctx.spec_path / ctx.preview
+
+The declaration this file works from is read through that one seam (`ctx.declaration`): the engine
+owns "where a plugin's declaration is and what shape it must have", so this folder carries no reader
+of its own -- the same cell the sibling plugin folders take their own declarations from.
 
 **The timing is the drain.** The core asks `offer(ctx)` only when a line's subgraph is delivered,
 nothing is held, and no close-time plugin inserted anything this round -- the moment the line would
@@ -21,10 +28,13 @@ otherwise read as archived. The judgement, in order:
    laid down in apply, after this seam, so the closed node is named in the context rather than read
    off the path). When it is one of this plugin's own review nodes, the work was judged and passed --
    the drain without a new insert **is** the archive, and the round ends here in silence;
-3. the ceiling (`max_review_rounds`): a line that has already had its last allowed round archives
-   the same way -- the cap round itself was the last, and it was asked to pass or to shelve;
+3. the ceiling (`max_review_rounds`, a count): `unlimited` states no ceiling at all, `0` states that
+   this line never runs a review round, and a chain that states no readable count is no line at all,
+   so the drain stays silent -- the same answer a `0` gives. A line that has already had its last
+   allowed round archives the same way -- the cap round itself was the last, and it was asked to
+   pass or to shelve;
 4. the fork grounds: the acceptance rounds are dispatched **forked from a routing conversation** on
-   the host that can do that (a `meta/host.json` stating `fork: true`, and the line's route-session
+   the host that can do that (the capability file stating `fork: true`, and the line's route-session
    anchor `meta/routes/<line>.json` -- both machine-local, both written by that host half, both only
    ever read here). Without them there is no ground to insert on: the plugin **lets the line
    archive** and raises -- the raise is the one user-visible WARNING channel a plugin door has
@@ -46,45 +56,19 @@ archives, out loud -- never a round this tree cannot dispatch the way a review r
 
 from __future__ import annotations
 
-import json
-from pathlib import Path
-
-# ── the declaration beside this file ─────────────────────────────────────────
-
-_HERE = Path(__file__).resolve().parent
-DECLARATION = _HERE / 'plugin.json'
-
-_DECL = None
-_DECL_ERROR = None
-
-
-def declaration() -> dict | None:
-    """This plugin's declaration, read once per process. `None` when it cannot be read."""
-    global _DECL, _DECL_ERROR
-    if _DECL is None and _DECL_ERROR is None:
-        try:
-            loaded = json.loads(DECLARATION.read_text(encoding='utf-8'))
-            _DECL = loaded if isinstance(loaded, dict) else None
-            if _DECL is None:
-                _DECL_ERROR = 'plugin.json is not an object'
-        except (OSError, ValueError) as e:
-            _DECL_ERROR = str(e)
-    return _DECL
+# ── the object shape of one read entry ───────────────────────────────────────
+# An entry that does not fit counts as an empty table (declaration problems are the doctor's to
+# report, this file only has to not throw).
 
 
 def _object_of(value) -> dict:
-    """The object shape of one read entry; an entry that does not fit counts as an empty table."""
     return value if isinstance(value, dict) else {}
 
 
-# ── the record-tree spellings this judgement reads ───────────────────────────
-# The two machine-local files the fork grounds live in, under the record directory the engine owns.
-# The host half writes them (its capability, and the route anchor the session-carrying words note);
-# this plugin only reads. A line id becomes a file name here, so it passes the same guard a record
-# directory can hold: one segment, no self or parent, no separator.
-
-HOST_FILE = Path('.superworker') / 'meta' / 'host.json'
-ROUTES_DIR = Path('.superworker') / 'meta' / 'routes'
+# ── the one guard this judgement takes on its own line id ────────────────────
+# The route-session anchor of a line is one file inside the record tree, so the id the seam is asked
+# about has to be one file name. This is not a spelling of any landing (`ctx.read_route_session`
+# owns that): it is the plugin's own "does this id address anything at all".
 
 
 def _safe_segment(value) -> str | None:
@@ -95,30 +79,20 @@ def _safe_segment(value) -> str | None:
     return None
 
 
-def _read_json(path: Path):
-    """One machine-local file, or `None` when it is not there or does not read (both are "absent")."""
-    try:
-        return json.loads(path.read_text(encoding='utf-8'))
-    except (OSError, ValueError):
-        return None
-
-
 def fork_grounds(ctx, cycle_id: str) -> str | None:
     """The fork grounds of one line, or the reason there are none: the host must have stated it can
     fork (`fork: true`), and the line must carry a route-session anchor with a session id in it.
-    `None` when both hold; the reason sentence names the piece that is missing."""
-    host = _object_of(_read_json(ctx.project / HOST_FILE))
-    if host.get('fork') is not True:
-        host_file = HOST_FILE.as_posix()
+    `None` when both hold; the reason sentence names the piece that is missing (and where it was
+    looked for, as the doors hand both locations back)."""
+    host = ctx.host_capability()
+    if not host.get('fork'):
         return ('no host on this machine stated it can fork a review session from the routing '
-                f'conversation ({host_file} is absent or carries fork:false), so the review round '
-                'has no ground to stand on')
-    anchor = _object_of(_read_json(ctx.project / ROUTES_DIR / f'{cycle_id}.json'))
-    session = anchor.get('session')
-    if not isinstance(session, str) or session == '':
-        routes = (ROUTES_DIR / f'{cycle_id}.json').as_posix()
-        return (f'no route-session anchor is on record for this line ({routes}), so the first '
-                'review round has no routing conversation to fork from')
+                f'conversation ({host.get("path")} is absent or carries fork:false), so the review '
+                'round has no ground to stand on')
+    anchor = ctx.read_route_session(cycle_id)
+    if anchor.get('session') is None:
+        return (f'no route-session anchor is on record for this line ({anchor.get("path")}), so '
+                'the first review round has no routing conversation to fork from')
     return None
 
 
@@ -129,11 +103,12 @@ def offer(ctx):
 
     `None` covers every way the plugin stays silent except the grounds: a `none` line that has not
     stated the switch itself, a line that never walked anything, a passed review round as the
-    just-ended step (the drain without a new insert is the archive), the ceiling already spent, and
-    a review node still open on the graph. The grounds are the one silence that must not be quiet:
-    they raise instead, into the plugin door's one user-visible WARNING.
+    just-ended step (the drain without a new insert is the archive), a ceiling already spent or a
+    count that no layer states readably (the `0` answer: no line, no judgement), and a review node
+    still open on the graph. The grounds are the one silence that must not be quiet: they raise
+    instead, into the plugin door's one user-visible WARNING.
     """
-    decl = declaration()
+    decl = ctx.declaration(__file__)
     if decl is None:
         return None
     identity = decl.get('name') if isinstance(decl.get('name'), str) and decl.get('name') else 'review'
@@ -171,9 +146,16 @@ def offer(ctx):
     if ctx.nodes_inserted_by(identity):
         return None
 
-    # The ceiling: unset or 0 = none. Past it the line archives -- the cap round was the last.
+    # The ceiling (`max_review_rounds`, a count): `unlimited` = none; `0` = the line never runs a
+    # review round (the stated value "none of them", not an absence). A chain that states no readable
+    # count is no line at all, and the answer is the `0` answer: the drain stays silent, exactly as
+    # the other inspections stay silent when their line is unstated. Past the ceiling the line
+    # archives -- the cap round was the last. The count gate on the write side and the layer reading
+    # stores exactly these spellings, so the three never alias one another.
     cap = ctx.knob('max_review_rounds')
-    ceiling = cap if isinstance(cap, int) and not isinstance(cap, bool) and cap > 0 else None
+    if cap != 'unlimited' and not (isinstance(cap, int) and not isinstance(cap, bool) and cap >= 0):
+        return None
+    ceiling = None if cap == 'unlimited' else cap
     if ceiling is not None and len(rounds) + 1 > ceiling:
         return None
 
@@ -191,7 +173,8 @@ def offer(ctx):
     round_no = len(rounds) + 1
     at_cap = ceiling is not None and round_no >= ceiling
     previous = rounds[-1] if rounds else None
-    hit = {'round': round_no, 'at_cap': at_cap, 'previous': previous, 'cycle_id': cycle_id}
+    hit = {'round': round_no, 'at_cap': at_cap, 'capped': ceiling is not None,
+           'previous': previous, 'cycle_id': cycle_id}
     hit['title'] = title(hit, cycle)
     # A CALLABLE, not the text: the node's uuid decides where its body lands, and the uuid only
     # exists once the node does.
@@ -251,16 +234,22 @@ def spec(hit: dict, spec_path: str) -> str:
     else:
         verdict = (
             'When the work passes: hand in `completed` **without adding any node**, and the line '
-            'archives by itself. When you find a defect: fix it inside this round, or add the '
-            'follow-up node(s) to this line yourself (`sw dag add <title> --cycle '
-            f'{hit["cycle_id"]}`, then `sw hold <node> --cycle {hit["cycle_id"]}` and '
-            '`sw dispatch` as usual), and hand this node in as `completed` -- the defects become '
-            'the line\'s own work, and the next drain inserts the next review round.')
-    cap_line = (f'- the ceiling is in force: **{hit["round"]} of {hit["round"]}** -- this is the '
-                '**last allowed round**.\n'
-                if hit['at_cap'] else
-                '- a ceiling may be in force (`max_review_rounds`); when this round is the last '
-                'allowed one, the rule below forbids adding nodes.\n')
+            'archives by itself. When you find a defect: for a small, localized bug, dispatch a '
+            'subagent to fix and verify it inside this round (do not edit code directly in this '
+            'session); for larger defects, add follow-up node(s) to this line (`sw dag add <title> '
+            f'--cycle {hit["cycle_id"]}`, with `intention.md` / `spec.md` and dependencies -- do '
+            'not manually `sw hold` or `sw dispatch`), then hand this node in as `completed` so '
+            'normal close-out (`sw advance`) dispatches them and the next drain inserts the next '
+            'review round.')
+    if hit['capped'] is False:
+        cap_line = ('- no ceiling is in force (`max_review_rounds` is `unlimited`): review rounds '
+                    'repeat until the work passes, and every round may add follow-up nodes.\n')
+    elif hit['at_cap']:
+        cap_line = (f'- the ceiling is in force: **{hit["round"]} of {hit["round"]}** -- this is the '
+                    '**last allowed round**.\n')
+    else:
+        cap_line = ('- a ceiling may be in force (`max_review_rounds`); when this round is the last '
+                    'allowed one, the rule below forbids adding nodes.\n')
     return (
         '# Acceptance review node (generated by the tool)\n'
         'This node\'s spec is generated by a review plugin and copied verbatim; it says **why this '
@@ -281,6 +270,10 @@ def spec(hit: dict, spec_path: str) -> str:
         '- **this pass does one thing only**: judge the line\'s delivered work as a whole -- intent '
         'kept, boundaries respected, the pieces working together. No new features, no refactoring on '
         'the side, no cleanup the work did not ask for.\n'
+        '- the evidence this round reads is large: delegate bulk investigation (reading code/diffs, '
+        'checking node reports, running tests/probes) and any small localized fix to subagents; '
+        'keep this session focused on judging against intent, writing the report, and deciding '
+        'follow-up nodes.\n'
         '- the line\'s own records are the evidence: each walked node\'s spec and report, and the '
         'delivered tree itself.\n'
         '\n'

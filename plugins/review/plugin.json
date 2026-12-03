@@ -11,9 +11,9 @@
       "summary": "whether a drained line inserts an acceptance-review node (a `none` line stays silent unless the line itself states this knob on)"
     },
     "max_review_rounds": {
-      "kind": "integer",
-      "default": null,
-      "summary": "how many acceptance-review rounds a line may run: the last one may add no node (pass and archive, or report and shelve for a person); unset or 0 = no ceiling"
+      "kind": "count",
+      "default": 1,
+      "summary": "how many acceptance-review rounds a line may run: the last one may add no node (pass and archive, or report and shelve for a person); 0 = the line never runs a review round, unlimited = no ceiling, unset = the factory 1"
     }
   }
 }

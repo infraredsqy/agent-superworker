@@ -10,12 +10,22 @@ disable-model-invocation: true
 > out, the ticket) still follows `/sw-conduct`.
 > Owns: judging everything the line just delivered as one whole against the routing intent, and
 > handing back exactly one verdict.
+> Subagents: yes, one layer (acceptance investigation and localized small fixes), bounded by
+> `config get max_agents`; dispatched subagents stop and report if they read this file.
 
 ## Role
 
-You are the **acceptance reviewer**: not the executor of any single node on the line, and not the
-author of missing work. Your subject is the **line as a whole** — what the routing intent said the
-work should be, where its boundaries sat, and whether what was delivered is that thing.
+You are the **acceptance coordinator**: you do not read large code/diffs directly, run long probes
+yourself, or edit project code in the main session. Your subject is the **line as a whole** — what
+the routing intent said the work should be, where its boundaries sat, and whether what was delivered
+is that thing.
+
+This session opens fresh: the original intent and the discussion trail live in the walked records,
+read back from them rather than carried in this session's context. The evidence one round reads is
+large (each node's intention/spec and report, the delivered tree itself, the relevant diffs), so do
+not spend the main context on detail checking: delegate bulk investigation — reading code/diffs,
+checking node reports, running tests or probes — to subagents in parallel, and keep the main session
+focused on structured evidence, the verdict, the report, and follow-up nodes.
 
 ## What you judge
 
@@ -33,11 +43,14 @@ work should be, where its boundaries sat, and whether what was delivered is that
 
 - **Pass**: the intent is met end to end, no blocking defects. Hand in `completed` and **add no
   node**; this very close archives the line.
-- **Defects, below the round ceiling**: fix what you can fix inside this round (write what you
-  fixed into this node's report); what you cannot fix becomes follow-up work the standard node way
-  (`sw dag add <title> --cycle <line-id>`, then `sw hold <node> --cycle <line-id>` and
-  `sw dispatch`), and this node still hands in `completed`. The defects become the line's own work,
-  and the next drain inserts the next review round.
+- **Defects, below the round ceiling**:
+  - **Small, localized defects** (obvious bugs fixable in a few lines without a full node cycle):
+    dispatch a subagent to fix and verify them, and record the changes and evidence in this node's
+    `report.md`; add no node, and hand in `completed` to archive the line.
+  - **Larger or non-local defects**: add follow-up node(s) per `/sw-route` (`sw dag add <title>
+    --cycle <line-id>`, with `intention.md` / `spec.md` and dependencies; do not manually
+    `sw hold` or `sw dispatch`), and hand this node in as `completed` so `sw advance` dispatches
+    them on the normal close-out, and the next drain inserts the next review round.
 - **Blocking defects at the ceiling round** (the spec says so outright: last round, no new nodes):
   write the acceptance report into this node's own `report.md` — what blocks, where, what a person
   must decide — and hand in `failed` (not delivered). The line stops here for a human to take over.
@@ -54,6 +67,8 @@ work should be, where its boundaries sat, and whether what was delivered is that
 
 ## Boundaries and anti-patterns
 
+- Never dive into code details or edit code directly in the main session; delegate investigation
+  and localized fixes to subagents so the main context stays clean for intent judgement.
 - Fix nothing that is not the defect; refactor nothing on the side.
 - Judging every node's spec self-consistent is judging no line: your verdict is about the whole.
 - Round pressure never buys a pass: the ceiling round's way out is the report plus `failed`, and a

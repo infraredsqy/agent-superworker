@@ -38,7 +38,7 @@ USAGE_HEAD = 'usage: spark <verb> [options]'
 
 USAGE_BLURB = [
     'the spark pool: ideas parked outside the graph, at `<root>/.superworker/sparks.json`.',
-    'A spark carries no dependencies and never schedules. `promote` records what it became (a node id or a',
+    'A spark carries no dependencies and never schedules. `promote` records what it turned into (a node id or a',
     'cycle name) without touching the graph; `drop` sets it aside; `list` reads the open sparks (`--all` puts the',
     'closed ones back).',
 ]

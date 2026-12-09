@@ -13,7 +13,7 @@ script and hands the rest of the line over (`keep_name: false` takes the word of
 **A spark is not graph work** -- it carries no dependencies, buys no scheduling, and never enters
 the ideas pool: `add` parks one, `promote` records what it turned into (a node id or a cycle name,
 the caller's word stored verbatim -- creating that node or line is the caller's separate move),
-`drop` sets it aside, `list` reads the pool.
+`drop` sets it aside, `list` reads the pool, the open sparks by default.
 """
 
 from __future__ import annotations

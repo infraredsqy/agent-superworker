@@ -8,7 +8,8 @@ RUNNERS, WRITING_VERBS) are this plugin's data; the surface is assembled from th
 A spark is **not graph work**: it carries no dependencies, buys no scheduling and never enters
 `ideas.json`. `add` parks one; `promote` records what it turned into (a node id or a cycle name --
 the target is the caller's word, stored verbatim; creating that node or line is the caller's
-separate move); `drop` sets it aside; `list` reads the pool. Nothing here writes the graph.
+separate move); `drop` sets it aside; `list` reads the pool, the open sparks by default. Nothing
+here writes the graph.
 
 A command answers text (what a person reads) or a number (the exit code it asks its caller to leave
 with), and its ways of ending are different endings: a **usage error** -- an unknown verb, a flag
@@ -38,7 +39,8 @@ USAGE_HEAD = 'usage: spark <verb> [options]'
 USAGE_BLURB = [
     'the spark pool: ideas parked outside the graph, at `<root>/.superworker/sparks.json`.',
     'A spark carries no dependencies and never schedules. `promote` records what it became (a node id or a',
-    'cycle name) without touching the graph; `drop` sets it aside; `list` reads the pool, open sparks first.',
+    'cycle name) without touching the graph; `drop` sets it aside; `list` reads the open sparks (`--all` puts the',
+    'closed ones back).',
 ]
 
 # ═══ The argument surface ════════════════════════════════════════════════════
@@ -47,6 +49,7 @@ USAGE_BLURB = [
 FLAGS = {
     'note': {'long': '--note', 'kind': 'value'},
     'status': {'long': '--status', 'kind': 'value', 'choices': VALID_STATUSES},
+    'all': {'long': '--all', 'kind': 'flag'},
     'node': {'long': '--node', 'kind': 'value'},
     'cycle': {'long': '--cycle', 'kind': 'value'},
     'json': {'long': '--json', 'kind': 'flag'},
@@ -55,7 +58,7 @@ FLAGS = {
 #: One verb's option table and positional shape; `label` is the placeholder word the usage row spells.
 SPECS = {
     'add': {'options': ['note', 'json'], 'positional': {'min': 1, 'max': 1, 'label': '<title>'}},
-    'list': {'options': ['status', 'json'], 'positional': {'min': 0, 'max': 0}},
+    'list': {'options': ['status', 'all', 'json'], 'positional': {'min': 0, 'max': 0}},
     'promote': {'options': ['node', 'cycle', 'json'],
                 'positional': {'min': 1, 'max': 1, 'label': '<id>'}},
     'drop': {'options': ['json'], 'positional': {'min': 1, 'max': 1, 'label': '<id>'}},
@@ -130,16 +133,44 @@ def cmd_add(args, ctx) -> str:
 
 
 def cmd_list(args, ctx) -> str:
+    """The pool's rows as `list` answers them: the default view is the open sparks, because a
+    closed one (`promoted` / `dropped`) is a decision already made rather than a decision waiting,
+    and a pool holding hundreds of closed ones would pour all of it into a caller that only asked
+    what is live. `--all` puts the whole pool back, and `--status` names its own answer -- a caller
+    who spells a state has said which view they want. The default says what it kept back in one
+    parenthesized line after the rows; the `--json` answer carries no prose, because its array is
+    what callers parse."""
     data = read_sparks(ctx['root'])
-    rows = _in_reading_order(list(data['sparks'].values()))
+    pool = _in_reading_order(list(data['sparks'].values()))
     status = args['options'].get('status')
-    if status is not None:
-        rows = [spark for spark in rows if _state_of(spark) == status]
+    open_only = status is None and args['options'].get('all') is not True
+    view = [spark for spark in pool if _state_of(spark) == 'open'] if open_only else pool
+    rows = view if status is None else [spark for spark in view if _state_of(spark) == status]
     if args['options'].get('json'):
         return json_text(rows)
-    if not rows:
-        return f'No sparks.{EOL}'
-    return f'{EOL.join(_line_of(spark) for spark in rows)}{EOL}'
+    hidden = len(pool) - len(rows) if open_only else 0
+    if rows:
+        body = f'{EOL.join(_line_of(spark) for spark in rows)}{EOL}'
+    else:
+        body = f'No {"open " if hidden > 0 else ""}sparks.{EOL}'
+    return f'{body}{_hidden_note(pool)}{EOL}' if hidden > 0 else body
+
+
+def _hidden_note(sparks: list) -> str:
+    """The one line a default listing leaves when it kept the closed sparks back: the counts, and
+    the doors back to them."""
+    promoted = 0
+    dropped = 0
+    for spark in sparks:
+        state = _state_of(spark)
+        if state == 'promoted':
+            promoted += 1
+        elif state == 'dropped':
+            dropped += 1
+    parts = [f'{count} {word}' for count, word in ((promoted, 'promoted'), (dropped, 'dropped'))
+             if count > 0]
+    return (f'(hidden {promoted + dropped} closed spark(s): {", ".join(parts)}; '
+            'pass --all or --status promoted / dropped to see them)')
 
 
 def _refusal_of(spark: dict) -> str | None:

@@ -77,9 +77,9 @@ class PoolCase(unittest.TestCase):
 class TestTheWordFace(PoolCase):
 
     def test_the_pool_verbs_and_the_lines_they_refuse(self):
-        """add parks, promote records the caller's target verbatim, drop sets aside; the listing
-        reads open sparks first. A line the surface cannot read is exit 2 with the usage head; a
-        state the pool refuses is exit 1."""
+        """add parks, promote records the caller's target verbatim, drop sets aside; the bare
+        listing answers the open sparks, `--all` the whole pool in reading order. A line the
+        surface cannot read is exit 2 with the usage head; a state the pool refuses is exit 1."""
         first = self.add('an idea worth keeping', '--note', 'from the shower')
         second = self.add('second thought')
 
@@ -96,19 +96,26 @@ class TestTheWordFace(PoolCase):
         self.assertEqual('promoted', self.pool()[second]['status'])
         self.assertFalse((self.root / '.superworker' / 'ideas.json').exists())
 
-        # drop sets one aside; the listing reads open first, then promoted, then dropped
+        # drop sets one aside; `--all --json` hands the whole pool in reading order as records
         code, out, _err = self.spark('drop', first)
         self.assertEqual(0, code)
         self.assertEqual(f'Spark dropped: {first}', out.strip())
-        code, out, _err = self.spark('list')
-        self.assertEqual(0, code)
-        self.assertEqual([second, first], [row.split('  ')[0] for row in out.strip().splitlines()])
-        self.assertIn(f'{second}  promoted  second thought  -> 0180-face-node', out)
-        # --json hands the rows as records, so a caller that follows up does not parse prose
-        code, out, _err = self.spark('list', '--json')
+        code, out, _err = self.spark('list', '--all', '--json')
         self.assertEqual(0, code)
         rows = json.loads(out)
         self.assertEqual([second, first], [row['id'] for row in rows])
+        # the default view is the open sparks: the closed ones are one parenthesized line, not rows
+        code, out, _err = self.spark('list')
+        self.assertEqual(0, code)
+        self.assertNotIn('second thought', out)
+        self.assertIn('(hidden 2 closed spark(s): 1 promoted, 1 dropped; '
+                      'pass --all or --status promoted / dropped to see them)', out)
+        # `--all` answers the whole pool and names nothing kept back
+        code, out, _err = self.spark('list', '--all')
+        self.assertEqual(0, code)
+        self.assertIn(f'{second}  promoted  second thought  -> 0180-face-node', out)
+        self.assertIn(f'{first}  dropped  an idea worth keeping', out)
+        self.assertNotIn('hidden', out)
 
         # the refusals: a state the record is already in is exit 1, and says which state
         self.assertEqual(1, self.spark('promote', second, '--cycle', 'again')[0])
@@ -134,10 +141,93 @@ class TestTheWordFace(PoolCase):
                                 f'the refusal does not carry the usage head: {err}')
                 self.assertNotIn(USAGE_HEAD, out)
 
-        # a well-formed line that only asks for the page is a success
-        self.assertEqual(0, self.spark('help')[0])
+        # a well-formed line that only asks for the page is a success, and the page carries --all
+        code, page, _err = self.spark('help')
+        self.assertEqual(0, code)
+        self.assertIn('--all', page)
         self.assertEqual(0, self.spark()[0])
         self.assertEqual(0, self.spark('add', 'ok', '--help')[0])
+
+
+class TestTheDefaultListing(PoolCase):
+    """The default listing opens on the open sparks: a closed one (`promoted` / `dropped`) is
+    history, and a pool holding hundreds of closed ones would pour all of it into a caller that
+    only asked what is live. The invariants to lock: the bare listing carries the open rows and one
+    line naming what it kept back (never the closed rows themselves); an explicit `--status` or
+    `--all` has said which view it wants and answers it whole, with no note; the `--json` answer
+    stays a parseable array, so its kept-back count lives in the caller's knowledge of the default,
+    not in the payload."""
+
+    def park(self, title: str) -> str:
+        """Parks one spark and answers its id (the record itself, through `--json`)."""
+        code, out, err = self.spark('add', title, '--json')
+        self.assertEqual(0, code, err or out)
+        return json.loads(out)['id']
+
+    def test_a_bare_listing_answers_the_open_rows_plus_one_line_about_what_it_kept_back(self):
+        live = self.park('a live idea')
+        promoted = self.park('a taken idea')
+        dropped = self.park('a set-aside idea')
+        self.assertEqual(0, self.spark('promote', promoted, '--node', 'n1')[0])
+        self.assertEqual(0, self.spark('drop', dropped)[0])
+
+        code, out, err = self.spark('list')
+        self.assertEqual(0, code, err or out)
+        self.assertEqual('', err)
+        self.assertIn(f'{live}  open  a live idea', out)
+        self.assertNotIn('a taken idea', out)
+        self.assertNotIn('a set-aside idea', out)
+        self.assertIn('(hidden 2 closed spark(s): 1 promoted, 1 dropped; '
+                      'pass --all or --status promoted / dropped to see them)', out)
+
+    def test_a_spelled_status_or_all_has_named_its_view_with_no_kept_back_note(self):
+        promoted = self.park('a taken idea')
+        dropped = self.park('a set-aside idea')
+        self.spark('promote', promoted, '--node', 'n1')
+        self.spark('drop', dropped)
+
+        for argv, seen, absent in (
+                (('list', '--status', 'dropped'), ('  dropped  a set-aside idea',),
+                 ('a taken idea', 'hidden')),
+                (('list', '--status', 'promoted'), ('  promoted  a taken idea  -> n1',),
+                 ('a set-aside idea', 'hidden')),
+                (('list', '--all'), ('a taken idea', 'a set-aside idea'), ('hidden',))):
+            with self.subTest(line=' '.join(argv)):
+                code, out, err = self.spark(*argv)
+                self.assertEqual(0, code, err or out)
+                for wanted in seen:
+                    self.assertIn(wanted, out)
+                for unwanted in absent:
+                    self.assertNotIn(unwanted, out)
+
+    def test_the_json_answer_stays_a_pure_array_of_the_default_view(self):
+        live = self.park('a live idea')
+        dropped = self.park('a set-aside idea')
+        self.spark('drop', dropped)
+
+        code, out, err = self.spark('list', '--json')
+        self.assertEqual(0, code, err or out)
+        rows = json.loads(out)
+        self.assertEqual([live], [row['id'] for row in rows])
+        self.assertNotIn('hidden', out)
+
+    def test_an_empty_default_view_says_what_is_behind_it_a_truly_empty_pool_says_nothing(self):
+        code, out, _err = self.spark('list')
+        self.assertEqual(0, code)
+        self.assertEqual('No sparks.\n', out)
+
+        only = self.park('a set-aside idea')
+        self.spark('drop', only)
+        code, out, err = self.spark('list')
+        self.assertEqual(0, code, err or out)
+        # stdout arrives newline-translated, so the pool's own ending reads as `\n` here
+        self.assertEqual('No open sparks.\n'
+                         '(hidden 1 closed spark(s): 1 dropped; '
+                         'pass --all or --status promoted / dropped to see them)\n', out)
+        # the same state through `--status` answers the row itself: the caller named the view
+        code, out, _err = self.spark('list', '--status', 'dropped')
+        self.assertIn(f'{only}  dropped  a set-aside idea', out)
+        self.assertNotIn('hidden', out)
 
 
 class TestARecordThatDoesNotRead(PoolCase):

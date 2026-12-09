@@ -179,7 +179,8 @@
 - `dag validate` 判三条会坏图的：成环、悬空依赖、同一条边写两遍。孤立节点是一条读数，报出来，不判失败
 - `instruction add` 只记「说给人听的话」；**跑多远、何时停不在这份清单里**
 - `spark` 的四个词（`add <title>` / `promote <id> --node <id>|--cycle <名>` / `drop <id>` /
-  `list`，各带 `--json`；`--status` 只收 `open` / `promoted` / `dropped`）：**升级只记录去向**，
+  `list`，各带 `--json`；`--status` 只收 `open` / `promoted` / `dropped`，`list` 默认只答 `open`
+  的、`--all` 才把已关闭的放回来）：**升级只记录去向**，
   去向是调用方的原话，一字不改地落进 `promoted_to`；创建节点或开线是调用者自己的另一步
 - 这条线自己的旋钮走 `config set <键> <值> --cycle <线>`，两边的词面一致、`parallel` 的落点也一致
   （线自己的格子坐在最窄处，沿链向下继承到项目层、机器层、出厂 1）；`when_shelved` /

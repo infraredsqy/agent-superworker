@@ -80,6 +80,7 @@ Worker sessions are skills, linked into `~/.zcode/skills`:
 | `sw-route` | talk a request into a node; edit and read the graph |
 | `sw-conduct` | run one node: prepare, execute, independent review, fix, close |
 | `sw-instruct` | record a standing instruction that later sessions follow |
+| `sw-cli` | inform a session that `sw` is on PATH without starting a heavy workflow |
 
 Six more skills come with the plugins — `sw-issue-scan`, `sw-issue-discuss`, `sw-issue-repair`,
 `sw-test-audit`, `sw-review` and `sw-split`. A plugin's skills live in that plugin's folder

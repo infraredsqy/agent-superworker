@@ -61,6 +61,9 @@
   按声明的六组名字扫），只许间接指称——route 技能写「仅在用户提出或确认后，才运行登记脑洞的
   那条命令」，带词的用法判据住插件自己的家（[`../plugins/spark/docs/design.md`](../plugins/spark/docs/design.md)
   的「何时能 add」一节）。
+- **`sw-cli` 技能只在本树**：轻量告知型技能（`disable-model-invocation: true`），只向无自动工作区
+  注入的 CLI 宿主说明 `sw` 命令的存在与 `--help` 入口、不启动重流程；A 由宿主自动把 superworker 入口
+  注入上下文，不需要这张技能，因此不搬。
 - **数字格式的家各是各的**：A 把 `numberText` 收进插件基座，一个读数一个写法全插件共用；本树的
   插件 standalone 装载、没有跨插件共享的家，issue 与 test-audit 各持一份数字格式化——不为一个
   显示函数发明共享机制。

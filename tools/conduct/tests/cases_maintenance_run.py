@@ -226,6 +226,7 @@ class TestTicketDrive(DriveCases, Base):
         sb.add_node(NODE, 'Write code A', mode='auto')
         sb.add_node(NODE2, 'Write code B', mode='auto', deps=[NODE])
         sb.start_cycle(nodes=[NODE, NODE2])
+        set_config(sb, 'code', 'on')           # the kit ships off; the plugin requires it
         sb.set_policy('cyc', TICKET.line, TICKET.at)
         sb.advance()['plan']
         sb.handoff('cyc', NODE, 'completed', 'done',
@@ -272,9 +273,13 @@ class TestTheForm(Base):
         """One coding node on a started line, with `policies` written onto the cycle.
 
         Each is `(knob, value)`: only a declared knob can be written, and which is declared is the
-        declaration's business, so a case names the metric's own.
+        declaration's business, so a case names the metric's own. The kit is stated on the project
+        layer beside them: the ticket's reading hangs off `requires: ["code"]`, and the kit ships
+        `off` at the factory -- a workspace whose form asks for a measurement is one that carries
+        the kit.
         """
         sb = coding_line(self, TICKET, thresholds=False, dispatch=False, pair=False)
+        set_config(sb, 'code', 'on')
         for key, value in policies:
             sb.set_policy('cyc', key, value)
         return sb

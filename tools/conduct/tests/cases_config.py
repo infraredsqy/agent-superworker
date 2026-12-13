@@ -34,7 +34,9 @@ What is worth a case here, because each fails silently otherwise:
   * the settings verbs' `key` positional carries no hand-kept name list: its metavar and its choices
     are compiled at run time off the merged table, so the help page cannot offer a name the engine
     would refuse
-  * `init` leaves a blank object at a discoverable path and never clobbers what was written into it
+  * `init` lands the starter preset's fields into a fresh config.json (the machine's effective
+    starter fields, named after the preset they match or `custom`) and never clobbers what was
+    written into it afterwards -- the landing is the fresh workspace's act, not a repeat
   * the global layer needs no project at all, and `sw` really forwards the verb
 
 The number and switch kinds have no built-in member: they arrive as a **plugin's declaration**, so
@@ -603,22 +605,33 @@ class TestConfig(unittest.TestCase):
         self.assertFalse((raw / '.superworker' / 'config.json').exists())
 
     # ── init ─────────────────────────────────────────────────────────────────
-    def test_init_leaves_a_blank_object_and_never_clobbers_it(self):
+    def test_init_lands_the_starter_fields_and_never_clobbers_them(self):
         fresh = self.base / 'fresh'
         fresh.mkdir()
         init = self.state('init', '--project', str(fresh), '--no-own-repo', cwd=fresh)
         self.assertEqual(0, init.returncode, init.stderr)
         blank = fresh / '.superworker' / 'config.json'
         self.assertTrue(blank.is_file(), 'init puts the file where a reader will find it')
-        self.assertEqual({}, json.loads(blank.read_text(encoding='utf-8')),
-                         'blank on purpose: an empty object reads as "no overrides", while a copy '
-                         'of the defaults would freeze today\'s values into this project')
+        # The machine's effective starter fields land whole, in the record writers' byte rule
+        # (indent-2 JSON, LF, no trailing newline): the project is born stating them, decoupled
+        # from the machine's `starter_preset` from that moment on. The sandboxed home is empty,
+        # so the effective fields are the factory `general` table.
+        self.assertIn('(written with the general starter preset; '
+                      '`sw config set` is how to change one)', init.stdout)
+        self.assertIn('Starter preset: general (landed into config.json; later changes of the '
+                      'global starter preset never reach back)', init.stdout)
+        self.assertEqual('{\n  "code": "off",\n  "node_review_rounds": 0,\n'
+                         '  "worktree_mode": "off"\n}',
+                         blank.read_text(encoding='utf-8'),
+                         'the preset\'s fields land explicitly, in the one byte rule of a record')
 
         self.assertEqual(0, self.set_('test_tier', 'minimal', cwd=fresh).returncode)
         again = self.state('init', '--project', str(fresh), '--no-own-repo', cwd=fresh)
         self.assertEqual(0, again.returncode, again.stderr)
         self.assertEqual('minimal\n', self.state('config', 'get', 'test_tier', cwd=fresh).stdout,
                          're-running init is idempotent and must not wipe what was written')
+        self.assertIn('Starter preset: not landed (config.json was already there — re-init and '
+                      'global starter-preset changes never overwrite it)', again.stdout)
 
 
 if __name__ == '__main__':

@@ -7,6 +7,9 @@ parser and nothing else; the machinery is here:
     store.py             one root -- `.superworker/` -- and the four kinds of thing under it, and how
                          they are read: where it is, how it is read, how it is written
     pipeline_loader.py   how `conduct_pipeline.py` is loaded by path
+    presets.py           the starter presets: the two field tables a new workspace is born with,
+                         the machine knob naming the default one, and one project's standing
+                         against the preset in force
     knobs.py             the settings table: the four kinds, the one chain (node -> cycle -> project
                          -> global -> factory default), and what came from which layer
     cycles.py            the `cycle` group: one line of work -- create / start / add / pause /
@@ -40,6 +43,7 @@ of `state-manage.py` for why that matters.
 
 from . import store  # noqa: F401
 from . import pipeline_loader  # noqa: F401
+from . import presets  # noqa: F401
 from . import knobs  # noqa: F401
 from . import cycles  # noqa: F401
 from . import instruct  # noqa: F401
@@ -59,7 +63,7 @@ from . import session  # noqa: F401
 #: re-exporting them would hand a caller a snapshot that `bind_paths` cannot move.
 __all__ = [
     # the layers themselves, for a caller that wants to poke at one of them
-    'store', 'pipeline_loader', 'knobs', 'cycles', 'instruct', 'plancmd', 'levers',
+    'store', 'pipeline_loader', 'presets', 'knobs', 'cycles', 'instruct', 'plancmd', 'levers',
     'initledger', 'fork', 'config', 'session',
 
     # store: the read/write layer over the ledger (`.superworker/`) and the doors off it
@@ -79,6 +83,12 @@ __all__ = [
     'resolve', 'resolve_knob', 'knob_sources', 'ticket_readings', 'cycle_record',
     'write_layer', 'write_node_layer', 'global_config_path', 'project_config_path',
     'node_config_path', 'layer_path', 'read_layer',
+
+    # presets: the starter presets and the standing of one project against the preset in force
+    'STARTER_PRESET_NAMES', 'DEFAULT_STARTER_PRESET', 'STARTER_PRESET_KNOB', 'STARTER_PRESETS',
+    'starter_preset_name_of', 'global_starter_preset', 'starter_preset_body',
+    'starter_fields_body', 'effective_global_starter_fields', 'match_starter_preset',
+    'starter_preset_standing',
 
     # cycles: the `cycle` group, the line's own subgraph readings, and the policies a line carries
     'POLICY_SPECS', 'POLICY_DEFAULTS', 'POLICY_VALUES', 'POLICY_NUMBERS', 'POLICY_COUNTS',
@@ -140,7 +150,7 @@ def bind_paths(ledger_dir) -> None:
 # with `__all__`, and a name that appears in one and not the other is exactly the drift this split
 # has to avoid -- so a name nobody defines is a loud ImportError at load time, not a missing
 # attribute later.
-_LAYERS = (store, pipeline_loader, knobs, cycles, instruct, plancmd, levers, initledger,
+_LAYERS = (store, pipeline_loader, presets, knobs, cycles, instruct, plancmd, levers, initledger,
            migrate, fork, config, session)
 
 for _name in __all__:

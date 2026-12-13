@@ -130,7 +130,7 @@ def _target_layer(args) -> str:
 #: for one thing, and changing one while forgetting the other forks that command's behaviour from its
 #: `--help`.
 _ROUTES = {
-    ('init', None): lambda a: cmd_init(a.project, a.own_repo),
+    ('init', None): lambda a: cmd_init(a.project, a.own_repo, a.preset),
     ('register', None): lambda a: cmd_register(a.project),
     ('migrate', None): lambda a: cmd_migrate(a.generation, a.project, a.home),
     ('clean-temp', None): lambda a: cmd_clean_temp(a.project, a.node, a.yes, a.force),
@@ -628,11 +628,22 @@ def main(argv=None) -> None:
                     'a line about a directory that does not exist for them), and register the merge '
                     'driver. The records belong to the machine that runs the pipeline: a record '
                     'directory the project\'s git already tracks is refused outright -- taking it '
-                    'back out of history is a person\'s decision, not a flag. Gives `.superworker/` '
-                    'its own repository unless `--no-own-repo`. Idempotent: re-running it never does '
-                    'anything twice.',
+                    'back out of history is a person\'s decision, not a flag. A `config.json` this '
+                    'run lays down carries the workspace\'s starter preset fields explicitly '
+                    '(`--preset code|general`; default: the machine\'s `starter_preset` setting, '
+                    'factory `general`), so the project is decoupled from the global starter preset '
+                    'from birth and later switching it never reaches back into this project. Gives '
+                    '`.superworker/` its own repository unless `--no-own-repo`. Idempotent: '
+                    're-running it never does anything twice, and an existing `config.json` is '
+                    'never overwritten.',
         formatter_class=argparse.RawDescriptionHelpFormatter)
     p_init.add_argument('--project', default=None, help='Project root (default: current directory)')
+    p_init.add_argument('--preset', default=None, choices=list(STARTER_PRESET_NAMES),
+                        metavar='PRESET',
+                        help='Which starter preset a fresh config.json carries: the '
+                             'code-engineering starter (`code`) or the general one (`general`). '
+                             'Default: the machine\'s `starter_preset` setting (factory `general`); '
+                             'an existing config.json is never overwritten')
     p_init.add_argument('--own-repo', dest='own_repo', action='store_true', default=True,
                         help='Give `.superworker/` a repository of its own (the default)')
     p_init.add_argument('--no-own-repo', dest='own_repo', action='store_false',

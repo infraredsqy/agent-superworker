@@ -293,12 +293,16 @@ def coding_line(test, debt, *, thresholds=True, value=None, dispatch=True, pair=
 
 
 def state_line(sb, debt, value=None):
-    """Write the debt's line onto the cycle, and the switch turned on beside it.
+    """Write what a line that wants this channel states: the kit on, the debt's line onto the
+    cycle, and the switch turned on beside it.
 
-    The shipped factory face of the pool's switch is `off` (the plugin starts silent; a line that
-    wants it states it on, at any layer the switch accepts), so a scene that states a threshold
-    states the switch too. For the ticket's plugin the word is a no-op against the factory `on`.
+    Two switches stand between a crossed line and its node: the debt's own (the pool ships `off`;
+    a line that wants it states it on, at any layer the switch accepts) and the kit's -- both
+    plugins hang off `requires: ["code"]`, and the kit ships `off` at the factory too, so the
+    scene states the kit on the project layer, the way a workspace that measures code work does.
+    For the ticket's switch the word is a no-op against the factory `on`; the kit's is never one.
     """
+    set_config(sb, 'code', 'on')
     sb.set_policy('cyc', debt.line, debt.at if value is None else value)
     sb.set_policy('cyc', debt.switch, 'on')
 
@@ -708,11 +712,16 @@ class SwitchCases:
 
         `layer` names where the switch is written: `project` (the default), `global`, `cycle` or
         `node`; `value=None` writes nothing at all (the never-set case).
+
+        The kit is stated on the project layer either way: this case's subject is the debt's own
+        switch, and the kit's has to be out of the answer's way (on, so the never-set case reads
+        the debt's factory face and not the kit's).
         """
         sb = self.make()
         sb.add_node(NODE, 'Write code A', mode='auto')
         sb.add_node(NODE2, 'Write code B', mode='auto', deps=[NODE])
         sb.start_cycle(nodes=[NODE, NODE2])
+        set_config(sb, 'code', 'on')
         sb.set_policy('cyc', self.DEBT.line, self.DEBT.at)
         if value is not None:
             if layer == 'global':
@@ -892,6 +901,7 @@ class ThresholdCases:
         sb.start_cycle(nodes=[NODE, NODE2])
         set_config(sb, self.DEBT.line, self.DEBT.at)     # the project layer, not the line's own
         set_config(sb, self.DEBT.switch, 'on')           # the pool ships off; the scene opens it
+        set_config(sb, 'code', 'on')                     # the kit ships off; this channel needs it
         sb.advance()['plan']
         self.DEBT.report(sb, NODE, self.DEBT.over)
 
@@ -989,7 +999,7 @@ class TestTicketScope(ScopeCases, Base):
         other installed plugin's own road to its facts, and this case's subject is the ticket.)
         """
         sb = coding_line(self, TICKET, value=TICKET.over)
-        (sb.root / '.superworker' / 'config.json').write_text('{"file_split": "off"}',
+        (sb.root / '.superworker' / 'config.json').write_text('{"code": "on", "file_split": "off"}',
                                                               encoding='utf-8')
         calls = []
         real = pipeline._capture
@@ -1026,6 +1036,7 @@ class TestPoolScope(ScopeCases, Base):
         sb.add_node(NODE, 'Write code A', mode='auto')
         sb.add_node(NODE2, 'Write code B', mode='auto', deps=[NODE])
         sb.start_cycle()
+        set_config(sb, 'code', 'on')               # the kit ships off; this scene wants the tool asked
         sb.advance()['plan']
         self.DEBT.report(sb, NODE, None)           # the ticket carries nothing, as always
         self.DEBT.repay(sb, self.DEBT.under)       # the pool is in hand, but under the line

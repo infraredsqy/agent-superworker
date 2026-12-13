@@ -1273,6 +1273,7 @@ class TestTheCloseHasOneEntry(Base):
             sb.add_node(NODE2, 'the next one', deps=[NODE])
             sb.start_cycle(nodes=[NODE, NODE2])
             sb.set_policy('cyc', 'parallel', 2)
+            sb.set_policy('cyc', 'code', 'on')            # the kit ships off; the plugin requires it
             sb.set_policy('cyc', TICKET.line, TICKET.at)
             sb.write_signal('cyc', NODE, 'completed', 'done',
                             {'deliverable': 'x', 'reading': {TICKET.reading: TICKET.over}})
@@ -1285,6 +1286,7 @@ class TestTheCloseHasOneEntry(Base):
             sb.add_node(NODE2, 'the next one', deps=[NODE])
             sb.start_cycle(nodes=[NODE, NODE2])
             sb.set_policy('cyc', 'parallel', 2)
+            sb.set_policy('cyc', 'code', 'on')            # the kit ships off; the plugin requires it
             sb.set_policy('cyc', POOL.line, POOL.at)
             POOL.repay(sb, POOL.over)
             sb.write_signal('cyc', NODE, 'completed', 'done', {'deliverable': 'x'})

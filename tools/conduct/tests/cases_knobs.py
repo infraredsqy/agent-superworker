@@ -59,12 +59,15 @@ STATE_DIR = CONDUCT_DIR / 'state'
 #: They come in three groups, and the line between them is the LAYERS cell: the three **wide**
 #: settings (`max_agents` / `worktree_mode`) take the project and global layers; the **convergence**
 #: knobs (`node_review_rounds` / `on_review_limit`) take all four; the
+#: **machine** knob (`starter_preset`) takes the global layer only -- what a *new* workspace starts
+#: with is this machine's own choice, and no narrower layer has anything to say about it; the
 #: **folded** knobs (`when_shelved` / `spawner`) take the cycle layer only -- a knob no
 #: wide layer can carry, which is why `sw config set --cycle` is the one door that writes it; and
 #: **parallel / model** are chain knobs: they take the cycle layer and the project layer (the width
 #: goes on to the machine and the factory 1), so a line that states none inherits. `cases_config`
 #: pins the word face; `cases_node` / `cases_parallel_slots` pin the readers.
 SETTING_NAMES = {'max_agents', 'worktree_mode'}
+MACHINE_NAMES = {'starter_preset'}
 CONVERGENCE_NAMES = {'node_review_rounds', 'on_review_limit'}
 FOLDED_KNOB_NAMES = {'when_shelved', 'spawner'}
 LINE_KNOB_NAMES = FOLDED_KNOB_NAMES | {'parallel', 'model'}
@@ -223,10 +226,15 @@ class TestKnobTable(_Sandbox):
         the line layer and the two wide ones. That cell is the whole line between "a setting", "a
         line knob" and "a chain knob"."""
         table = knobs().specs()
-        self.assertEqual(SETTING_NAMES | CONVERGENCE_NAMES | LINE_KNOB_NAMES, set(table),
+        self.assertEqual(SETTING_NAMES | MACHINE_NAMES | CONVERGENCE_NAMES | LINE_KNOB_NAMES,
+                         set(table),
                          'the convergence knobs are the engine\'s cells too')
         for name in SETTING_NAMES:
             self.assertEqual(('project', 'global'), knobs().layers_of(table[name]), name)
+        for name in MACHINE_NAMES:
+            self.assertEqual(('global',), knobs().layers_of(table[name]), name)
+        self.assertEqual('general', knobs().default_of('starter_preset'),
+                         'the factory starter is the general one')
         for name in CONVERGENCE_NAMES:
             self.assertEqual(knobs().LAYERS, knobs().layers_of(table[name]), name)
         for name in FOLDED_KNOB_NAMES:
@@ -236,8 +244,8 @@ class TestKnobTable(_Sandbox):
         self.assertEqual(('cycle', 'project'), knobs().layers_of(table['model']),
                          'the route is a chain knob too: the line states it, the project inherits')
         self.assertEqual(1, knobs().default_of('parallel'), 'the line knobs carry factory values too')
-        self.assertEqual('unlimited', knobs().default_of('node_review_rounds'),
-                         'the factory ceiling is no ceiling')
+        self.assertEqual(0, knobs().default_of('node_review_rounds'),
+                         'the factory ceiling is none: the review-fix loop is skipped')
         self.assertEqual('stop', knobs().default_of('on_review_limit'),
                          'past the cap a critical stops the line')
         self.assertIsNone(knobs().default_of('model'),
@@ -368,7 +376,7 @@ class TestKnobChain(_Sandbox):
                          'the route is a chain knob too, resting on None when nobody states one')
         self.assertEqual((None, 'builtin'), effective['audit_limit'],
                          'a knob with no factory value rests on None, not on a guess')
-        self.assertEqual(('unlimited', 'builtin'), effective['node_review_rounds'],
+        self.assertEqual((0, 'builtin'), effective['node_review_rounds'],
                          'the convergence knobs take the wide layers, at the factory underneath')
         self.assertEqual(('stop', 'builtin'), effective['on_review_limit'])
 

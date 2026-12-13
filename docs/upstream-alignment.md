@@ -37,11 +37,14 @@
   记录格本身——节点的 `inserted_by`（插件插进来的节点才带，落 dedupe 身份），两边一致。
 - `session import` 是本树独有的迁移词：把旧记录的 `dsh_session` 格折叠进会话笔记，每台机器收敛
   一次。A 无此折叠——A 的会话开幕归宿主，旧字段那种写法在它那边不曾存在。
-- `review_auto` 出厂默认本树 `off`、A `on`：验收的 fork 根据地（能力文件与线锚，见下面的
-  「两边同判」条）只在 A 那边写得出来，纯本树的线出厂开着开关等于每条 code 线排空必领一句
-  WARNING，为一轮永远开不出的验收白白付过路费；本树出厂静默，要验收按线显式点名开——依据与
-  开法见 [`../plugins/review/docs/design.md`](../plugins/review/docs/design.md) 的「出厂默认」一节。
+- `review_auto` 出厂默认两边同为 `off`（A 的出厂数字随其 starter preset 翻新一起落到了这一边）：验收的
+  fork 根据地（能力文件与线锚，见下面的「两边同判」条）只在 A 那边写得出来，开着开关的那半边排空必为
+  一轮开不出的验收白白付过路费；两边出厂都静默，要验收按线显式点名开——依据与开法见
+  [`../plugins/review/docs/design.md`](../plugins/review/docs/design.md) 的「出厂默认」一节。
 - `issue_pool` 出厂默认两边同为 `off`（A 的新出厂面）；插池的越线插节点要哪条线，按线显式点名开。
+- **`init` 的 config 落地没有 `--force` 半边，落地写也不进记录锁**：A 的 force 是引擎的选项、归宿主
+  那一层调（设置页的一键重置从它走进去），词面上两边都只有 `--preset`；本树的落地只写缺席的文件，
+  `init` 整个 setup act 也一向不进锁——那一刻这个项目还没有第二个写者，锁是 `config set` 之后的世界的。
 - **插件的开关与装卸没有宿主那一层**：A 靠宿主的 disabled-list 与设置页开关（「出厂
   uninstalled」也是它的一面），装、卸都经宿主的手；本树跑在普通 shell，面前没有宿主进程可托付，
   装/卸就是 `plugins/` 目录在不在（install.ps1 的技能链接随装随卸），开/关走解析链上的开关旋钮。

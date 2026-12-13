@@ -485,6 +485,24 @@ def _state_initledger():
     return _state_module('initledger')
 
 
+def _state_presets():
+    """`conduct/state/presets.py` by path, beside `_state_initledger`: the starter presets and the
+    read-only standing one project holds against the preset in force -- the two migration hints'
+    shared source of facts (`missing_code` / `config_unreadable`), so the doctor cannot disagree
+    with the reading `sw init` acts on."""
+    return _state_module('presets')
+
+
+#: The migration hints the two starter-preset cells carry, each fixed (the one wording every reader
+#: of that state hands over); both are hints, not reds -- an old record reads fine (unknown keys are
+#: skipped) and the chain answers from the factory cells until the project states its own, so the
+#: sentences say what moves the state forward, and a rewording here would fork the one wording.
+LEGACY_CYCLE_KIND_HINT = ('Legacy cycle field "kind" detected; cycle.kind has been retired — '
+                          'manage code-engineering plugins via the "code" knob.')
+MISSING_CODE_HINT = ('Project config has no explicit "code" setting; set "code" (on/off) or apply '
+                     'a starter preset to decouple from global defaults.')
+
+
 def _state_module(stem: str):
     """One module of the `state` package, loaded through its own package registration (the modules
     open with `from .store import ...`), one copy per process."""
@@ -592,6 +610,28 @@ def cmd_doctor(fix: bool = False) -> int:
             print('  · the line account colors only nodes the graph holds')
     except Exception as e:                     # noqa: BLE001 -- a health check must answer, not die
         print(f'  ✗ the line account could not be read against the graph: {e}')
+        problems += 1
+
+    # The two starter-preset migration hints, each present only when the state it names is here
+    # (`conduct/state/presets.py` reads the standing; the cells only name it). Both stay green --
+    # an old record reads fine, and the chain answers from the factory cells until the project
+    # states its own -- and the config-code one stays out when the config file is there but no
+    # document can be taken from it: "no explicit code" would then be a guess over bytes nobody
+    # read, and the settings verbs are what name that state.
+    try:
+        state = _loader().load_shared('jsonio').read_json_strict(ledger / 'state.json',
+                                                                 'state.json') or {}
+        if any(isinstance(record, dict) and 'kind' in record
+               for record in (state.get('cycles') or [])):
+            print(f'  ✓ cycle-kind: {LEGACY_CYCLE_KIND_HINT}')
+    except Exception:                      # noqa: BLE001 -- a state.json this cell cannot read is
+        pass                               # the account cell's business; a hint never adds a throw
+    try:
+        standing = _state_presets().starter_preset_standing(str(root))
+        if standing['missing_code'] and not standing['config_unreadable']:
+            print(f'  ✓ config-code: {MISSING_CODE_HINT}')
+    except Exception as e:                 # noqa: BLE001 -- a health check must answer, not die
+        print(f'  ✗ the starter-preset standing could not be read: {e}')
         problems += 1
 
     # A record directory the project's git tracks is a state `init` refuses and no word can undo:

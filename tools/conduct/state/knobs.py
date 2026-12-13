@@ -67,6 +67,7 @@ import math
 import sys
 from pathlib import Path
 
+from .presets import DEFAULT_STARTER_PRESET, STARTER_PRESET_KNOB, STARTER_PRESET_NAMES
 from .store import (
     _atomic_write,
     _ledger,
@@ -116,7 +117,7 @@ BUILTIN = {
     # its own kind of work. The summaries carry the rule their readers judge by.
     'node_review_rounds': {
         'kind': 'count',
-        'default': 'unlimited',
+        'default': 0,
         'layers': LAYERS,
         'summary': 'how many independent review rounds one node may run inside itself: 0 skips '
                    'the review-fix loop, unlimited keeps it until the criticals are gone',
@@ -137,6 +138,19 @@ BUILTIN = {
         'layers': SETTING_LAYERS,
         'summary': 'whether a node gets a worktree of its own: fork by default in a git project, '
                    'off otherwise',
+    },
+    # The starter preset names what a *new* workspace begins with, so the machine layer alone
+    # carries it: a project is decoupled from this setting at `init`, where its own preset fields
+    # land on disk, and no narrower layer has anything to say about what the next project starts
+    # with. The tables the word names live in `state/presets.py`; this cell only names the knob and
+    # the factory word.
+    STARTER_PRESET_KNOB: {
+        'kind': 'word',
+        'values': STARTER_PRESET_NAMES,
+        'default': DEFAULT_STARTER_PRESET,
+        'layers': ('global',),
+        'summary': 'which starter preset a new workspace begins with (`code` or `general`): the '
+                   'one `sw init` lands into a fresh config.json',
     },
     # The line's own knobs: a knob that takes the line layer rides on the line record, so
     # `sw config set <key> <value> --cycle <id>` is the one door that writes it there. A knob that

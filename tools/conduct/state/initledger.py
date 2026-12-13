@@ -16,8 +16,11 @@ What init writes -- one table (`LAYOUT_FILES`), and everything below derives fro
                                   pattern: a record a plugin keeps needs no edit here)
     .superworker/AGENTS.md        how this directory is to be used. The tool owns it, not the host:
                                   every project that runs sw gets the same discipline, on any harness
-    .superworker/config.json      the empty object, and only when the file is absent: a person edits
-                                  this one, so a re-run must not wipe out what they wrote
+    .superworker/config.json      the preset's fields (`state/presets.py`), and only when the file
+                                  is absent -- a fresh project is born stating them, decoupled from
+                                  the machine's `starter_preset` from that moment on; a person and
+                                  `config set` own it afterwards, so a re-run must not wipe out
+                                  what they wrote
 
 The first two are the init markers. Every file is written with LF on every platform, and is rewritten
 only when its bytes differ from the constant -- so re-running `init` repairs a hand-broken file and
@@ -42,6 +45,8 @@ import sys
 from pathlib import Path
 
 from .store import CONFIG_NAME, LEDGER_NAME, _loader, _resolve_project_root
+from .presets import (STARTER_PRESET_NAMES, effective_global_starter_fields,
+                      match_starter_preset, starter_fields_body, starter_preset_body)
 
 #: The three pieces of machinery under `.superworker/`. In the committed kind it keeps them out of the
 #: project repository; with a repository of its own it keeps them out of that one.
@@ -127,19 +132,23 @@ def _atomic_write_bytes(path: Path, payload: bytes) -> None:
     _loader().load_shared('jsonio').atomic_write_bytes(path, payload)
 
 
-def write_layout_files(ledger, *, force: bool = False) -> list:
+def write_layout_files(ledger, *, force: bool = False, config_body: bytes | None = None) -> list:
     """Land the layout files from the one table, and hand back the names this run wrote.
 
     The three constant files are written whenever their bytes differ, so a re-run repairs what was
     broken and leaves what is intact alone; `config.json` lands only when it is absent (or `force` was
-    asked for), because it is a file humans and agents write into. Every file is LF: the body constants
-    carry LF, and the landing is binary, so no platform translates it.
+    asked for), because it is a file humans and agents write into. `config_body` is the document a
+    fresh (or force-reset) `config.json` lands with -- `init` hands in the starter preset's fields, so
+    a workspace is born with them stated and stays decoupled from the machine's default afterwards;
+    absent, the table's own empty object lands. Every file is LF: the body constants carry LF, and
+    the landing is binary, so no platform translates it.
     """
     ledger = Path(ledger)
     written = []
     for name, body, only_when_absent in LAYOUT_FILES:
         path = ledger / name
-        payload = body.encode('utf-8')
+        payload = (config_body if name == CONFIG_NAME and config_body is not None
+                   else body.encode('utf-8'))
         if only_when_absent:
             if not force and path.is_file():
                 continue
@@ -170,6 +179,27 @@ def repair_layout_file(ledger, name: str) -> bool:
         _atomic_write_bytes(path, payload)
         return True
     return False
+
+
+# ── the starter preset a fresh config.json carries ──────────────────────────
+
+def starter_landing_for(preset: str | None = None) -> tuple:
+    """The starter configuration this init lands: the named preset when `--preset` was passed, else
+    the machine's actual effective global starter fields (which may be a built-in preset or custom).
+
+    The answer is `(name, body)`: `name` is the landing's own reading -- the preset whose whole
+    field table lands, or the word `custom` when the machine's effective fields match no table --
+    and `body` is the document in the record writers' byte rule. A named preset that is not one of
+    the two is a caller's mistake and is refused on the spot (the word's own parser narrows it to
+    the two already; this gate is the engine's half of the same rule).
+    """
+    if preset is not None:
+        if preset not in STARTER_PRESET_NAMES:
+            raise TypeError(f'unknown starter preset {preset!r}: the presets are '
+                            f'{", ".join(STARTER_PRESET_NAMES)}')
+        return preset, starter_preset_body(preset)
+    fields = effective_global_starter_fields()
+    return match_starter_preset(fields) or 'custom', starter_fields_body(fields)
 
 
 # ── the exclude line ─────────────────────────────────────────────────────────
@@ -359,15 +389,16 @@ def tracked_record_sentence(project) -> str | None:
     return None
 
 
-def cmd_init(project: str | None = None, own_repo: bool = True) -> None:
+def cmd_init(project: str | None = None, own_repo: bool = True, preset: str | None = None) -> None:
     """Lay `.superworker/` out as a usable evidence directory, and keep it out of the project's
     repository.
 
     Idempotent: the three constant files are rewritten from their constants only when their bytes
-    differ, the settings file is left alone once it is there, and the ignore line is planted (a
-    repeated write never leaves two lines behind). Re-running on an already init-ed project has no
-    side effect. A record directory the project's git tracks is the one refusal: it stops `init`
-    before a byte lands.
+    differ, the settings file is left alone once it is there -- a fresh one carries the starter
+    preset's fields (`--preset code|general`, else the machine's `starter_preset` setting) -- and
+    the ignore line is planted (a repeated write never leaves two lines behind). Re-running on an
+    already init-ed project has no side effect. A record directory the project's git tracks is the
+    one refusal: it stops `init` before a byte lands.
     """
     root = Path(project).expanduser().resolve() if project else _resolve_project_root(Path.cwd())
     sentence = tracked_record_sentence(root)
@@ -376,14 +407,22 @@ def cmd_init(project: str | None = None, own_repo: bool = True) -> None:
         sys.exit(1)
     ledger = _loader().load_shared('ledger').ledger_dir_for(root)
     ledger.mkdir(parents=True, exist_ok=True)
-    written = write_layout_files(ledger)
+    landing_name, config_body = starter_landing_for(preset)
+    written = write_layout_files(ledger, config_body=config_body)
     config_file = ledger / CONFIG_NAME
 
     print(f'Ledger: {ledger}')
     print(f'Layout files: {"wrote " + ", ".join(written) if written else "all current, nothing written"}')
-    print(f'Config file: {config_file}'
-          f' ({"a freshly laid empty object" if CONFIG_NAME in written else "already there, left alone"}; '
-          f'empty = all factory defaults, and `sw config set` is how to change one)')
+    if CONFIG_NAME in written:
+        print(f'Config file: {config_file} (written with the {landing_name} starter preset; '
+              f'`sw config set` is how to change one)')
+        print(f'Starter preset: {landing_name} (landed into config.json; later changes of the '
+              f'global starter preset never reach back)')
+    else:
+        print(f'Config file: {config_file} (already there, left alone; '
+              f'`sw config set` is how to change one)')
+        print('Starter preset: not landed (config.json was already there — re-init and global '
+              'starter-preset changes never overwrite it)')
 
     exclude_path = resolve_exclude_path(root)
     line = exclude_line_for(root)

@@ -5,7 +5,7 @@
   "knobs": {
     "code": {
       "kind": "switch",
-      "default": "on",
+      "default": "off",
       "summary": "whether this workspace, line or node carries the code-engineering kit: off means the work is not code work, and every plugin that requires this one stays silent"
     },
     "test_tier": {

@@ -119,7 +119,7 @@ def auditor_declaration(**knobs_extra) -> dict:
         'name': 'auditor',
         'timing': 'close',
         'action': 'insert',
-        'knobs': {'audit_limit': {'kind': 'number'}},
+        'knobs': {'audit_limit': {'kind': 'number', 'default': None}},
         'sources': {'audit_feed': {'by': 'audit_feed'}},
         'readings': {
             'audit_minutes': {'source': 'ticket', 'when_knob': 'audit_limit',
@@ -270,7 +270,8 @@ class TestKnobTable(_Sandbox):
         names the registry checks against are the chain's own -- the registry restates them because
         it is loaded by path from two packages, so the two spellings are pinned together here."""
         write_plugin(self.plugins, 'auditor',
-                      auditor_declaration(audit_limit={'kind': 'number', 'layers': ['project']}))
+                      auditor_declaration(audit_limit={'kind': 'number', 'layers': ['project'],
+                                                       'default': None}))
         self.assertEqual(('project',), knobs().layers_of(knobs().specs()['audit_limit']))
         self.assertEqual(knobs().LAYERS, knobs()._registry().LAYERS)
 
@@ -287,7 +288,8 @@ class TestKnobTable(_Sandbox):
         that claims the name is refused here (the merge is where the precedence lives) and reported
         by `shadowed()`, which is the one door that sees both tables -- the doctor prints it."""
         write_plugin(self.plugins, 'auditor',
-                      auditor_declaration(max_agents={'kind': 'word', 'values': ['one', 'many']}))
+                      auditor_declaration(max_agents={'kind': 'word', 'values': ['one', 'many'],
+                                                      'default': None}))
         spec = knobs().specs()['max_agents']
         self.assertEqual('integer', spec['kind'])
         self.assertNotIn('values', spec)

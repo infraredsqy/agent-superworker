@@ -65,7 +65,7 @@ SW = TOOLS_DIR / 'bin' / 'sw.py'
 __all__ = ['TestTheRegistry', 'TestASourceAPluginClaims', 'TestTheDeletedPluginFolder',
            'TestTheDispatchGate', 'TestTheDrainTiming', 'TestABrokenOfferIsContained',
            'TestTheOffersFields', 'TestADoorMayNotEndTheProcess', 'TestThePreviewDoor',
-           'TestTheDeclaredGuides']
+           'TestTheDeclaredGuides', 'TestTheDefaultCell']
 
 #: The dedupe identity an insertion fixture's offer states (the `inserted_by` cell its landed node
 #: carries), and what its offer uses to stay one at a time.
@@ -534,7 +534,8 @@ class TestTheRegistry(PluginBase):
         root = self.plugins()
         write_plugin(root, 'audit', {
             'name': 'audit', 'summary': 'a second plugin', 'timing': 'close', 'action': 'insert',
-            'knobs': {'audit_limit': {'kind': 'number', 'summary': 'how many open audits are too many'}},
+            'knobs': {'audit_limit': {'kind': 'number', 'default': None,
+                                      'summary': 'how many open audits are too many'}},
             'readings': {'audit_score': {'source': 'ticket', 'when_knob': 'audit_limit',
                                          'ask': 'how many audit findings are still open'}},
             'metrics': {'audit_score': {'line': 'audit_limit',
@@ -568,7 +569,7 @@ class TestTheRegistry(PluginBase):
         root = self.plugins()
         write_plugin(root, 'audit', {
             'name': 'audit', 'summary': 'a second plugin', 'timing': 'close', 'action': 'insert',
-            'knobs': {'audit_limit': {'kind': 'number'}},
+            'knobs': {'audit_limit': {'kind': 'number', 'default': None}},
             'readings': {}, 'metrics': {},
         }, insert_impl('sw-audit'))
 
@@ -615,8 +616,8 @@ class TestTheRegistry(PluginBase):
         write_plugin(root, 'narrow', {
             'name': 'narrow', 'summary': 'one knob of its own', 'timing': 'close',
             'action': 'insert',
-            'knobs': {'narrow_limit': {'kind': 'number', 'layers': ['project']},
-                      'broken_limit': {'kind': 'number', 'layers': ['line']}},
+            'knobs': {'narrow_limit': {'kind': 'number', 'layers': ['project'], 'default': None},
+                      'broken_limit': {'kind': 'number', 'layers': ['line'], 'default': None}},
             'readings': {}, 'metrics': {},
         }, insert_impl('narrow:open'))
         registry = pipeline.registry()
@@ -633,8 +634,8 @@ class TestTheRegistry(PluginBase):
         """A threshold that carries a factory `default` is in force with nobody writing it: the
         ticket form asks the worker for the number and the close judges against the default.
 
-        A declaration with no default is the other half -- nothing is asked until somebody writes a
-        line (that half is the case above).
+        The other half is a `null` default -- nothing is asked until somebody writes a line (that
+        spelling is `TestTheDefaultCell`'s).
         """
         sb = self.finished_head(reading={'audit_score': 12})
         write_plugin(self.plugins(), 'audit', {
@@ -662,7 +663,7 @@ class TestTheRegistry(PluginBase):
         """Two folders declaring the same knob is a problem the doctor prints, and one cell wins at
         runtime: every door still answers one value, never a coin toss."""
         root = self.plugins()
-        cell = {'kind': 'number', 'summary': 'the first one wins'}
+        cell = {'kind': 'number', 'default': None, 'summary': 'the first one wins'}
         write_plugin(root, 'a-one', {'name': 'a-one', 'timing': 'close', 'action': 'insert',
                                       'knobs': {'audit_limit': cell}, 'readings': {},
                                       'metrics': {}}, insert_impl('a:one'))
@@ -863,6 +864,68 @@ class TestTheDeclaredGuides(PluginBase):
         self.assertEqual(str(folder / 'plugin.json'),
                          registry.resolve_guide_path(folder, 'plugin.json'),
                          'a path without the placeholder is one file, there or not')
+
+
+class TestTheDefaultCell(PluginBase):
+    """A knob cell states its factory value: `default` is required, and `null` is the one spelling
+    for "no factory value at all".
+
+    Whether the key is there cannot be read off the value the way other cells are read, so the
+    validator asks it once: a cell that leaves `default` out -- or states one its own kind refuses
+    -- is a declaration problem, the whole plugin sits out until the cell is fixed, and the merged
+    knob table carries neither.
+    """
+
+    def test_a_cell_that_states_no_default_is_a_problem(self):
+        """The missing cell is named the way a bad `kind` is, the plugin takes no part, and the
+        knob is answered nowhere."""
+        root = self.plugins()
+        write_plugin(root, 'nostock', {
+            'name': 'nostock', 'summary': 'a knob whose cell states no default',
+            'knobs': {'nostock_limit': {'kind': 'number',
+                                        'summary': 'how many open audits are too many'}},
+        }, 'def offer(ctx):\n    return None\n')
+        registry = pipeline.registry()
+        problems = '\n'.join(registry.validate())
+        self.assertIn("knob 'nostock_limit' states no default", problems)
+        self.assertFalse(registry.usable(registry.load_all()[0]),
+                         'no factory value stated, so the plugin takes no part')
+        self.assertNotIn('nostock_limit', registry.knob_specs(),
+                         'the merged table carries no knob it cannot honour')
+
+    def test_a_default_of_another_kind_is_a_problem(self):
+        """A stated default goes through the same kind gate the write side uses: a value the knob
+        would refuse from a layer file it refuses from a declaration, with the whole consequence
+        named once."""
+        root = self.plugins()
+        write_plugin(root, 'miscast', {
+            'name': 'miscast', 'summary': 'a knob whose default is not of its kind',
+            'knobs': {'miscast_tier': {'kind': 'word', 'values': ['full', 'minimal'],
+                                       'default': 'fast'}},
+        }, 'def offer(ctx):\n    return None\n')
+        registry = pipeline.registry()
+        problems = '\n'.join(registry.validate())
+        self.assertIn("knob 'miscast_tier' has a default that is not a word: 'fast'", problems)
+        self.assertFalse(registry.usable(registry.load_all()[0]),
+                         'the cell cannot be honoured, so the plugin takes no part')
+        self.assertNotIn('miscast_tier', registry.knob_specs())
+
+    def test_null_is_the_spelling_for_no_factory_value(self):
+        """A `null` default is a stated cell: no problem, the knob is table-carried, and its
+        resting state is "not configured" until some layer states it."""
+        sb = self.finished_head()
+        write_plugin(self.plugins(), 'drystock', {
+            'name': 'drystock', 'summary': 'a knob whose factory value is none',
+            'timing': 'close', 'action': 'insert',
+            'knobs': {'drystock_limit': {'kind': 'number', 'default': None}},
+            'readings': {}, 'metrics': {},
+        }, 'def offer(ctx):\n    return None\n')
+        registry = pipeline.registry()
+        self.assertEqual([], [problem for problem in registry.validate() if 'drystock' in problem],
+                         registry.validate())
+        self.assertIsNone(registry.knob_specs()['drystock_limit']['default'])
+        self.assertIsNone(pipeline.resolve_knob(sb.root, 'drystock_limit', cycle=sb.cycle()),
+                          'null rests at "not configured" until some layer states it')
 
 
 class TestASourceAPluginClaims(PluginBase):

@@ -615,7 +615,7 @@ def main(argv=None) -> None:
         'advance', help='Claim the free slots, land each cell\'s material, open the sessions',
         description='The composed word, and nothing new: claim the nodes the line has free slots '
                     'for (the head of the graph\'s ranking, as many as `parallel` allows), land each '
-                    'one\'s prompt and run doc, then hand the cells in hand to the opener, which '
+                    'one\'s prompt, then hand the cells in hand to the opener, which '
                     'opens one session per cell. It writes no status, on a node or on the line: a '
                     'stop is a reading (`plan` names the gate and the one move that clears it), so '
                     'the same stop simply answers again until a human clears it. Every move in it '

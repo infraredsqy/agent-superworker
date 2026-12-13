@@ -90,7 +90,7 @@ def _install_plugin(plugins: Path) -> None:
         'action': 'insert',
         'knobs': {
             'sandbox_on': {'kind': 'switch', 'default': 'on'},
-            'sandbox_number': {'kind': 'number'},
+            'sandbox_number': {'kind': 'number', 'default': None},
             'test_tier': {'kind': 'word', 'values': ['full', 'minimal'], 'default': 'full'},
         },
     }), encoding='utf-8')
@@ -387,7 +387,7 @@ class TestConfig(unittest.TestCase):
         (folder / 'impl.py').write_text('def offer(ctx):\n    return None\n', encoding='utf-8')
         (folder / 'plugin.json').write_text(json.dumps({
             'name': 'narrow', 'timing': 'close', 'action': 'insert',
-            'knobs': {'narrow_limit': {'kind': 'number', 'layers': ['project']}},
+            'knobs': {'narrow_limit': {'kind': 'number', 'layers': ['project'], 'default': None}},
         }), encoding='utf-8')
 
         for extra in (('--cycle', 'c1'), ('--node', NODE)):

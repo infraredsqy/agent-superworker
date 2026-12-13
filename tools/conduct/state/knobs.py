@@ -42,7 +42,9 @@ the complaint this table exists to end.
 `worktree_mode`'s factory value is a condition rather than a constant (`fork` in a git project, `off`
 otherwise), so its cell states no default and `default_of` computes it. A knob with no default at all
 (a plugin's threshold) has no factory value: "not configured" is its resting state, and it reads as
-`None` until some layer states it.
+`None` until some layer states it. A declared knob's cell always states one, and `null` is its
+spelling for that rest -- a declaration leaving the cell out is a declaration problem, not a
+resting state.
 
 The two write-side rules that are not obvious:
 

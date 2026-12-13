@@ -344,8 +344,8 @@ def _parse_a_value(kind, value, values=None):
     The one source of this judgement is `state/knobs.py`'s `parse` -- the write side and every layer
     reading come through it -- and this file restates it because it is loaded by path from two
     packages and imports neither (the same restatement `LAYERS` carries). A declaration's own
-    `default` is judged against it: the doctor is where a stated value the knob would refuse is
-    named. Same judgements, one vocabulary:
+    `default` is judged against it (`_default_fits`): a stated value the knob would refuse is a
+    declaration problem. Same judgements, one vocabulary:
     `number` positive, `integer` a whole number 1 and up, `count` a whole number 0 and up or the one
     word `unlimited`, `word` one of its declared words, `switch` on / off.
     """
@@ -381,6 +381,15 @@ def _parse_a_value(kind, value, values=None):
     if kind == 'switch':
         return value if value in ('on', 'off') else None
     return None
+
+
+def _default_fits(kind, stated, values=None):
+    """Whether a knob cell's stated `default` is one its kind takes: `null` fits every kind -- it
+    is the one spelling for "no factory value at all" -- and anything else goes through the same
+    kind gate the write side uses (`_parse_a_value`), so a declaration and a written line answer
+    to one vocabulary.
+    """
+    return stated is None or _parse_a_value(kind, stated, values) is not None
 
 
 def _source_cells(decl: dict) -> dict:
@@ -517,6 +526,22 @@ def _declaration_problems(plugin: dict) -> list:
             continue
         out.extend(_unknown_key_problems(f'plugin {name!r}: knob {key!r}', cell, KNOB_CELL_KEYS))
         kind = cell.get('kind')
+        # The default is required: a knob cell states one, and `null` is its spelling for "no
+        # factory value". Whether the key is there cannot be read off the value the way other
+        # cells are read, so it is asked here once; a cell that leaves it out is a declaration
+        # problem like a bad `kind`, and the plugin it belongs to takes no part at all (see
+        # `usable`).
+        if 'default' not in cell:
+            out.append(f'plugin {name!r}: knob {key!r} states no default: every knob cell carries '
+                       f'one -- write the factory value, or null for "no factory value at all"; '
+                       f'until the cell states one the whole plugin takes no part (its close-time '
+                       f'work is skipped)')
+        elif kind in KINDS and not _default_fits(kind, cell['default'], cell.get('values')):
+            out.append(f'plugin {name!r}: knob {key!r} has a default that is not a {kind}: '
+                       f'{cell["default"]!r} -- the knob stays out of the settings list and the '
+                       f'whole plugin takes no part (its close-time work is skipped) until the '
+                       f'cell is fixed, so state a default of its own kind, or null for "no '
+                       f'factory value at all"')
         if kind not in KINDS:
             out.append(f'plugin {name!r}: knob {key!r} has kind {kind!r}, which is not one of '
                        f'{list(KINDS)}')
@@ -1298,7 +1323,8 @@ def knob_specs() -> dict:
     (a floor on another kind, or a malformed one, is `validate()`'s sentence, and the cell then reads
     as floorless here). A default that passes the kind gate but sits under the knob's own floor
     cannot be honoured, so the whole cell stays out: the knob is answered nowhere, and the doctor
-    names it.
+    names it. So is a cell that states no default, or a default its own kind refuses
+    (`_declaration_problems` names both): the table carries only defaults a knob honours.
     """
     out = {}
     for plugin in load_all():
@@ -1307,6 +1333,9 @@ def knob_specs() -> dict:
             continue
         for key, cell in _names(decl)['knobs'].items():
             if not isinstance(cell, dict) or cell.get('kind') not in KINDS:
+                continue
+            if 'default' not in cell or not _default_fits(cell['kind'], cell['default'],
+                                                          cell.get('values')):
                 continue
             spec = {
                 'kind': cell['kind'],

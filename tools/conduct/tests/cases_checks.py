@@ -51,7 +51,7 @@ CARDED = 'sw-skill-fixture'
 #: about, so the case's subject is the only thing that differs between a green and a red run.
 DECL = {
     'name': 'probe', 'summary': 'a fixture', 'timing': 'close', 'action': 'insert',
-    'knobs': {'probe_limit': {'kind': 'number'}},
+    'knobs': {'probe_limit': {'kind': 'number', 'default': None}},
     'readings': {'probe_minutes': {'source': 'ticket', 'when_knob': 'probe_limit'}},
     'metrics': {'probe_minutes': {'line': 'probe_limit',
                                   'method': None}},

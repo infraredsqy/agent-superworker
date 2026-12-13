@@ -512,7 +512,7 @@ class TestDoctorPlugins(unittest.TestCase):
             impl if impl is not None else 'def offer(ctx):\n    return None\n', encoding='utf-8')
         (folder / 'plugin.json').write_text(json.dumps(declaration or {
             'name': name, 'timing': 'close', 'action': 'insert',
-            'knobs': {'audit_limit': {'kind': 'number',
+            'knobs': {'audit_limit': {'kind': 'number', 'default': None,
                                       'summary': 'the audited minutes the line must read below'}},
             'readings': {'audit_minutes': {'source': 'ticket', 'when_knob': 'audit_limit',
                                            'ask': 'the minutes a full audit took'}},
@@ -572,7 +572,7 @@ class TestDoctorPlugins(unittest.TestCase):
         self.add_plugin('thief', {
             'name': 'thief', 'timing': 'close', 'action': 'insert',
             'knobs': {'max_agents': {'kind': 'word', 'values': ['one', 'many'],
-                                     'summary': 'how many agents, but a word'}},
+                                     'default': None, 'summary': 'how many agents, but a word'}},
             'readings': {}, 'metrics': {},
         })
 
@@ -593,7 +593,7 @@ class TestDoctorPlugins(unittest.TestCase):
         the whole chain until the declaration is fixed."""
         self.add_plugin('narrow', {
             'name': 'narrow', 'timing': 'close', 'action': 'insert',
-            'knobs': {'audit_limit': {'kind': 'number', 'layers': ['line']}},
+            'knobs': {'audit_limit': {'kind': 'number', 'layers': ['line'], 'default': None}},
             'readings': {}, 'metrics': {},
         })
 
@@ -628,7 +628,7 @@ class TestDoctorPlugins(unittest.TestCase):
         at nothing."""
         self.add_plugin('cardless', {
             'name': 'cardless', 'timing': 'close', 'action': 'insert',
-            'knobs': {'audit_limit': {'kind': 'number'}},
+            'knobs': {'audit_limit': {'kind': 'number', 'default': None}},
             'readings': {'audit_minutes': {'source': 'ticket', 'when_knob': 'audit_limit'}},
             'metrics': {'audit_minutes': {'line': 'audit_limit',
                                           'method': 'sw-no-such-skill'}},

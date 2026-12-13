@@ -42,10 +42,11 @@ What this suite is organised around
      what a broken one costs), `TestTheDeletedPluginFolder` (the pipeline with none installed),
      `TestTheDispatchGate` and `TestTheDrainTiming` (the two timings it acts at), and
       `TestTheInsertionActionShape` (the one shape every insertion rides); `TestTheCountKind`,
-      `TestTheFloorCell` and `TestTheRecordTreeDoors` (the declaration's widened face: the
-      count kind, the floor cell and the closed key sets, and the record-tree doors on the plugin
-      context); `TestStarterPresets` and `TestDoctorPresetCells` (the starter presets: the tables,
-      the landing at `init`, the machine knob, and the doctor's two migration hints)
+      `TestTheFloorCell`, `TestTheDefaultCell` and `TestTheRecordTreeDoors` (the declaration's
+      widened face: the count kind, the floor cell, the required default and the closed key sets,
+      and the record-tree doors on the plugin context); `TestStarterPresets` and
+      `TestDoctorPresetCells` (the starter presets: the tables, the landing at `init`, the machine
+      knob, and the doctor's two migration hints)
 """
 
 from __future__ import annotations

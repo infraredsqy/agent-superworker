@@ -123,8 +123,8 @@ def auditor_declaration(**knobs_extra) -> dict:
             'audit_feed_weight': {'source': 'audit_feed'},
         },
         'metrics': {
-            'audit_minutes': {'line': 'audit_limit', 'tag': 'audit:minutes',
-                              'method': 'sw-audit', 'order': 0},
+            'audit_minutes': {'line': 'audit_limit',
+                              'method': 'sw-audit'},
         },
     }
     declaration['knobs'].update(knobs_extra)

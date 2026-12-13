@@ -99,7 +99,8 @@ LAYER_LABELS = {
 #: The settings the core itself reads. One cell per knob: `kind` is `parse`'s whole dispatch,
 #: `default` is the factory value (`None` means "no factory value" -- see `default_of`), `values` is
 #: the vocabulary a word knob names (absent means "any word"), `layers` is which override layers may
-#: state it (see `SETTING_LAYERS`), and `summary` is what `--help` prints. A plugin's knobs are
+#: state it (see `SETTING_LAYERS`), `floor` is a count knob's own smallest whole number (absent keeps
+#: the kind's own 0; see `_parse_cell`), and `summary` is what `--help` prints. A plugin's knobs are
 #: merged on top of these by `specs`, and a built-in name always keeps its cell: a broken declaration
 #: must never be able to change what the core's own settings mean (`shadowed` is where a declaration
 #: that tried is reported).
@@ -209,6 +210,11 @@ def parse(kind: str, value, values=None):
     that is none" -- a value in force, never the alias of an absence -- and the exact word
     `unlimited` states a bound that is not there at all, while `unset` (the key off the layer)
     remains the way a layer says nothing and falls through. The three never alias one another.
+
+    This is the bare kind gate: it takes no knob, so it sees no floor. The knob gate (`_parse_cell`)
+    is the one a stated value passes wherever a whole cell is in hand -- write side, layer reading,
+    factory defaults -- and it applies the knob's own floor on top of this gate, the boundary
+    traveling with the knob and not with the caller.
     """
     if kind == 'integer':
         if isinstance(value, bool):
@@ -254,8 +260,28 @@ def parse(kind: str, value, values=None):
 
 
 def _parse_cell(spec: dict, value):
-    """`parse` for one cell of `specs()`."""
-    return parse(spec['kind'], value, spec.get('values'))
+    """The one gate a knob's value passes: the kind's own (`parse`), then the knob's own floor.
+
+    A count carries the kind's three answers unchanged unless its cell raises the floor, and a
+    stated value below that floor is refused on a write exactly as it is skipped on a layer read --
+    the same answer a value outside the kind gets on that side. Every caller that holds a whole
+    cell comes through here; the bare kind gate stays for the callers that judge a kind alone (the
+    declaration checks that run before a spec holds the floor).
+    """
+    parsed = parse(spec['kind'], value, spec.get('values'))
+    if parsed is None or under_count_floor(spec.get('floor'), parsed):
+        return None
+    return parsed
+
+
+def under_count_floor(floor, parsed) -> bool:
+    """Whether one parsed value sits under a count's own floor: the half of the count gate the kind
+    does not know (`parse` takes no knob), shared by the knob gate (`_parse_cell`) and the
+    declaration checks, so a default and a stated value both read "below the floor" the one way.
+    A floor of 0 -- the kind's own, and what an absent floor spells -- puts nothing under it.
+    """
+    return (isinstance(parsed, (int, float)) and not isinstance(parsed, bool)
+            and (floor or 0) > parsed)
 
 
 def layers_of(spec: dict) -> tuple:
@@ -325,6 +351,9 @@ def _default_of(key: str, spec: dict, project: str | None = None):
         if key == 'worktree_mode':
             return 'fork' if (ledger_dir_for(project).parent / '.git').exists() else 'off'
         return None
+    # The knob gate, factory value included: a default the kind refuses -- or one that sits under a
+    # count's own floor -- is treated as no default at all. The declaration is at fault (the doctor
+    # names it), and the value it states must not leak into the judgement.
     return _parse_cell(spec, default)
 
 
@@ -389,8 +418,9 @@ def cycle_record(project: str | None = None, cycle_id: str | None = None) -> dic
 def _cycle_layer(cycle) -> dict:
     """One line's own layer: the values stated on its record, parsed by kind, in record order.
 
-    Read tolerantly, like every other state record: a value the kind does not accept is not stated
-    (the closing judgement must not die on a hand-edited record). `cycle` is the record itself -- the
+    Read tolerantly, like every other state record: a value the knob gate does not accept -- the
+    kind's own refusal, or a count sitting under its own floor -- is not stated (the closing
+    judgement must not die on a hand-edited record). `cycle` is the record itself -- the
     step from an id to a record is `cycle_record`'s, done by whoever holds an id.
 
     """
@@ -412,9 +442,10 @@ def _cycle_layer(cycle) -> dict:
 def read_layer(layer: str, project: str | None = None, cycle=None, node: str | None = None) -> dict:
     """The knobs one layer states, parsed by kind. A missing file is empty (the normal state).
 
-    A file layer is read strictly: a value that cannot be read stops the call with one sentence, so a
-    mis-written setting is never quietly reported as "never configured". The cycle layer is the
-    exception (see `_cycle_layer`), because a state record is read tolerantly by this tool's own rule.
+    A file layer is read strictly: a value the knob gate does not accept stops the call with one
+    sentence, so a mis-written setting is never quietly reported as "never configured". The cycle
+    layer is the exception (see `_cycle_layer`), because a state record is read tolerantly by this
+    tool's own rule.
 
     A value in a layer its knob does not take is reported and skipped, never silently folded in: that
     is how a hand-written `max_agents` in a node's own file becomes visible as a value nothing reads.

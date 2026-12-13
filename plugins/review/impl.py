@@ -26,11 +26,10 @@ otherwise read as archived. The judgement, in order:
    laid down in apply, after this seam, so the closed node is named in the context rather than read
    off the path). When it is one of this plugin's own review nodes, the work was judged and passed --
    the drain without a new insert **is** the archive, and the round ends here in silence;
-2. the ceiling (`max_review_rounds`, a count): `unlimited` states no ceiling at all, `0` states that
-   this line never runs a review round, and a chain that states no readable count is no line at all,
-   so the drain stays silent -- the same answer a `0` gives. A line that has already had its last
-   allowed round archives the same way -- the cap round itself was the last, and it was asked to
-   pass or to shelve;
+2. the ceiling (`max_review_rounds`, a count): `unlimited` states no ceiling at all, and a chain
+   that states no count this declaration spells is no line at all, so the drain stays silent. A line
+   that has already had its last allowed round archives the same way -- the cap round was the last,
+   and it was asked to pass or to shelve;
 3. the fork grounds: the acceptance rounds are dispatched **forked from a routing conversation** on
    the host that can do that (the capability file stating `fork: true`, and the line's route-session
    anchor `meta/routes/<line>.json` -- both machine-local, both written by that host half, both only
@@ -101,8 +100,8 @@ def offer(ctx):
 
     `None` covers every way the plugin stays silent except the grounds: a line that never walked
     anything, a passed review round as the just-ended step (the drain without a new insert is the
-    archive), a ceiling already spent or a count that no layer states readably (the `0` answer: no
-    line, no judgement), and a review node still open on the graph. The grounds are the one silence
+    archive), a ceiling already spent or a count this declaration does not spell (no line, no
+    judgement), and a review node still open on the graph. The grounds are the one silence
     that must not be quiet: they raise instead, into the plugin door's one user-visible WARNING.
     """
     decl = ctx.declaration(__file__)
@@ -134,14 +133,15 @@ def offer(ctx):
     if ctx.nodes_inserted_by(identity):
         return None
 
-    # The ceiling (`max_review_rounds`, a count): `unlimited` = none; `0` = the line never runs a
-    # review round (the stated value "none of them", not an absence). A chain that states no readable
-    # count is no line at all, and the answer is the `0` answer: the drain stays silent, exactly as
-    # the other inspections stay silent when their line is unstated. Past the ceiling the line
-    # archives -- the cap round was the last. The count gate on the write side and the layer reading
-    # stores exactly these spellings, so the three never alias one another.
+    # The ceiling (`max_review_rounds`, a count): `unlimited` = none; the declaration reads 1 and up.
+    # A chain that states anything else -- the kind's 0 included, which this plugin no longer spells
+    # -- is no line at all, and the answer is the unreadable answer: the drain stays silent, exactly
+    # as the other inspections stay silent when their line is unstated. (At the chain itself a stored
+    # 0 fails the knob gate on the read side exactly as a write of 0 is refused, so it counts as
+    # never stated and the factory 1 is in force.) Past the ceiling the line archives -- the cap
+    # round was the last.
     cap = ctx.knob('max_review_rounds')
-    if cap != 'unlimited' and not (isinstance(cap, int) and not isinstance(cap, bool) and cap >= 0):
+    if cap != 'unlimited' and not (isinstance(cap, int) and not isinstance(cap, bool) and cap >= 1):
         return None
     ceiling = None if cap == 'unlimited' else cap
     if ceiling is not None and len(rounds) + 1 > ceiling:

@@ -13,7 +13,8 @@
     "max_review_rounds": {
       "kind": "count",
       "default": 1,
-      "summary": "how many acceptance-review rounds a line may run: the last one may add no node (pass and archive, or report and shelve for a person); 0 = the line never runs a review round, unlimited = no ceiling, unset = the factory 1"
+      "floor": 1,
+      "summary": "how many acceptance-review rounds a line may run: the last one may add no node (pass and archive, or report and shelve for a person); a whole number 1 and up, unlimited = no ceiling, unset = the factory 1"
     }
   }
 }

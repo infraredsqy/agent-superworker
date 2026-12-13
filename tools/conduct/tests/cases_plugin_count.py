@@ -1,5 +1,5 @@
-"""The `count` kind, the declaration's `recommended` cell, and the record-tree doors on the plugin
-context -- the phase-4 framework face, measured against throwaway stand-in plugins (the same move
+"""The `count` kind, the declaration's `floor` cell and closed key sets, and the record-tree doors
+on the plugin context -- the phase-4 framework face, measured against throwaway stand-in plugins (the same move
 `cases_plugin`'s fixtures make; the shipped folders are never asserted).
 
 What each group pins, because each fails silently otherwise:
@@ -8,10 +8,13 @@ What each group pins, because each fails silently otherwise:
     that takes it; `unlimited` is the one spelling of "no bound at all"; `unset` is the move that
     takes the key off a layer so wider layers show through. The three never alias one another, and a
     value outside the kind is refused by the writer with the one sentence.
-  * the `recommended` cell -- display metadata a listing shows beside the knob; the engine never
-    reads it as a value in force. A stated one has to be a value the knob could take, so a bad one
-    is a declaration problem that takes the whole plugin out (the runtime skips it, the doctor names
-    it); `null` reads as unstated, like `layers`.
+  * the `floor` cell and the closed key sets -- a count knob may raise its own floor above the
+    kind's 0, and the knob gate then applies it wherever the kind gate runs: a write below the floor
+    refuses by name, a stored one reads as never stated, falling through to the factory default. A
+    floor on another kind, a malformed one, and a default below it are declaration problems. The
+    declaration's top level and every cell's keys go through their own closed sets, and an unknown
+    key is a declaration problem that takes the whole plugin out (the runtime skips it, the doctor
+    names it).
   * the record-tree doors -- the layouts the engine owns, handed over so a plugin folder never
     spells `.superworker` itself: the record directory, the settings file's own tolerant reading, a
     node's parallel worktree, the line table with `holding` normalized, the two machine-local files
@@ -37,7 +40,7 @@ from cases_base import NODE, pipeline  # noqa: E402
 from harness import (STATE_MANAGE, TOOLS_DIR, _child_env, _run_proc,  # noqa: E402
                      init_markers, run_argv, shared_loader, write_plugin)
 
-__all__ = ['TestTheCountKind', 'TestTheRecommendedCell', 'TestTheRecordTreeDoors']
+__all__ = ['TestTheCountKind', 'TestTheFloorCell', 'TestTheRecordTreeDoors']
 
 #: The shipped `sw` entry: the doctor runs are real processes against the sandbox.
 SW = TOOLS_DIR / 'bin' / 'sw.py'
@@ -45,8 +48,18 @@ SW = TOOLS_DIR / 'bin' / 'sw.py'
 #: The sentence the writer refuses a count with (read here as output, not restated as wording).
 COUNT_REFUSAL = 'wants a count (a whole number 0 or up, or unlimited), but read'
 
-#: The sentence the validator reports a recommended outside its kind with.
-RECOMMENDED_REFUSAL = 'has a recommended that is not a'
+#: The sentence the writer refuses a count that carries its own floor with: the floor is in the
+#: sentence where the kind's 0 would be.
+FLOOR_REFUSAL = 'wants a count (a whole number 1 and up, or unlimited), but read'
+
+#: The sentence the validator reports a floor on a knob of another kind with.
+FLOOR_KIND_REFUSAL = 'takes `floor` on a count knob only'
+
+#: The sentence the validator reports a floor that is not a whole number 1 and up with.
+FLOOR_SHAPE_REFUSAL = 'takes `floor` as a whole number 1 and up'
+
+#: The sentence the validator reports a default under the floor with.
+FLOOR_DEFAULT_REFUSAL = 'below its floor of'
 
 STATE_DIR = TOOLS_DIR / 'conduct' / 'state'
 
@@ -99,8 +112,8 @@ class _Sandbox(unittest.TestCase):
 
 
 def counter_declaration(**knob_extra) -> dict:
-    """A well-formed stand-in: one count knob, a recommended value of its own kind, nothing else."""
-    cell = {'kind': 'count', 'default': 1, 'recommended': 3, 'summary': 'a ceiling the knob can lift'}
+    """A well-formed stand-in: one count knob, nothing else stated."""
+    cell = {'kind': 'count', 'default': 1, 'summary': 'a ceiling the knob can lift'}
     cell.update(knob_extra)
     return {'name': 'counter', 'summary': 'counter, a stand-in', 'timing': 'close',
             'action': 'insert', 'knobs': {'cap': cell}, 'readings': {}, 'metrics': {}}
@@ -146,44 +159,97 @@ class TestTheCountKind(_Sandbox):
         self.assertEqual({}, self.project_config(), 'a refused value wrote nothing')
 
 
-class TestTheRecommendedCell(_Sandbox):
-    """The `recommended` cell: display metadata, gated by the knob's own kind."""
+class TestTheFloorCell(_Sandbox):
+    """The `floor` cell: a count's own smallest whole number, and the closed key sets around it."""
 
-    def test_a_recommended_of_its_own_kind_is_clean_and_shows_on_the_listing(self):
-        """A stated recommendation the knob could take validates clean, folds into the merged spec
-        the readers hand on, and shows beside the knob on the doctor's listing."""
-        write_plugin(self.plugins, 'counter', counter_declaration(), impl=TRIVIAL_IMPL)
+    def test_a_floor_of_its_own_is_legal_and_shows_on_the_listing(self):
+        """A count stating `floor: 1` validates clean, folds into the merged spec the readers hand
+        on, and shows on the doctor's knob line where the kind's 0 would sit."""
+        write_plugin(self.plugins, 'counter', counter_declaration(floor=1), impl=TRIVIAL_IMPL)
 
         registry = pipeline.registry()
         self.assertEqual([], registry.validate(), registry.validate())
-        self.assertEqual(3, registry.knob_specs()['cap'].get('recommended'))
+        self.assertEqual(1, registry.knob_specs()['cap'].get('floor'))
+        # The knob gate carries the floor to every reader: a default at the floor is honoured (the
+        # factory 1), and a stand-in lifts its count to the floor it states.
+        self.assertEqual((1, 'builtin'), knobs().resolve(str(self.root))['cap'])
 
         proc = self.doctor()
-        self.assertIn('recommended 3', proc.stdout, proc.stdout)
+        self.assertIn('1 and up', proc.stdout, proc.stdout)
 
-    def test_a_recommended_outside_the_kind_takes_the_whole_plugin_out(self):
-        """A recommendation the knob would refuse is a declaration problem naming the plugin: the
-        runtime door skips the plugin and the doctor prints the sentence in red."""
-        write_plugin(self.plugins, 'counter', counter_declaration(recommended='plenty'), impl=TRIVIAL_IMPL)
+    def test_a_floor_on_another_kind_or_a_malformed_one_takes_the_plugin_out(self):
+        """A floor is a count cell's own: on another kind, or in a shape that is not a whole number
+        1 and up, it is a declaration problem naming the plugin -- the runtime door skips the plugin
+        and the doctor prints the sentence in red. (`null` reads as absent, like `layers`.)"""
+        for cell, sentence in (
+                ({'kind': 'switch', 'default': 'on', 'floor': 1, 'summary': 's'}, FLOOR_KIND_REFUSAL),
+                ({'kind': 'count', 'default': 1, 'floor': 0, 'summary': 's'}, FLOOR_SHAPE_REFUSAL),
+                ({'kind': 'count', 'default': 1, 'floor': None, 'summary': 's'}, None),
+        ):
+            with self.subTest(cell=cell):
+                write_plugin(self.plugins, 'counter', counter_declaration(**cell), impl=TRIVIAL_IMPL)
+                problems = '\n'.join(pipeline.registry().validate())
+                if sentence is None:
+                    self.assertEqual('', problems, problems)
+                    continue
+                self.assertIn(sentence, problems)
+                self.assertIn("'counter'", problems)
+                self.assertEqual([], pipeline.registry().by_timing('close'),
+                                 'a plugin carrying a bad floor takes no part at runtime')
+                proc = self.doctor()
+                self.assertNotEqual(0, proc.returncode, 'a red declaration did not redden the doctor')
+                self.assertIn(sentence, proc.stdout)
+
+    def test_a_default_below_the_floor_is_a_declaration_problem(self):
+        """A default that passes the kind gate but sits under the floor cannot be honoured either:
+        the same answer, spelled one tier up -- the whole plugin takes no part until the cell is
+        fixed."""
+        write_plugin(self.plugins, 'counter', counter_declaration(floor=5, default=2), impl=TRIVIAL_IMPL)
 
         problems = '\n'.join(pipeline.registry().validate())
-        self.assertIn(RECOMMENDED_REFUSAL, problems)
-        self.assertIn("'counter'", problems)
+        self.assertIn(FLOOR_DEFAULT_REFUSAL, problems)
+        self.assertIn("'cap'", problems)
         self.assertEqual([], pipeline.registry().by_timing('close'),
-                         'a plugin carrying a bad recommended takes no part at runtime')
+                         'a knob whose default sits under its own floor takes no part at runtime')
 
+    def test_an_unknown_key_in_the_declaration_or_a_cell_takes_the_plugin_out(self):
+        """The declaration's top level and every cell's keys go through their own closed sets: an
+        unknown key is a declaration problem that names the key and the set, and the whole plugin
+        takes no part (its close-time work is skipped) until the cell is fixed."""
+        write_plugin(self.plugins, 'counter', dict(counter_declaration(), bogus=True), impl=TRIVIAL_IMPL)
+        problems = '\n'.join(pipeline.registry().validate())
+        self.assertIn("unknown key 'bogus' in plugin.json", problems)
+        self.assertIn("'counter'", problems)
+        self.assertEqual([], pipeline.registry().by_timing('close'))
+
+        write_plugin(self.plugins, 'counter',
+                     counter_declaration(**{'recommended': 3}), impl=TRIVIAL_IMPL)
+        problems = '\n'.join(pipeline.registry().validate())
+        self.assertIn("knob 'cap': unknown key(s) 'recommended'", problems, problems)
+        self.assertIn("(known: kind, default, values, layers, floor, summary)", problems)
         proc = self.doctor()
         self.assertNotEqual(0, proc.returncode, 'a red declaration did not redden the doctor')
-        self.assertIn(RECOMMENDED_REFUSAL, proc.stdout)
 
-    def test_a_null_recommended_reads_as_unstated(self):
-        """`null` and absence are the same spelling of "no recommendation here" -- neither is a
-        problem, and neither reaches the merged spec."""
-        write_plugin(self.plugins, 'counter', counter_declaration(recommended=None), impl=TRIVIAL_IMPL)
+    def test_a_write_below_the_floor_refuses_by_name_and_a_stored_one_reads_as_never_stated(self):
+        """The knob gate applies the floor wherever the kind gate runs: a write below the floor is
+        refused by name -- the floor is in the sentence where the kind's 0 would be -- and nothing
+        lands; a 0 already stored on the line's own record reads as never stated, falling through to
+        the factory 1, while `unlimited` still travels whole."""
+        write_plugin(self.plugins, 'counter', counter_declaration(floor=1), impl=TRIVIAL_IMPL)
 
-        registry = pipeline.registry()
-        self.assertEqual([], registry.validate(), registry.validate())
-        self.assertNotIn('recommended', registry.knob_specs()['cap'])
+        proc = self.cli('config', 'set', 'cap', '0')
+        self.assertNotEqual(0, proc.returncode, (proc.stdout, proc.stderr))
+        self.assertIn(FLOOR_REFUSAL, proc.stderr, proc.stderr)
+        self.assertEqual({}, self.project_config(), 'a refused value wrote nothing')
+
+        # The line's own layer is a record and reads tolerantly: the stored 0 is not stated, and the
+        # factory 1 under it shows through.
+        self.assertEqual((1, 'builtin'),
+                         knobs().resolve(str(self.root),
+                                         cycle={'id': 'c1', 'policies': {'cap': 0}})['cap'])
+        self.assertEqual(('unlimited', 'cycle'),
+                         knobs().resolve(str(self.root),
+                                         cycle={'id': 'c1', 'policies': {'cap': 'unlimited'}})['cap'])
 
 
 class TestTheRecordTreeDoors(_Sandbox):

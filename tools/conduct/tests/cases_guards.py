@@ -228,7 +228,7 @@ class TestTheCoreNamesNoPlugin(Base):
                     names |= {key for key in cells if key != plugin.get('name')}
             for cell in (decl.get('metrics') or {}).values():
                 if isinstance(cell, dict):
-                    names |= {cell.get('tag'), cell.get('method')}
+                    names |= {cell.get('method')}
         return {name for name in names if isinstance(name, str) and name.strip()}
 
     def test_the_core_names_no_installed_plugin(self):
@@ -282,7 +282,7 @@ class TestTheSkillsNameNoPlugin(Base):
                     names |= {key for key in cells if key != plugin.get('name')}
             for cell in (decl.get('metrics') or {}).values():
                 if isinstance(cell, dict):
-                    names |= {cell.get('tag'), cell.get('method')}
+                    names |= {cell.get('method')}
         return {name for name in names if isinstance(name, str) and name.strip()}
 
     def test_the_skills_name_no_installed_plugin(self):

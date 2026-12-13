@@ -13,11 +13,13 @@ writes down to name one of its debts, and the words `sw` routes to it, live in t
 here.
 
 This module is the core's whole knowledge of plugins: the five knob kinds, the three timings, the
-two actions, the shape of a declared command, the one reading source the core serves itself plus the
-ones a declaration claims for its own, and the rules a declaration has to satisfy. No installed
-plugin's name appears here: names arrive from the declarations and are merged here for every reader
-(the writing side's validation, the candidates `--help` shows, the words `sw` routes, the ticket form,
-the doctor).
+two actions, the closed sets of declaration keys (the declaration's own top level, and every cell's
+keys -- an unknown key is a declaration problem, so nothing a declaration says can slip past the
+shape this core serves), the shape of a declared command, the one reading source the core serves
+itself plus the ones a declaration claims for its own, and the rules a declaration has to satisfy.
+No installed plugin's name appears here: names arrive from the declarations and are merged here for
+every reader (the writing side's validation, the candidates `--help` shows, the words `sw` routes,
+the ticket form, the doctor).
 
 The declaration is a data file of its own because listing a plugin must not mean executing it: a
 broken declaration that took the help, the listing and the doctor down with it would take exactly the
@@ -104,6 +106,29 @@ COMMANDS = 'commands'
 #: cell that is there and not of its type is a declaration problem (`_problems_of`).
 COMMAND_SUMMARY = 'summary'
 COMMAND_KEEP_NAME = 'keep_name'
+
+#: The closed set of top-level declaration keys; a key outside it is a declaration problem (an
+#: unknown key is refused). The folder is the plugin and these cells are what this core serves:
+#: anything else a declaration names would be a wish this tree has no reader for, and a closed set
+#: that accepted it would lie about what a declaration may say.
+DECLARATION_KEYS = ('name', 'summary', 'enable_knob', 'requires', 'timing', 'action', 'commands',
+                    'sources', 'files', 'knobs', 'readings', 'metrics')
+
+#: The closed set of keys of a knob cell (an unknown key is refused). `default` is on the list and
+#: is always stated: `null` is the one spelling for "no factory value". `floor` is a count knob's
+#: own smallest whole number.
+KNOB_CELL_KEYS = ('kind', 'default', 'values', 'layers', 'floor', 'summary')
+
+#: The closed set of keys of a reading cell.
+READING_CELL_KEYS = ('source', 'ask', 'when_knob')
+
+#: The closed set of keys of a metric cell.
+METRIC_CELL_KEYS = ('line', 'method')
+
+#: The closed sets of keys of a source cell and of a command cell, spelled from the constants that
+#: own the two names (a second copy of the same word would be a second place for it to drift).
+SOURCE_CELL_KEYS = (SOURCE_BY,)
+COMMAND_CELL_KEYS = (COMMAND_SUMMARY, COMMAND_KEEP_NAME)
 
 #: The group a declaration lists what else it ships in its own folder as: `["tools/x.py"]`, relative
 #: to that folder. What a plugin's commands reach for is inside it, and the core cannot spell those
@@ -278,14 +303,34 @@ def _one_word(value) -> bool:
             and not value.startswith('-'))
 
 
+def _floor_cell(value):
+    """A knob cell's `floor` as a declared count's smallest whole number: a whole number 1 and up;
+    `None` for absence (`null` included) or a shape that is not one -- the shape is a declaration
+    problem (`_declaration_problems` names it), and a broken floor judges nothing but itself.
+    """
+    return value if isinstance(value, int) and not isinstance(value, bool) and value >= 1 else None
+
+
+def _unknown_key_problems(label: str, cell: dict, keys: tuple) -> list:
+    """The sentence for a cell that left its closed key set: name the unknown keys and report the
+    keys this cell knows. One spelling for every cell kind, so a reader learns the set from the
+    sentence and never has to hold it in their head.
+    """
+    offenders = [key for key in cell if key not in keys]
+    if not offenders:
+        return []
+    return [f'{label}: unknown key(s) {", ".join(repr(key) for key in offenders)} '
+            f'(known: {", ".join(keys)})']
+
+
 def _parse_a_value(kind, value, values=None):
     """Whether one stated value is one its kind takes: the kind gate, restated.
 
     The one source of this judgement is `state/knobs.py`'s `parse` -- the write side and every layer
     reading come through it -- and this file restates it because it is loaded by path from two
     packages and imports neither (the same restatement `LAYERS` carries). A declaration's own
-    cells (`default`, `recommended`) are judged against it: the doctor is where a
-    stated value the knob would refuse is named. Same judgements, one vocabulary:
+    `default` is judged against it: the doctor is where a stated value the knob would refuse is
+    named. Same judgements, one vocabulary:
     `number` positive, `integer` a whole number 1 and up, `count` a whole number 0 and up or the one
     word `unlimited`, `word` one of its declared words, `switch` on / off.
     """
@@ -394,6 +439,13 @@ def _declaration_problems(plugin: dict) -> list:
     if declared is not None and declared != name:
         out.append(f'plugin {name!r} declares the name {declared!r}: the folder is its identity, '
                    f'so the two have to agree')
+    # Unknown keys are refused: the top level of a declaration and every cell's keys go through
+    # their own closed set (what this core spells out). A key nothing here reads would otherwise sit
+    # on the declaration forever looking like it meant something.
+    for key in decl:
+        if key not in DECLARATION_KEYS:
+            out.append(f'plugin {name!r}: unknown key {key!r} in {DECLARATION} '
+                       f'(known: {", ".join(DECLARATION_KEYS)})')
     timing = decl.get('timing')
     action = decl.get('action')
     # The pair is one cell: stated whole, or not at all. A declaration that states neither has no
@@ -446,8 +498,9 @@ def _declaration_problems(plugin: dict) -> list:
     for key, cell in knobs.items():
         if not isinstance(cell, dict):
             out.append(f'plugin {name!r}: knob {key!r} must be an object '
-                       f'(kind, default, values, summary)')
+                       f'({", ".join(KNOB_CELL_KEYS)})')
             continue
+        out.extend(_unknown_key_problems(f'plugin {name!r}: knob {key!r}', cell, KNOB_CELL_KEYS))
         kind = cell.get('kind')
         if kind not in KINDS:
             out.append(f'plugin {name!r}: knob {key!r} has kind {kind!r}, which is not one of '
@@ -470,23 +523,35 @@ def _declaration_problems(plugin: dict) -> list:
                     out.append(f'plugin {name!r}: knob {key!r} names the layer(s) '
                                f'{", ".join(repr(layer) for layer in unknown)}, which are not on the '
                                f'chain ({", ".join(LAYERS)})')
-        # The `recommended` cell: display metadata the listing offers beside the knob, never a value
-        # the engine reads as in force. Optional (`None` reads as absent, like `layers`), but a
-        # stated one has to be a value this knob could take -- the same kind gate a default goes
-        # through -- so no reader is offered a recommendation the knob would refuse. A bad one is a
-        # declaration problem like a bad default.
-        recommended = cell.get('recommended')
-        if recommended is not None and kind in KINDS \
-                and _parse_a_value(kind, recommended, cell.get('values')) is None:
-            out.append(f'plugin {name!r}: knob {key!r} has a recommended that is not a {kind}: '
-                       f'{recommended!r} -- the recommended cell is display metadata, but it still '
-                       f'has to be a value the knob could take; state one of its own kind, or drop '
-                       f'the cell')
+        # The floor cell: a count's own smallest whole number. Optional (`None` reads as absent, like
+        # `layers`), and only a count may carry one -- a whole number 1 and up, since absence spells
+        # the kind's own floor of 0. On another kind, or on a shape that is not such a number, it is
+        # a declaration problem like a bad `kind`; a broken floor judges nothing but itself, so the
+        # below-floor check below reads the parsed floor.
+        floor = _floor_cell(cell.get('floor')) if kind == 'count' else None
+        stated_floor = cell.get('floor')
+        if stated_floor is not None and kind in KINDS:
+            if kind != 'count':
+                out.append(f'plugin {name!r}: knob {key!r} takes `floor` on a count knob only, '
+                           f'and its kind is {kind}')
+            elif floor is None:
+                out.append(f'plugin {name!r}: knob {key!r} takes `floor` as a whole number 1 and '
+                           f'up (absent keeps the kind\'s own floor of 0)')
+        if floor is not None:
+            default = cell.get('default')
+            if isinstance(default, (int, float)) and not isinstance(default, bool) and default < floor:
+                out.append(f'plugin {name!r}: knob {key!r} has a default {default!r} below its '
+                           f'floor of {floor} -- the knob stays out of the settings list and the '
+                           f'whole plugin takes no part (its close-time work is skipped) until the '
+                           f'cell is fixed, so state a default at or above the floor')
 
     for key, cell in readings.items():
         if not isinstance(cell, dict):
-            out.append(f'plugin {name!r}: reading {key!r} must be an object (source, ask, ...)')
+            out.append(f'plugin {name!r}: reading {key!r} must be an object '
+                       f'({", ".join(READING_CELL_KEYS)})')
             continue
+        out.extend(_unknown_key_problems(f'plugin {name!r}: reading {key!r}', cell,
+                                         READING_CELL_KEYS))
         source = cell.get('source')
         if source not in served:
             out.append(f'plugin {name!r}: reading {key!r} has source {source!r}, which is neither '
@@ -499,8 +564,11 @@ def _declaration_problems(plugin: dict) -> list:
 
     for key, cell in metrics.items():
         if not isinstance(cell, dict):
-            out.append(f'plugin {name!r}: metric {key!r} must be an object (line, method)')
+            out.append(f'plugin {name!r}: metric {key!r} must be an object '
+                       f'({", ".join(METRIC_CELL_KEYS)})')
             continue
+        out.extend(_unknown_key_problems(f'plugin {name!r}: metric {key!r}', cell,
+                                         METRIC_CELL_KEYS))
         if key not in readings:
             out.append(f'plugin {name!r}: metric {key!r} names a reading the plugin does not '
                        f'declare')
@@ -515,8 +583,11 @@ def _declaration_problems(plugin: dict) -> list:
 
     for key, cell in sources.items():
         if not isinstance(cell, dict):
-            out.append(f'plugin {name!r}: source {key!r} must be an object ({SOURCE_BY})')
+            out.append(f'plugin {name!r}: source {key!r} must be an object '
+                       f'({", ".join(SOURCE_CELL_KEYS)})')
             continue
+        out.extend(_unknown_key_problems(f'plugin {name!r}: source {key!r}', cell,
+                                         SOURCE_CELL_KEYS))
         if not _one_word(key):
             out.append(f'plugin {name!r}: source {key!r} is not a name (one word, no blanks, not '
                        f'opening with a dash)')
@@ -532,8 +603,10 @@ def _declaration_problems(plugin: dict) -> list:
     for key, cell in commands.items():
         if not isinstance(cell, dict):
             out.append(f'plugin {name!r}: command {key!r} must be an object '
-                       f'({COMMAND_SUMMARY}, {COMMAND_KEEP_NAME})')
+                       f'({", ".join(COMMAND_CELL_KEYS)})')
             continue
+        out.extend(_unknown_key_problems(f'plugin {name!r}: command {key!r}', cell,
+                                         COMMAND_CELL_KEYS))
         if not _one_word(key):
             out.append(f'plugin {name!r}: command {key!r} is not a word `sw` could be given (one '
                        f'word, no blanks, not opening with a dash)')
@@ -697,9 +770,10 @@ class _StandIn:
 
     The doors are the core `Context`'s (`plugin_host.Context`), answered the way a project that
     configured its knobs but holds nothing yet would: a declared knob reads the first value its cell
-    allows (a `number` / `integer` / `count` as 1, a `word` as its first declared word, a `switch`
-    as `on`), a declared reading the core hands a number for reads 1 -- the ticket's, and one drawn
-    on a source this declaration claims -- and the graph is empty.
+    allows (a `number` / `integer` as 1, a `count` as its own floor when it states one and 1
+    otherwise, a `word` as its first declared word, a `switch` as `on`), a declared reading the core
+    hands a number for reads 1 -- the ticket's, and one drawn on a source this declaration claims --
+    and the graph is empty.
     A reading on a source this declaration neither is served nor claims reads nothing here, exactly
     as the real context would answer it: the stand-in says what the real context would say.
 
@@ -808,10 +882,13 @@ def _json_soft(path: Path):
 
 
 def _cell_value(cell: dict):
-    """One declared knob's stand-in value: the first value the cell's kind allows."""
+    """One declared knob's stand-in value: the first value the cell's kind allows, lifted to the
+    count's own floor when it states one."""
     kind = cell.get('kind')
-    if kind in ('number', 'integer', 'count'):
+    if kind in ('number', 'integer'):
         return 1
+    if kind == 'count':
+        return _floor_cell(cell.get('floor')) or 1
     words = cell.get('values')
     if kind == 'word' and isinstance(words, list) and words:
         return words[0]
@@ -1055,7 +1132,7 @@ def verify() -> list:
 # ── what the declarations say, merged for the readers ───────────────────────
 
 def knob_specs() -> dict:
-    """Every knob the installed plugins declare: `{name: {kind, default, values?, layers, recommended?,
+    """Every knob the installed plugins declare: `{name: {kind, default, values?, layers, floor?,
     summary, plugin}}`.
 
     Only well-formed cells come out (a kind outside the five kinds is not a knob, and a `layers` cell
@@ -1065,9 +1142,11 @@ def knob_specs() -> dict:
     this file does not know the built-in table, and copying it here would be a second place for those
     names.
 
-    `recommended` is the declaration's own display metadata, folded in only when the kind gate takes
-    the value it states: a recommendation the knob could not take is `validate()`'s sentence, and a
-    cell carrying one reads as unstated here, so no reader is offered it.
+    `floor` is a count knob's own smallest whole number, folded in only when its cell states one
+    (a floor on another kind, or a malformed one, is `validate()`'s sentence, and the cell then reads
+    as floorless here). A default that passes the kind gate but sits under the knob's own floor
+    cannot be honoured, so the whole cell stays out: the knob is answered nowhere, and the doctor
+    names it.
     """
     out = {}
     for plugin in load_all():
@@ -1089,10 +1168,13 @@ def knob_specs() -> dict:
             declared_layers = _layer_cell(cell.get('layers'))
             if declared_layers is not None:
                 spec['layers'] = declared_layers
-            recommended = cell.get('recommended')
-            if recommended is not None and _parse_a_value(cell['kind'], recommended,
-                                                          spec.get('values')) is not None:
-                spec['recommended'] = recommended
+            floor = _floor_cell(cell.get('floor')) if cell['kind'] == 'count' else None
+            default = cell.get('default')
+            if floor is not None:
+                if isinstance(default, (int, float)) and not isinstance(default, bool) \
+                        and default < floor:
+                    continue
+                spec['floor'] = floor
             out.setdefault(key, spec)
     return out
 

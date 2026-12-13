@@ -517,7 +517,7 @@ class TestDoctorPlugins(unittest.TestCase):
             'readings': {'audit_minutes': {'source': 'ticket', 'when_knob': 'audit_limit',
                                            'ask': 'the minutes a full audit took'}},
             'metrics': {'audit_minutes': {'line': 'audit_limit',
-                                          'method': FIXTURE_METHOD, 'order': 0}},
+                                          'method': FIXTURE_METHOD}},
         }), encoding='utf-8')
         if declaration is None:
             write_skill(folder, FIXTURE_METHOD)
@@ -630,8 +630,8 @@ class TestDoctorPlugins(unittest.TestCase):
             'name': 'cardless', 'timing': 'close', 'action': 'insert',
             'knobs': {'audit_limit': {'kind': 'number'}},
             'readings': {'audit_minutes': {'source': 'ticket', 'when_knob': 'audit_limit'}},
-            'metrics': {'audit_minutes': {'line': 'audit_limit', 'tag': 'audit:cardless',
-                                          'method': 'sw-no-such-skill', 'order': 0}},
+            'metrics': {'audit_minutes': {'line': 'audit_limit',
+                                          'method': 'sw-no-such-skill'}},
         })
 
         proc = self.doctor()

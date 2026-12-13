@@ -42,8 +42,9 @@ What this suite is organised around
      what a broken one costs), `TestTheDeletedPluginFolder` (the pipeline with none installed),
      `TestTheDispatchGate` and `TestTheDrainTiming` (the two timings it acts at), and
      `TestTheInsertionActionShape` (the one shape every insertion rides); `TestTheCountKind`,
-     `TestTheRecommendedCell` and `TestTheRecordTreeDoors` (the declaration's widened face: the
-     count kind, the recommended cell, and the record-tree doors on the plugin context)
+     `TestTheFloorCell` and `TestTheRecordTreeDoors` (the declaration's widened face: the
+     count kind, the floor cell and the closed key sets, and the record-tree doors on the plugin
+     context)
 """
 
 from __future__ import annotations

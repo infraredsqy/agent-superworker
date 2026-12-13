@@ -54,7 +54,7 @@ DECL = {
     'knobs': {'probe_limit': {'kind': 'number'}},
     'readings': {'probe_minutes': {'source': 'ticket', 'when_knob': 'probe_limit'}},
     'metrics': {'probe_minutes': {'line': 'probe_limit',
-                                  'method': None, 'order': 0}},
+                                  'method': None}},
 }
 
 #: The smallest implementation: nothing to say this pass.

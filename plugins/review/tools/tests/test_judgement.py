@@ -214,15 +214,19 @@ class TestTheJudgementChain(JudgementCase):
         passed = self.scene(rounds=1, closed='review-1', policies=self.SWITCH_ON)
         self.assertIsNone(self.offer(passed), 'a passed round asked for another one')
 
-    def test_the_ceiling_is_a_count_with_three_states(self):
-        """`max_review_rounds` is a count whose three states never alias: the factory 1 (the
-        declaration's own `default`, the chain's last layer) runs one round, a written 0 runs none,
-        `unlimited` runs on with every round free to add nodes, and a chain that states nothing
-        readable is the `0` answer -- the drain stays silent, no factory fallback invents a line."""
+    def test_the_ceiling_is_a_count_at_a_floor_of_one(self):
+        """`max_review_rounds` is a count that reads 1 and up (its cell carries `floor: 1`) or the
+        one word `unlimited`: the factory 1 (the declaration's own `default`, the chain's last
+        layer) runs one round and it is the last allowed one, `unlimited` runs on with every round
+        free to add nodes, and a chain that states nothing this declaration spells -- the kind's 0
+        included, which the floor took out of the vocabulary -- is no line at all: the drain stays
+        silent, no factory fallback invents a line."""
         self.grounds()
         self.assertEqual(DECLARATION['knobs']['max_review_rounds']['kind'], 'count')
         self.assertEqual(DECLARATION['knobs']['max_review_rounds']['default'], 1,
                          'the factory face of the ceiling moved')
+        self.assertEqual(DECLARATION['knobs']['max_review_rounds']['floor'], 1,
+                         'the ceiling lost its floor')
 
         # the factory 1, reached by stating nothing: round 1 offered, and it is the last allowed
         factory = self.offer(self.scene(policies=self.SWITCH_ON))
@@ -230,7 +234,8 @@ class TestTheJudgementChain(JudgementCase):
         self.assertIn('the last allowed round', factory['why'])
         self.assertIn('the ceiling is in force: **1 of 1**', factory['spec_of']('u1'))
 
-        # the written 0: the stated value "none of them"
+        # a stored 0: a count the declaration no longer spells -- the chain itself reads it as
+        # never stated (the knob gate), and the judge refuses it either way: silent drain
         spent = self.scene(rounds=0, knobs={'max_review_rounds': 0}, policies=self.SWITCH_ON)
         self.assertIsNone(self.offer(spent), 'the written 0 ran a round')
 

@@ -434,10 +434,12 @@ class TestTheRegistry(PluginBase):
     def test_the_shipped_thresholds_carry_their_factory_numbers(self):
         """The shipped inspections state their factory number in the declaration, and the reading
         side has it in force with nobody writing a layer: 1500 lines, 60 seconds, weight 40, and
-        the review ceiling's count 1. The declaration is the machine's only home for a number (the
+        the review ceiling's count 1, under a floor of 1. The declaration is the machine's only
+        home for a number (the
         settings write the project and line layers only), so a project that states nothing still
-        reads the factory line -- and `max_review_rounds`' three states travel the chain exactly as
-        stored: a written 0 in force, `unlimited` the word, only unset back to the factory 1."""
+        reads the factory line -- and the ceiling's count travels the chain behind its own floor: a
+        write of 0 refuses by name, a 0 stored before the floor existed reads as never stated (the
+        factory 1 shows), `unlimited` the word, only unset back to the factory 1."""
         registry = pipeline.registry()
         self.assertEqual([], registry.validate(), 'a shipped declaration does not validate')
         knobs = registry.knob_specs()
@@ -454,9 +456,20 @@ class TestTheRegistry(PluginBase):
         self.assertEqual(pipeline.resolve_knob(sb.root, 'issue_pool_weight_limit', cycle=line), 40)
         self.assertEqual(pipeline.resolve_knob(sb.root, 'max_review_rounds', cycle=line), 1)
 
-        sb.set_policy('cyc', 'max_review_rounds', 0)
-        self.assertEqual(pipeline.resolve_knob(sb.root, 'max_review_rounds', cycle=sb.cycle()), 0,
-                         'the written 0 is the value in force')
+        proc = sb.set_policy('cyc', 'max_review_rounds', 0, check=False)
+        self.assertNotEqual(0, proc.returncode, (proc.stdout, proc.stderr))
+        self.assertIn('a whole number 1 and up, or unlimited', proc.stderr, proc.stderr)
+
+        # A 0 a hand wrote onto the record before the floor existed reads as unstated: the knob
+        # falls through to the factory 1. (The fixture forges it, which is what fixtures may write
+        # directly -- the CLI refuses.)
+        path = sb.root / '.superworker' / 'state.json'
+        state = sb.state()
+        [cycle for cycle in state['cycles'] if cycle['id'] == 'cyc'][0].setdefault(
+            'policies', {})['max_review_rounds'] = 0
+        path.write_text(json.dumps(state, indent=2), encoding='utf-8')
+        self.assertEqual(1, pipeline.resolve_knob(sb.root, 'max_review_rounds', cycle=sb.cycle()),
+                         'a stored 0 sits under the floor: never stated, the factory 1 in force')
         sb.set_policy('cyc', 'max_review_rounds', 'unlimited')
         self.assertEqual(pipeline.resolve_knob(sb.root, 'max_review_rounds', cycle=sb.cycle()),
                          'unlimited', 'the one word for "no ceiling" travels whole')

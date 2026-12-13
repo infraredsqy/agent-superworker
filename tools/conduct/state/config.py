@@ -135,11 +135,16 @@ def _parse_for_write(key: str, spec: dict, value: str):
     line of 0 would judge every reading as over it. `count` is the one kind that takes 0 -- a written
     0 is "this many, and that is none", a value in force, not an absence -- and `unlimited` is its
     word for "no bound at all"; dropping the entry is `unset`'s job, so none of the three is another
-    one's alias.
+    one's alias. A knob may also raise its own floor above the kind's 0 (`floor` on its cell): the
+    knob gate applies it wherever the kind gate runs, so a stated value below the floor is refused
+    on a write exactly as it is skipped on a read; a count with no floor carries the kind's three
+    answers unchanged.
     """
     kind = spec['kind']
     parsed = knobs.parse(kind, value, spec.get('values'))
     if parsed is not None and kind in ('number', 'integer') and parsed <= 0:
+        parsed = None
+    if parsed is not None and knobs.under_count_floor(spec.get('floor'), parsed):
         parsed = None
     if parsed is None:
         if kind == 'number':
@@ -147,8 +152,10 @@ def _parse_for_write(key: str, spec: dict, value: str):
         elif kind == 'integer':
             print(f'Error: {key} wants a positive integer, but read {value!r}', file=sys.stderr)
         elif kind == 'count':
-            print(f'Error: {key} wants a count (a whole number 0 or up, or unlimited), but read '
-                  f'{value!r}', file=sys.stderr)
+            floor = spec.get('floor') or 0
+            range_ = (f'a whole number {floor} and up, or unlimited' if floor > 0
+                      else 'a whole number 0 or up, or unlimited')
+            print(f'Error: {key} wants a count ({range_}), but read {value!r}', file=sys.stderr)
         elif kind == 'switch':
             print(f'Error: {key} wants on or off, but read {value!r}', file=sys.stderr)
         elif spec.get('values'):

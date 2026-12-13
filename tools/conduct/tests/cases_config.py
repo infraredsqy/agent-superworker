@@ -62,7 +62,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from harness import STATE_MANAGE, TOOLS_DIR, init_markers, run_argv  # noqa: E402
 
-__all__ = ['TestConfig']
+__all__ = ['TestConfig', 'TestDescribe']
 
 SW = TOOLS_DIR / 'bin' / 'sw.py'
 
@@ -93,6 +93,46 @@ def _install_plugin(plugins: Path) -> None:
             'sandbox_number': {'kind': 'number'},
             'test_tier': {'kind': 'word', 'values': ['full', 'minimal'], 'default': 'full'},
         },
+    }), encoding='utf-8')
+
+
+def _install_describe_kit(plugins: Path) -> None:
+    """The describe word's sandbox kit: a plugin with its own switch and two declared guides (one
+    `{lang}` path, one plain file), and a child that hangs off it by `requires`.
+
+    The kit answers every shape the word prints for a declared knob -- its own switch hiding
+    everything but itself, a chain reason naming the parent, a `when_knob`-gated guide -- without
+    any shipped plugin being installed.
+    """
+    folder = plugins / 'describable'
+    folder.mkdir(parents=True)
+    (folder / 'impl.py').write_text('def offer(ctx):\n    return None\n', encoding='utf-8')
+    for lang in ('en', 'zh'):
+        (folder / 'docs' / lang).mkdir(parents=True)
+        (folder / 'docs' / lang / 'kit.md').write_text(f'# kit ({lang})\n', encoding='utf-8')
+    (folder / 'docs').mkdir(exist_ok=True)
+    (folder / 'docs' / 'plain.md').write_text('# plain\n', encoding='utf-8')
+    (folder / 'plugin.json').write_text(json.dumps({
+        'name': 'describable',
+        'summary': 'the describe word\'s sandbox kit',
+        'enable_knob': 'describe_kit',
+        'knobs': {
+            'describe_kit': {'kind': 'switch', 'default': 'on'},
+            'describe_tier': {'kind': 'word', 'values': ['full', 'minimal'], 'default': 'full'},
+        },
+        'guides': {
+            'kit-doc': {'path': 'docs/{lang}/kit.md', 'when_knob': 'describe_kit',
+                        'summary': 'the kit reading'},
+            'plain-doc': {'path': 'docs/plain.md', 'summary': 'one file, no placeholder'},
+        },
+    }), encoding='utf-8')
+    child = plugins / 'describable-child'
+    child.mkdir(parents=True)
+    (child / 'impl.py').write_text('def offer(ctx):\n    return None\n', encoding='utf-8')
+    (child / 'plugin.json').write_text(json.dumps({
+        'name': 'describable-child',
+        'requires': ['describable'],
+        'knobs': {'child_knob': {'kind': 'integer', 'default': 2}},
     }), encoding='utf-8')
 
 
@@ -585,13 +625,13 @@ class TestConfig(unittest.TestCase):
         self.assertIn('sandbox_number', page.stdout,
                       'the declared knob is on the page, off the same merged table the write '
                       'side judges with')
-        self.assertIn('{max_agents,', page.stdout,
+        self.assertIn('{answer,', page.stdout,
                       'the metavar is the table\'s candidates, not a bare word')
 
         refused = self.set_('nope', '1')
         self.assertNotEqual(0, refused.returncode)
         self.assertIn("argument key: invalid choice: 'nope'", refused.stderr)
-        self.assertIn("choose from 'max_agents', 'model'", refused.stderr,
+        self.assertIn("choose from 'answer', 'max_agents'", refused.stderr,
                       'the candidates are the table\'s, in its own sorted order')
 
     def test_a_refusal_names_the_words_the_key_takes(self):
@@ -675,6 +715,125 @@ class TestConfig(unittest.TestCase):
                          're-running init is idempotent and must not wipe what was written')
         self.assertIn('Starter preset: not landed (config.json was already there — re-init and '
                       'global starter-preset changes never overwrite it)', again.stdout)
+
+
+class TestDescribe(unittest.TestCase):
+    """`config describe`: one scope's knobs in force, and the guides that hold.
+
+    The word walks the same merged table `list` answers from, and what it adds is the zero-leak
+    default -- a knob whose declaring plugin is dormant this round stays out of the default
+    listing, while the top switch itself stays listed whatever it reads -- plus the `guides:` block
+    and the starter preset's tail notice. The kit is a throwaway plugin, so nothing here names a
+    shipped one; `SUPERWORKER_HOME_DIR` is the same sandbox the other cases build, which also keeps
+    the `{lang}` resolution and the machine's language record inside the fixture.
+    """
+
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory(prefix='sw-describe-')
+        self.addCleanup(tmp.cleanup)
+        self.base = Path(tmp.name)
+        self.root = self.base / 'proj'
+        self.home = self.base / 'home'
+        self.home.mkdir()
+        self.ledger = init_markers(self.root)
+        self.plugins = self.base / 'plugins'
+        _install_describe_kit(self.plugins)
+        env = mock.patch.dict(os.environ, {'SUPERWORKER_HOME_DIR': str(self.home),
+                                           'SUPERWORKER_PLUGINS_DIR': str(self.plugins)})
+        env.start()
+        self.addCleanup(env.stop)
+
+    def state(self, *args):
+        return run_argv([STATE_MANAGE, *args], cwd=self.root, check=False)
+
+    def describe(self, *args):
+        proc = self.state('config', 'describe', *args)
+        self.assertEqual(0, proc.returncode, proc.stderr)
+        return proc.stdout
+
+    def write_project(self, body: str):
+        (self.ledger / 'config.json').write_text(body, encoding='utf-8')
+
+    def test_the_face_answers_kind_default_layers_value_and_source(self):
+        """One knob per block -- its summary line, its kind with its vocabulary, its factory
+        default, its layers, and the value in force with the layer it came from -- blank-line
+        separated, and an unknown key refused at the same gate every settings verb shares."""
+        self.write_project('{"describe_tier": "minimal"}')
+        out = self.describe()
+        self.assertIn('  word: full / minimal — default: full — layers: node, cycle, project, '
+                      'global\n  value: minimal (from project .superworker/config.json)', out)
+        self.assertIn('\n\ndescribe_kit\n  switch — default: on', out,
+                      'one blank line between two knob blocks; a knob with no summary spells '
+                      'its name bare')
+        self.assertIn('  integer — default: 2 — layers: node, cycle, project, global\n'
+                      '  value: 2 (from factory default)', out,
+                      'the child plugin\'s knob answers, its chain holding')
+        self.assertIn('  value: None (from factory default)', out,
+                      'a knob with no factory value answers None, spelled the way the chain spells it')
+        refused = self.state('config', 'describe', 'nope')
+        self.assertNotEqual(0, refused.returncode)
+        self.assertIn("invalid choice: 'nope'", refused.stderr)
+
+    def test_a_switched_off_kit_hides_its_knobs_but_not_the_switch(self):
+        """The default listing keeps a dormant knob out; the switch itself stays listed whatever it
+        reads. Naming a dormant key answers it marked `(inactive: ...)`, with the switch's name as
+        the reason; `--all` lists every known knob that way; and a plugin whose `requires` parent
+        reads off sleeps with its own reason naming the parent."""
+        self.write_project('{"describe_kit": "off"}')
+        out = self.describe()
+        self.assertIn('\ndescribe_kit\n  switch', out,
+                      'the top switch itself stays listed whatever it reads')
+        self.assertNotIn('describe_tier — ', out)
+        self.assertNotIn('child_knob', out)
+        named = self.describe('describe_tier')
+        self.assertIn('describe_tier (inactive: describe_kit = off)\n', named)
+        child = self.describe('child_knob')
+        self.assertIn('child_knob (inactive: requires describable = off)\n', child)
+        everything = self.describe('--all')
+        self.assertIn('describe_tier (inactive: describe_kit = off)', everything)
+        self.assertIn('child_knob (inactive: requires describable = off)', everything)
+
+    def test_on_review_limit_sleeps_while_the_rounds_are_zero(self):
+        """The core's own moot rule: a review ceiling of 0 skips the loop, so `on_review_limit` has
+        nothing left to govern -- it answers marked while the ceiling is 0, plain once a ceiling is
+        in force."""
+        self.assertIn('on_review_limit (inactive: node_review_rounds = 0)',
+                      self.describe('on_review_limit'))
+        self.assertEqual(0, self.state('config', 'set', 'node_review_rounds', 'unlimited').returncode)
+        plain = self.describe('on_review_limit')
+        self.assertIn('on_review_limit — what a node does', plain)
+        self.assertNotIn('inactive', plain)
+
+    def test_the_guides_block_names_the_in_force_paths(self):
+        """The tail names the resolved absolute paths of the guides in force with their summaries;
+        the machine's language record picks the `{lang}` copy, the fallbacks behind it; and nothing
+        in force leaves the block out entirely."""
+        out = self.describe()
+        self.assertIn('guides:', out)
+        self.assertIn('/describable/docs/zh/kit.md — the kit reading', out,
+                      'no language recorded: the fallback order answers, zh first')
+        self.assertIn('/describable/docs/plain.md — one file, no placeholder', out)
+        (self.home / '.superworker').mkdir(exist_ok=True)
+        (self.home / '.superworker' / 'lang.txt').write_text('en', encoding='utf-8')
+        wanted = self.describe()
+        self.assertIn('/describable/docs/en/kit.md — the kit reading', wanted,
+                      'the install\'s own record is the wanted language')
+        self.write_project('{"describe_kit": "off"}')
+        self.assertNotIn('guides:', self.describe('--all'),
+                         'the switch is off: no guide of this kit is in force, so no block')
+
+    def test_the_wide_tail_carries_the_starter_preset_notice(self):
+        """A wide read of a project whose config states no explicit `code` setting carries the
+        doctor's own hint plus the confirm-with-the-user advice; a `--global` or `--cycle` read
+        names a different scope than the one the notice speaks about, so neither carries it."""
+        self.write_project('{"describe_tier": "minimal"}')
+        wide = self.describe()
+        self.assertIn('notice: Project config has no explicit "code" setting;', wide)
+        self.assertIn('Confirm with the user whether this workspace is code-engineering '
+                      '(`code = on`) or general/office (`code = off`).', wide)
+        self.assertNotIn('notice:', self.describe('--global'))
+        self.assertEqual(0, self.state('cycle', 'create', 'c1').returncode)
+        self.assertNotIn('notice:', self.describe('--cycle', 'c1'))
 
 
 if __name__ == '__main__':

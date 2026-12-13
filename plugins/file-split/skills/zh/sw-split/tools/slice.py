@@ -118,11 +118,13 @@ def main(argv=None) -> int:
         if cur['a'] <= prev['b']:
             fail(f'range 重叠：{prev["label"]} [{prev["a"]}, {prev["b"]}] 与 '
                  f'{cur["label"]} [{cur["a"]}, {cur["b"]}]')
+    # Windows / macOS 文件系统不区分大小写：重名判定按小写归一比较，Parser.py 与 parser.py 算同一目标。
     seen = set()
     for p in parts:
-        if p['file'] in seen:
+        key = p['file'].lower()
+        if key in seen:
             fail(f'目标文件重复：{p["file"]}（一个文件只吃一个 range，要拆两段就先切后并）')
-        seen.add(p['file'])
+        seen.add(key)
 
     out_root = source_path.parent / plan['outDir']
     if not args['dry_run']:

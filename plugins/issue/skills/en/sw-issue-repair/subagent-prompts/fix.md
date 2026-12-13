@@ -14,7 +14,7 @@ The active user instructions reach you through the conductor's prompt: nothing i
 
 - **Fix only listed items**: Do not touch unrelated files, refactor opportunistically, or widen scope.
 - **Minimal reproduction check**: Construct the smallest scenario that triggers the old behavior, verify the fix changes the behavior, then restore the scenario.
-- **Fast-lane verification**: Run **this project's fast-lane command** per the spec's tier (from project docs, never copied from other projects; under `minimal` test tier, run the project's defined checks) plus tests for files touched in this round. Hand back only when green. Full-suite verification at close belongs to the conductor.
+- **Re-verification**: Re-run `spec.md`'s done checks (if the supplement includes `code = on` fast-lane commands and test-tier rules, run them plus tests for files touched in this round). Hand back only when green. Full-suite verification at close belongs to the conductor.
 - **Watch verification speed**: Re-run verification before handing back; if a command takes 10+ seconds across repeated iterations, optimize it first before continuing fixes.
 - **Report path**: Write to the file named by the conductor; if unnamed, write `fix-{N}.md` in the node directory where `N` matches the latest `review-{N}.md`.
 
@@ -22,7 +22,7 @@ The active user instructions reach you through the conductor's prompt: nothing i
 
 - **Do not edit `spec.md`**: Strictly read-only for execution.
 - **Do not `git commit`**.
-- **Do not weaken tests to bypass failures**: Assertions must genuinely validate the fixed behavior.
+- **Do not weaken criteria or assertions to bypass failures**: checks must genuinely validate the fixed behavior.
 
 ## Report Format
 

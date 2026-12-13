@@ -104,7 +104,9 @@ def _locate(data: dict, ins_id: str) -> tuple:
     entry was removed, and the difference is worth saying out loud (`_unknown_id_error`).
     """
     for item in data['instructions']:
-        if item.get('id') == ins_id:
+        # The same reading of a row `locate` takes everywhere: a row that is not an entry at all is
+        # skipped, not dereferenced -- an id it cannot carry never existed on this account.
+        if isinstance(item, dict) and item.get('id') == ins_id:
             return item, None
     for trace in _removed(data):
         if isinstance(trace, dict) and trace.get('id') == ins_id:
@@ -237,6 +239,17 @@ def _retired_scope_line(items: list) -> str | None:
     word = 'entry' if len(retired) == 1 else 'entries'
     return (f'({len(retired)} more {word} on this account carry a retired scope word: kept, read '
             f'by no view. sw instruction rm {retired[0]["id"]} takes one off.)')
+
+
+def _malformed_line(count: int) -> str | None:
+    """The one line the account views append when a row that is not an entry at all (a `null`, or
+    not an object) is sitting on the account: every read skips it the way `_locate` does -- no view
+    dereferences it -- and this is the one place its existence is said out loud."""
+    if not count:
+        return None
+    return (f'({count} row{"" if count == 1 else "s"} on this account '
+            f'{"is" if count == 1 else "are"} not an entry at all -- a null or a non-object, '
+            f'skipped by every read. No verb reaches it; clean the record by hand.)')
 
 
 #: How a scope is spelled for the reader. The vocabulary is English in the account and in the flag
@@ -400,7 +413,11 @@ def cmd_instruction_list(as_json: bool, live_only: bool, project: str | None = N
               f'word: those rows are kept on disk and counted in the account views, read by no '
               f'view)', file=sys.stderr)
         sys.exit(2)
-    all_items = _read_instructions(project)['instructions']
+    raw_items = _read_instructions(project)['instructions']
+    # A row that is not an entry at all leaves every view here, counted for the one tail line the
+    # account views carry: the reader's view and the account views weigh entries, not shapes.
+    malformed = [item for item in raw_items if not isinstance(item, dict)]
+    all_items = [item for item in raw_items if isinstance(item, dict)]
     global_total = len([i for i in all_items if rules.entry_scope(i) == 'global'])
 
     if not all_entries and scope is None and not live_only:
@@ -454,9 +471,9 @@ def cmd_instruction_list(as_json: bool, live_only: bool, project: str | None = N
             print(f'{mark} {i["id"]}  [{scoped}/{deliver}]  {i.get("text","")}')
             if i.get('note'):
                 print(f'      note: {i["note"]}')
-    tail = _retired_scope_line(all_items)
-    if tail:
-        print(tail)
+    for tail in (_retired_scope_line(all_items), _malformed_line(len(malformed))):
+        if tail:
+            print(tail)
 
 
 def cmd_instruction_resolve(ins_id: str, state: str, note: str | None,
@@ -483,7 +500,9 @@ def cmd_instruction_resolve(ins_id: str, state: str, note: str | None,
         data = _read_instructions(project)
         hit = None
         for item in data['instructions']:
-            if item.get('id') == ins_id:
+            # The same reading of a row `_locate` takes: a row that is not an entry at all is
+            # skipped, not dereferenced -- an id it cannot carry never existed on this account.
+            if isinstance(item, dict) and item.get('id') == ins_id:
                 hit = item
                 break
         if hit is None:
@@ -552,5 +571,4 @@ def cmd_instruction_revive(ins_id: str, project: str | None = None) -> None:
         hit['resolved_at'] = None
         _write_instructions(data, project)
     print(f'INSTRUCTION {ins_id} → live')
-
 

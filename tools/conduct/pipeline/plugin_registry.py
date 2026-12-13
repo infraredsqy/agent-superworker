@@ -107,12 +107,22 @@ COMMANDS = 'commands'
 COMMAND_SUMMARY = 'summary'
 COMMAND_KEEP_NAME = 'keep_name'
 
+#: The group a declaration lists the documents it ships beside itself in: `{name: {path, ...}}`,
+#: relative to that folder, with `{lang}` as the one placeholder a path may carry. The reader is
+#: `sw config describe`'s tail block, which hands out the absolute paths of the guides in force
+#: with their one-line summaries -- so a guide is data a declaration owns, exactly like a knob.
+GUIDES = 'guides'
+
+#: The cell a guide states its document's place in: the path inside the plugin's own folder, where
+#: `{lang}` is the one placeholder (`resolve_guide_path` is the one reader that spells what it means).
+GUIDE_PATH = 'path'
+
 #: The closed set of top-level declaration keys; a key outside it is a declaration problem (an
 #: unknown key is refused). The folder is the plugin and these cells are what this core serves:
 #: anything else a declaration names would be a wish this tree has no reader for, and a closed set
 #: that accepted it would lie about what a declaration may say.
 DECLARATION_KEYS = ('name', 'summary', 'enable_knob', 'requires', 'timing', 'action', 'commands',
-                    'sources', 'files', 'knobs', 'readings', 'metrics')
+                    'sources', 'files', 'knobs', 'readings', 'metrics', GUIDES)
 
 #: The closed set of keys of a knob cell (an unknown key is refused). `default` is on the list and
 #: is always stated: `null` is the one spelling for "no factory value". `floor` is a count knob's
@@ -124,6 +134,11 @@ READING_CELL_KEYS = ('source', 'ask', 'when_knob')
 
 #: The closed set of keys of a metric cell.
 METRIC_CELL_KEYS = ('line', 'method')
+
+#: The closed set of keys of a guide cell: where the document sits inside the plugin folder
+#: (`{lang}` is the one placeholder the words layer resolves by language), the knob whose value in
+#: force gates the guide, and the one-line description `sw config describe` prints beside the path.
+GUIDE_CELL_KEYS = (GUIDE_PATH, 'when_knob', 'summary')
 
 #: The closed sets of keys of a source cell and of a command cell, spelled from the constants that
 #: own the two names (a second copy of the same word would be a second place for it to drift).
@@ -619,6 +634,40 @@ def _declaration_problems(plugin: dict) -> list:
             out.append(f'plugin {name!r}: command {key!r} takes {COMMAND_KEEP_NAME} as true or '
                        f'false (whether the word goes along in the argv)')
 
+    # `guides`: the documents a plugin ships beside itself and declares for `sw config describe` to
+    # hand out. Only the shape is the declaration's business: whether each named file is really on
+    # disk belongs to `_problems_of`, the way `files`' existence does there (both doctor and
+    # runtime usability read it).
+    guides = decl.get(GUIDES)
+    if guides is not None and not isinstance(guides, dict):
+        out.append(f'plugin {name!r}: {GUIDES} must be a table of guide cells '
+                   f'({", ".join(GUIDE_CELL_KEYS)})')
+    for key, cell in (guides if isinstance(guides, dict) else {}).items():
+        if not isinstance(cell, dict):
+            out.append(f'plugin {name!r}: guide {key!r} must be an object '
+                       f'({", ".join(GUIDE_CELL_KEYS)})')
+            continue
+        out.extend(_unknown_key_problems(f'plugin {name!r}: guide {key!r}', cell, GUIDE_CELL_KEYS))
+        if not _one_word(key):
+            out.append(f'plugin {name!r}: guide {key!r} is not a name (one word, no blanks, not '
+                       f'opening with a dash)')
+        path = cell.get(GUIDE_PATH)
+        if not isinstance(path, str) or not path.strip():
+            out.append(f'plugin {name!r}: guide {key!r} needs a path (where the document sits '
+                       f'inside its own folder; `{{lang}}` is the one placeholder the settings '
+                       f'word resolves)')
+        elif path not in _usable_files([path]):
+            out.append(f'plugin {name!r}: guide {key!r} takes its path inside its own folder, '
+                       f'got {path!r}')
+        when = cell.get('when_knob')
+        if when is not None and not _one_word(when):
+            out.append(f'plugin {name!r}: guide {key!r} takes when_knob as the name of one knob, '
+                       f'whose value in force gates the guide')
+        summary = cell.get('summary')
+        if summary is not None and (not isinstance(summary, str) or not summary.strip()):
+            out.append(f'plugin {name!r}: guide {key!r} takes summary as one line of description '
+                       f'(drop the cell when the path alone says enough)')
+
     enable = decl.get('enable_knob')
     if enable:
         cell = knobs.get(enable)
@@ -676,6 +725,98 @@ def _file_problems(name: str, files) -> list:
     return out
 
 
+# ── a declared guide's `{lang}` resolution ───────────────────────────────────
+
+#: The languages a `{lang}` path falls back through, in the order they are tried (the order both
+#: trees ship their text in). A wanted language, when there is one, is tried before these.
+GUIDE_LANGUAGES = ('zh', 'en')
+
+
+def installed_language() -> str | None:
+    """The language this machine's install recorded, or `None` when it recorded none.
+
+    The record is the one `install.ps1` writes (`<home>/.superworker/lang.txt`, read beside the
+    machine layer's own config), naming the language the skills were linked in. A plain command
+    line has no caller language to serve -- this record is the one honest reading of "which text
+    did this machine pick" -- so it is the wanted language a `{lang}` path resolves by, before
+    the fallbacks. A record that is not there, cannot be read, or names nothing counts as none.
+    """
+    path = _loader().load_shared('ledger').home_config_path().parent / 'lang.txt'
+    try:
+        wanted = path.read_text(encoding='utf-8').strip()
+    except (OSError, UnicodeDecodeError):
+        return None
+    return wanted or None
+
+
+def guide_languages(wanted: str | None = None) -> list:
+    """The languages one resolution tries: the wanted one first when it states one, then the
+    fallbacks, without a repeat."""
+    order = ([wanted] if wanted else []) + list(GUIDE_LANGUAGES)
+    return list(dict.fromkeys(order))
+
+
+def guide_relative_candidates(path: str) -> list:
+    """The relative paths one declaration path names, every fallback spelled: what the doctor's
+    missing-file sentence lists when none is on disk."""
+    segments = re.split(r'[\\/]', path)
+    if '{lang}' not in segments:
+        return [path.replace('\\', '/')]
+    return ['/'.join(lang if segment == '{lang}' else segment for segment in segments)
+            for lang in GUIDE_LANGUAGES]
+
+
+def resolve_guide_path(folder, path: str, wanted: str | None = None) -> str | None:
+    """The absolute path of one declared guide, wanted language first; `None` when no language of
+    it is on disk.
+
+    `{lang}` is the one placeholder a declaration's path may carry, and this function is the one
+    reader that says what it means -- so the missing-file sentence (`_problems_of`, which the
+    doctor reports) and the settings word's resolved paths cannot disagree about it. A path
+    without the placeholder is one file, there or not.
+    """
+    segments = re.split(r'[\\/]', path)
+    if '{lang}' not in segments:
+        candidate = Path(folder).joinpath(*segments)
+        return str(candidate) if candidate.is_file() else None
+    for lang in guide_languages(wanted):
+        candidate = Path(folder).joinpath(
+            *(lang if segment == '{lang}' else segment for segment in segments))
+        if candidate.is_file():
+            return str(candidate)
+    return None
+
+
+def guides_of(plugin: dict) -> list:
+    """The declared guides of one plugin, in declaration order: `{plugin, key, path, when_knob,
+    summary}`.
+
+    The usable paths only (the same `_usable_files` read `files` goes through) -- a path that
+    leaves the folder or states none is the declaration's problem to name, and no reader of this
+    table sees it. `when_knob` keeps its word as written, because the gate that judges it lives
+    with the resolved settings chain.
+    """
+    decl = _decl_of(plugin)
+    if decl is None:
+        return []
+    cells = decl.get(GUIDES)
+    if not isinstance(cells, dict):
+        return []
+    out = []
+    for key, cell in cells.items():
+        if not isinstance(cell, dict):
+            continue
+        path = cell.get(GUIDE_PATH)
+        if not isinstance(path, str) or not path.strip() or path not in _usable_files([path]):
+            continue
+        when = cell.get('when_knob')
+        summary = cell.get('summary')
+        out.append({'plugin': plugin['name'], 'key': key, 'path': path,
+                    'when_knob': when if isinstance(when, str) else '',
+                    'summary': summary if isinstance(summary, str) else ''})
+    return out
+
+
 def _problems_of(plugin: dict) -> list:
     """`_declaration_problems`, plus whether the implementation file is there.
 
@@ -692,6 +833,17 @@ def _problems_of(plugin: dict) -> list:
         if not (plugin['folder'] / entry).is_file():
             out.append(f'plugin {plugin["name"]!r}: {entry} is not in its folder, and its '
                        f'declaration lists it under {FILES!r}')
+    # A declared guide whose document is nowhere on disk: a `{lang}` path counts as there when any
+    # fallback language's file is, a plain path is one file. One existence question, shared by the
+    # two readers of this list -- the doctor reports the sentence, and usability gates on it like
+    # on the other missing files, so a plugin whose teaching text is wholly absent takes no part
+    # until a copy is back.
+    for guide in guides_of(plugin):
+        if resolve_guide_path(plugin['folder'], guide['path']) is not None:
+            continue
+        looked = ', '.join(guide_relative_candidates(guide['path']))
+        out.append(f'plugin {plugin["name"]!r}: guide {guide["key"]!r} names {guide["path"]}, and '
+                   f'no language of it is in its folder (looked for {looked})')
     return out
 
 

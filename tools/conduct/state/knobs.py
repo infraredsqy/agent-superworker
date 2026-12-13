@@ -192,6 +192,19 @@ BUILTIN = {
         'summary': 'which spawner opens this line\'s sessions (words only, never a path: the cycle '
                    'record merges across machines)',
     },
+    # The report face: whether the concept name in a report to a person carries one sentence
+    # unfolding it. The identical cell sits in the sibling tree's declaration for its own pipeline
+    # plugin; this core has no plugin folder to declare it in, so the built-in table is its home
+    # here -- one word, one slot, one default, the same two wide layers (see
+    # `docs/upstream-alignment.md`).
+    'answer': {
+        'kind': 'word',
+        'values': ('technical', 'plain'),
+        'default': 'plain',
+        'layers': SETTING_LAYERS,
+        'summary': 'whether the concept name in a report to a person carries one sentence '
+                   'unfolding it',
+    },
 }
 
 

@@ -19,5 +19,15 @@
       "default": "on",
       "summary": "whether a node's wrap-up keeps the docs in step with the code it changed"
     }
+  },
+  "guides": {
+    "code-kit": {
+      "path": "docs/{lang}/code.md",
+      "summary": "the kit's knob readings and the test-tier contract, read by sw-conduct only while code = on"
+    },
+    "doc-sync": {
+      "path": "docs/{lang}/doc-sync.md",
+      "summary": "the doc-sync subagent's role card, dispatched at close while code = on and doc_sync = on"
+    }
   }
 }

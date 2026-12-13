@@ -23,6 +23,10 @@ LIVE_STATE = _state_module('instruct').LIVE_STATE
 
 
 def instruction_is_live(ins: dict) -> bool:
+    """A row that is not an entry at all is read as out of force: every read skips it, and none
+    dereferences it (the account views count it in one tail line instead -- `state/instruct.py`)."""
+    if not isinstance(ins, dict):
+        return False
     return ins.get('state', LIVE_STATE) == LIVE_STATE
 
 
@@ -51,6 +55,8 @@ def entry_scope(entry: dict) -> str:
     obey here". A retired word comes back as itself -- `instruction_is_retired` is the question the
     reads ask, and an account view may still want to name the word.
     """
+    if not isinstance(entry, dict):
+        return DEFAULT_SCOPE
     scope = entry.get('scope')
     return scope if scope in SCOPES or scope in RETIRED_SCOPES else DEFAULT_SCOPE
 
@@ -58,6 +64,8 @@ def entry_scope(entry: dict) -> str:
 def instruction_is_retired(entry: dict) -> bool:
     """True when the entry carries a scope word this tool no longer writes (`node`): kept on disk,
     skipped by the reads, counted in the account views."""
+    if not isinstance(entry, dict):
+        return False
     return entry.get('scope') in RETIRED_SCOPES
 
 
@@ -90,6 +98,8 @@ def instruction_in_scope(ins: dict, cycle: str | None = None) -> bool:
     silence costs the outside reader nothing. Reading the line's rule into a stranger's eyes is the
     leak; missing the reader's place is not.
     """
+    if not isinstance(ins, dict):
+        return False                      # a row that is not an entry at all reaches no reader
     kind, bound = scope_binding(ins)
     if kind == 'cycle':
         if cycle is None:

@@ -21,7 +21,7 @@ states none inherits, and `config set <key> <value> --cycle <line>` is still how
 written.
 
 The two *file* override layers are written here: the project layer (`<project>/.superworker/config.json`,
-written by `init` as an empty object) and the global layer (`~/.superworker/config.json`, which nobody
+where `init` lands the starter preset's fields) and the global layer (`~/.superworker/config.json`, which nobody
 generates for you -- `set --global` is a human really meaning to change the machine's default). The
 node layer (`<project>/.superworker/nodes/<id>/config.json`) is written here too, under the same ledger lock.
 The cycle layer is **not** written here: it rides on the cycle record, whose one writer is
@@ -38,6 +38,7 @@ import sys
 from pathlib import Path
 
 from . import knobs
+from .presets import MISSING_CODE_HINT, starter_preset_standing
 from .store import _ledger
 
 #: The override layers' file name -- both file layers share it. The one source is
@@ -175,6 +176,13 @@ def _layer_label(layer: str, cycle=None, node: str | None = None) -> str:
     return knobs.LAYER_LABELS[layer]
 
 
+def _py_scalar(value) -> str:
+    """One value as the describe face spells it: `None` is the plugin door's "no value at all",
+    and a count's 0 and a switch's off are values, not absences -- so nothing here folds into the
+    `-` the list/get faces print for an unstated knob."""
+    return 'None' if value is None else str(value)
+
+
 def write_value(key: str, value, layer: str = 'project', project: str | None = None,
                 cycle=None, node: str | None = None) -> None:
     """Write one knob into exactly one layer (`value is None` = drop that layer's entry).
@@ -267,6 +275,150 @@ def cmd_config_unset(key: str, layer: str = 'project', project: str | None = Non
     write_value(key, None, layer, project, cycle, node)
     print(f'CONFIG: {key} override dropped from {_layer_label(layer, cycle, node)}')
     _report_effective(key, project, cycle, node)
+
+
+def cmd_config_describe(keys, project: str | None = None, cycle=None, node: str | None = None,
+                        global_: bool = False, all_: bool = False) -> None:
+    """One scope's knobs in force, and the guides that hold here.
+
+    The listing walks the same merged table and the same chain reading `list` answers from. What it
+    adds is the zero-leak default: a knob whose declaring plugin is silently dormant this round
+    stays out of the default listing -- a plugin whose `requires` ancestor is missing, broken or
+    off stays out with its siblings, a plugin whose own switch reads off hides everything but the
+    switch itself, and `on_review_limit` reads as moot while `node_review_rounds = 0`. The top
+    switch itself (`code`, `node_review_rounds`, `worktree_mode`) stays listed whatever it reads:
+    turning a kit off is a fact a reader must still be able to see and name. Naming keys answers
+    exactly those; a named key that is dormant prints marked `(inactive: ...)`, and `--all` lists
+    every known knob that way.
+
+    The `guides:` block at the end names the absolute paths of the documents the installed plugins
+    declare and that are in force in this scope -- the plugin itself usable and switched on, every
+    `requires` ancestor holding, the guide's own `when_knob` in force, and the file really on disk
+    at this machine's language (the install's own record, the fallbacks behind it). No guide in
+    force, no block at all. On a wide read of a project whose config states no explicit `code`
+    setting, the tail carries the starter preset's notice: the doctor's own hint, plus the advice
+    to confirm the workspace's kind with the user before pinning one.
+    """
+    registry = knobs._registry()
+    folders = {row.get('name'): row for row in registry.load_all()}
+    specs = knobs.specs()
+    named = [key for key in (keys or []) if key]
+    show_all = not named and all_
+    if global_:
+        record = None
+        effective = knobs.resolve_machine(project)
+    else:
+        record = _cycle_of(project, cycle)
+        effective = knobs.resolve(project, cycle=record, node=node)
+
+    # Why a plugin's chain does not hold, one walk per plugin with a visited set so a hand-written
+    # `requires` cycle costs one pass -- the same walk the runtime gate and the ticket form take.
+    chain_reasons: dict = {}
+
+    def chain_reason_of(name: str):
+        if name in chain_reasons:
+            return chain_reasons[name]
+        folder = folders.get(name)
+        visited = {name}
+        pending = list(registry.requires_of(folder)) if folder is not None else []
+        reason = None
+        while pending and reason is None:
+            parent_name = pending.pop()
+            if parent_name in visited:
+                continue
+            visited.add(parent_name)
+            parent = folders.get(parent_name)
+            if parent is None:
+                reason = f'requires {parent_name} (not installed)'
+            elif not registry.usable(parent):
+                reason = f'requires {parent_name} (broken declaration)'
+            else:
+                pending.extend(registry.requires_of(parent))
+                decl = parent.get('decl')
+                key = decl.get('enable_knob') if isinstance(decl, dict) else None
+                if key and effective.get(key, (None, 'builtin'))[0] == 'off':
+                    reason = f'requires {parent_name} = off'
+        chain_reasons[name] = reason
+        return reason
+
+    # Why one knob stays out of the default listing: the core's own moot rule for the built-ins,
+    # the declaring plugin's standing for the declared ones. A knob with no reason is active here.
+    def dormant_of(key: str):
+        holder = (specs.get(key) or {}).get('plugin')
+        if not holder:
+            return knobs.moot_of(key, effective)
+        folder = folders.get(holder)
+        decl = folder.get('decl') if folder is not None else None
+        if not isinstance(decl, dict):
+            return None
+        broken = chain_reason_of(holder)
+        if broken is not None:
+            return broken
+        own = decl.get('enable_knob')
+        if own and own != key and effective.get(own, (None, 'builtin'))[0] == 'off':
+            return f'{own} = off'
+        return None
+
+    lines: list = []
+    for key, (value, source) in effective.items():
+        spec = specs.get(key)
+        if spec is None:
+            continue
+        if named and key not in named:
+            continue
+        dormant = dormant_of(key)
+        if not named and not show_all and dormant is not None:
+            continue
+        if lines:
+            lines.append('')
+        name_line = key if dormant is None else f'{key} (inactive: {dormant})'
+        summary = spec.get('summary') or ''
+        lines.append(f'{name_line} — {summary}' if summary else name_line)
+        values = spec.get('values')
+        kind = f"{spec['kind']}: {' / '.join(values)}" if values else spec['kind']
+        default = knobs._default_of(key, spec, project)
+        layers = ', '.join(knobs.layers_of(spec))
+        lines.append(f'  {kind} — default: {_py_scalar(default)} — layers: {layers}')
+        lines.append(f'  value: {_py_scalar(value)} '
+                     f'(from {knobs.source_label(source, cycle=record, node=node)})')
+
+    # The guides in force in this scope: the declaring plugin usable, its chain holding, its own
+    # switch on, the guide's `when_knob` in force, and the file on disk at this machine's language.
+    # Nothing in force, nothing printed -- the block itself is left out.
+    guide_lines: list = []
+    language = registry.installed_language()
+    for name, folder in folders.items():
+        decl = folder.get('decl')
+        if (not isinstance(decl, dict) or not registry.usable(folder)
+                or chain_reason_of(name) is not None):
+            continue
+        own = decl.get('enable_knob')
+        if own and not knobs.knob_in_force(effective.get(own, (None, 'builtin'))[0]):
+            continue
+        for guide in registry.guides_of(folder):
+            when = guide['when_knob']
+            if when and not knobs.knob_in_force(effective.get(when, (None, 'builtin'))[0]):
+                continue
+            path = registry.resolve_guide_path(folder['folder'], guide['path'], language)
+            if path is None:
+                continue
+            rendered = f'  {Path(path).as_posix()}'
+            if guide['summary']:
+                rendered += f' — {guide["summary"]}'
+            guide_lines.append(rendered)
+    if guide_lines:
+        lines.extend(([''] if lines else []) + ['guides:'] + guide_lines)
+
+    # The starter preset's tail notice rides on the wide reads only: a `--global` read names no
+    # project, and a `--cycle` / `--node` read is a narrower scope than the one the notice speaks
+    # about (the project's own config).
+    if not global_ and cycle is None and node is None:
+        standing = starter_preset_standing(project)
+        if standing['missing_code'] and not standing['config_unreadable']:
+            lines.extend(([''] if lines else []) + [
+                f'notice: {MISSING_CODE_HINT} Confirm with the user whether this workspace is '
+                'code-engineering (`code = on`) or general/office (`code = off`).'])
+    print('\n'.join(lines))
 
 
 def _report_effective(key: str, project: str | None, cycle=None, node: str | None = None) -> None:

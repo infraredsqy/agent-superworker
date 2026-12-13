@@ -122,12 +122,15 @@ def main(argv=None) -> int:
         if cur['a'] <= prev['b']:
             fail(f'ranges overlap: {prev["label"]} [{prev["a"]}, {prev["b"]}] and '
                  f'{cur["label"]} [{cur["a"]}, {cur["b"]}]')
+    # Windows / macOS file systems are case-insensitive: duplicate targets compare lower-cased, so
+    # Parser.py and parser.py count as the same target.
     seen = set()
     for p in parts:
-        if p['file'] in seen:
+        key = p['file'].lower()
+        if key in seen:
             fail(f'duplicate target file: {p["file"]} (one file takes one range; to cut two '
                  'ranges, split first and join after)')
-        seen.add(p['file'])
+        seen.add(key)
 
     out_root = source_path.parent / plan['outDir']
     if not args['dry_run']:

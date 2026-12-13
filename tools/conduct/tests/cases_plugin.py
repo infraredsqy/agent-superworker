@@ -64,7 +64,8 @@ SW = TOOLS_DIR / 'bin' / 'sw.py'
 
 __all__ = ['TestTheRegistry', 'TestASourceAPluginClaims', 'TestTheDeletedPluginFolder',
            'TestTheDispatchGate', 'TestTheDrainTiming', 'TestABrokenOfferIsContained',
-           'TestTheOffersFields', 'TestADoorMayNotEndTheProcess', 'TestThePreviewDoor']
+           'TestTheOffersFields', 'TestADoorMayNotEndTheProcess', 'TestThePreviewDoor',
+           'TestTheDeclaredGuides']
 
 #: The dedupe identity an insertion fixture's offer states (the `inserted_by` cell its landed node
 #: carries), and what its offer uses to stay one at a time.
@@ -512,7 +513,7 @@ class TestTheRegistry(PluginBase):
         self.assertEqual([], registry.methods())
         self.assertEqual([], registry.readings())
         self.assertEqual([], registry.commands())
-        self.assertEqual({'max_agents', 'worktree_mode', 'starter_preset', 'when_shelved',
+        self.assertEqual({'max_agents', 'worktree_mode', 'answer', 'starter_preset', 'when_shelved',
                           'parallel', 'model', 'spawner', 'node_review_rounds',
                           'on_review_limit'},
                          set(pipeline.knob_specs()),
@@ -780,6 +781,88 @@ class TestTheRegistry(PluginBase):
         self.assertEqual([('probe-cmd', 'a-one')],
                          [(entry['name'], entry['plugin']) for entry in registry.commands()],
                          'two folders claiming one word reached the router twice')
+
+
+class TestTheDeclaredGuides(PluginBase):
+    """A declaration's `guides` cell: a closed key set like every other, and the one disk question
+    whose answer gates the whole plugin.
+
+    The shape is the declaration's business (`validate()`); whether each named file is really on
+    disk is `_problems_of`'s -- the same list the runtime's usability gate reads, so a plugin whose
+    teaching text is wholly absent takes no part until a copy of any language is back.
+    """
+
+    def test_a_guide_cell_is_a_closed_set(self):
+        """An unknown key in a guide cell, a path outside the folder and a misshapen `when_knob`
+        are declaration problems, named cell by cell; a sound cell is none of them, and it is the
+        one row the merged guide table carries."""
+        root = self.plugins()
+        write_plugin(root, 'guided', {
+            'name': 'guided', 'summary': 'a plugin that ships its own reading',
+            'knobs': {'guided_on': {'kind': 'switch', 'default': 'on'}},
+            'guides': {
+                'bad': {'path': 'docs/x.md', 'steer': 1},
+                'away': {'path': '../outside.md'},
+                'gated': {'path': 'docs/kit.md', 'when_knob': 'two words'},
+                'sound': {'path': 'docs/{lang}/kit.md', 'when_knob': 'guided_on',
+                          'summary': 'the kit reading'},
+            },
+        }, 'def offer(ctx):\n    return None\n')
+        for lang in ('en', 'zh'):
+            (root / 'guided' / 'docs' / lang).mkdir(parents=True, exist_ok=True)
+            (root / 'guided' / 'docs' / lang / 'kit.md').write_text(
+                f'# kit ({lang})\n', encoding='utf-8')
+        registry = pipeline.registry()
+        problems = '\n'.join(registry.validate())
+        self.assertIn("unknown key(s) 'steer'", problems)
+        self.assertIn('known: path, when_knob, summary', problems)
+        self.assertIn('takes its path inside its own folder', problems)
+        self.assertIn('takes when_knob as the name of one knob', problems)
+        self.assertNotIn("guide 'sound'", problems)
+        plugin = registry.load_all()[0]
+        # The merged table reads what is written: every cell whose path stays inside the folder is
+        # a row (the broken ones are the declaration's problem to name, and `when_knob` keeps its
+        # word as written -- the gate that judges it lives with the resolved chain).
+        self.assertEqual(['bad', 'gated', 'sound'],
+                         [guide['key'] for guide in registry.guides_of(plugin)])
+
+    def test_a_guide_whose_file_is_nowhere_benches_the_plugin(self):
+        """A declared guide whose document is missing in every language is a folder problem the
+        doctor reports, and usability gates on it like on any other missing file. A `{lang}` path
+        counts as there when any fallback language's file is; a plain path is one file.
+        """
+        root = self.plugins()
+        folder = write_plugin(root, 'guided', {
+            'name': 'guided', 'summary': 'a plugin that ships its own reading',
+            'guides': {'gone': {'path': 'docs/{lang}/gone.md'}},
+        }, 'def offer(ctx):\n    return None\n')
+        registry = pipeline.registry()
+        plugin = registry.load_all()[0]
+        problems = registry.validate()
+        self.assertIn("guide 'gone' names docs/{lang}/gone.md, and no language of it is in its "
+                      "folder (looked for docs/zh/gone.md, docs/en/gone.md)", '\n'.join(problems))
+        self.assertFalse(registry.usable(plugin),
+                         'the teaching text is wholly absent, so the plugin takes no part')
+        (folder / 'docs' / 'en').mkdir(parents=True)
+        (folder / 'docs' / 'en' / 'gone.md').write_text('# gone\n', encoding='utf-8')
+        self.assertEqual([], [p for p in registry.validate() if 'guide' in p])
+        self.assertTrue(registry.usable(plugin), 'any one language back, the plugin is usable again')
+        # The `{lang}` resolution: no wanted language, the fallbacks answer (zh first); a wanted
+        # language is tried first and falls through when its file is not on disk.
+        self.assertEqual(str(folder / 'docs' / 'en' / 'gone.md'),
+                         registry.resolve_guide_path(folder, 'docs/{lang}/gone.md'))
+        self.assertEqual(str(folder / 'docs' / 'en' / 'gone.md'),
+                         registry.resolve_guide_path(folder, 'docs/{lang}/gone.md', 'en'))
+        (folder / 'docs' / 'zh').mkdir(parents=True)
+        (folder / 'docs' / 'zh' / 'gone.md').write_text('# gone\n', encoding='utf-8')
+        self.assertEqual(str(folder / 'docs' / 'zh' / 'gone.md'),
+                         registry.resolve_guide_path(folder, 'docs/{lang}/gone.md'),
+                         'the fallback order answers when nothing is wanted')
+        self.assertEqual(str(folder / 'docs' / 'zh' / 'gone.md'),
+                         registry.resolve_guide_path(folder, 'docs/{lang}/gone.md', 'zh'))
+        self.assertEqual(str(folder / 'plugin.json'),
+                         registry.resolve_guide_path(folder, 'plugin.json'),
+                         'a path without the placeholder is one file, there or not')
 
 
 class TestASourceAPluginClaims(PluginBase):

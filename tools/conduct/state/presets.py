@@ -41,6 +41,13 @@ DEFAULT_STARTER_PRESET = 'general'
 #: (`sw config set starter_preset <name> --global`).
 STARTER_PRESET_KNOB = 'starter_preset'
 
+#: The migration hint for a project config that states no explicit `code` setting. Fixed sentence
+#: (the one wording every reader of that state hands over: the doctor's `config-code` cell and the
+#: tail notice `sw config describe` adds), and a hint, not a red: an old record reads fine (unknown
+#: keys are skipped) and the chain answers from the factory cells until the project states its own.
+MISSING_CODE_HINT = ('Project config has no explicit "code" setting; set "code" (on/off) or apply '
+                     'a starter preset to decouple from global defaults.')
+
 #: The two starter presets, verbatim: what `init` lands into a fresh project config, and what the
 #: standing compares the project's explicit fields against. Key order here is the order the fields
 #: land in.

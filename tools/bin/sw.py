@@ -493,14 +493,14 @@ def _state_presets():
     return _state_module('presets')
 
 
-#: The migration hints the two starter-preset cells carry, each fixed (the one wording every reader
-#: of that state hands over); both are hints, not reds -- an old record reads fine (unknown keys are
+#: The migration hint the cycle-kind cell carries, fixed (the one wording every reader of that
+#: state hands over); it is a hint, not a red -- an old record reads fine (unknown keys are
 #: skipped) and the chain answers from the factory cells until the project states its own, so the
-#: sentences say what moves the state forward, and a rewording here would fork the one wording.
+#: sentence says what moves the state forward, and a rewording here would fork the one wording.
+#: `MISSING_CODE_HINT` lives with the standing it reads (`conduct/state/presets.py`), so the
+#: describe word's tail notice and this cell cannot drift apart.
 LEGACY_CYCLE_KIND_HINT = ('Legacy cycle field "kind" detected; cycle.kind has been retired — '
                           'manage code-engineering plugins via the "code" knob.')
-MISSING_CODE_HINT = ('Project config has no explicit "code" setting; set "code" (on/off) or apply '
-                     'a starter preset to decouple from global defaults.')
 
 
 def _state_module(stem: str):
@@ -629,7 +629,7 @@ def cmd_doctor(fix: bool = False) -> int:
     try:
         standing = _state_presets().starter_preset_standing(str(root))
         if standing['missing_code'] and not standing['config_unreadable']:
-            print(f'  ✓ config-code: {MISSING_CODE_HINT}')
+            print(f'  ✓ config-code: {_state_presets().MISSING_CODE_HINT}')
     except Exception as e:                 # noqa: BLE001 -- a health check must answer, not die
         print(f'  ✗ the starter-preset standing could not be read: {e}')
         problems += 1

@@ -29,8 +29,8 @@ parser and nothing else; the machinery is here:
                          attachments (ignore line, driver, machine layer) along
     fork.py              the parallel-mode fork: `fork-worktree`, one worktree per node, and the
                          FORK record the close gates on
-    config.py            the settings command: list / get / set / unset over the knob chain, and the
-                         layer the value is written to
+    config.py            the settings command: list / get / set / unset / describe over the knob
+                         chain, and the layer the value is written to
     session.py           the `session` group: which conversation produced a node, and which ones ran
                          it -- read from `.superworker/meta/sessions/`, plus the one-shot import of the
                          ids an older record left behind
@@ -110,6 +110,7 @@ __all__ = [
     'LIVE_STATE', 'VALID_INSTRUCTION_STATES', 'valid_scopes', 'VALID_TARGETS', '_scope_rules',
     '_scope_from_flag', '_retired', '_is_live', '_cycle_of_node', '_position', '_fold',
     '_instruct_empty_lines', '_nothing_visible_lines', 'SCOPE_WORDS', '_render_constraints',
+    '_malformed_line',
     'cmd_instruction_add', 'cmd_instruction_list', 'cmd_instruction_resolve',
     'cmd_instruction_rm', 'cmd_instruction_revive',
 
@@ -124,9 +125,11 @@ __all__ = [
     'node_short_id', 'worktree_path', 'worktree_branch', 'fork_record_path',
     'cmd_fork_worktree', 'gate_close_on_fork',
 
-    # config: the settings command -- one resolved reading, and exactly one layer per write
+    # config: the settings command -- one resolved reading, exactly one layer per write, and the
+    # describe word's per-knob face with the guides that hold
     'CONFIG_NAME', 'resolve_config', 'config_sources', 'write_value',
     'cmd_config_list', 'cmd_config_get', 'cmd_config_set', 'cmd_config_unset',
+    'cmd_config_describe',
 
     # session: the node's own conversations -- the note under `.superworker/meta/sessions/`, and the import
     'cmd_session_show', 'cmd_session_list', 'cmd_session_import',

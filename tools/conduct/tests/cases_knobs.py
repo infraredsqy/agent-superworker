@@ -57,7 +57,8 @@ __all__ = ['TestKnobKinds', 'TestKnobTable', 'TestKnobChain', 'TestKnobTicketRea
 STATE_DIR = CONDUCT_DIR / 'state'
 #: The settings the core itself reads, stated here as the expectation and never asked of the tool.
 #: They come in groups, and the line between them is the LAYERS cell: the two **wide**
-#: settings (`max_agents` / `worktree_mode`) take the project and global layers; the **convergence**
+#: settings (`max_agents` / `worktree_mode` / `answer`) take the project and global layers; the
+#: **convergence**
 #: knobs (`node_review_rounds` / `on_review_limit`) take all four; the
 #: **machine** knob (`starter_preset`) takes the global layer only -- what a *new* workspace starts
 #: with is this machine's own choice, and no narrower layer has anything to say about it; the
@@ -67,7 +68,7 @@ STATE_DIR = CONDUCT_DIR / 'state'
 #: layer (`when_shelved` and the width go on to the machine, the width on to the factory 1, the
 #: shelved answer to the factory `stop`), so a line that states none inherits. `cases_config`
 #: pins the word face; `cases_node` / `cases_parallel_slots` pin the readers.
-SETTING_NAMES = {'max_agents', 'worktree_mode'}
+SETTING_NAMES = {'max_agents', 'worktree_mode', 'answer'}
 MACHINE_NAMES = {'starter_preset'}
 CONVERGENCE_NAMES = {'node_review_rounds', 'on_review_limit'}
 FOLDED_KNOB_NAMES = {'spawner'}

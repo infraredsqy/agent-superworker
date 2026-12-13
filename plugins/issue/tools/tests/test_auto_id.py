@@ -2,11 +2,13 @@
 batch and against the pool alike.
 
 An automatic id is "module + the first 40 characters of the title's slug", so in one scan several
-rows with the same title prefix compute one id -- each of them is a real entry. This case watches
-the yielding: a duplicate inside the batch yields (`-2`, `-3`, and the row is named in the output),
-and so does a duplicate of an id the pool already holds -- the pool's own ids sit in the same table
-the batch's do, so a generated id stays free across the whole pool and a re-run of one scan never
-comes back as a silent "already exists" skip.
+rows with the same title prefix compute one id -- each of them is a real entry. The slug keeps
+every Unicode letter or digit (a CJK title reads as words, not as `untitled`), and a title that
+washes clean away (punctuation only) stamps its severity and day in instead. This case watches the
+yielding: a duplicate inside the batch yields (`-2`, `-3`, and the row is named in the output), and
+so does a duplicate of an id the pool already holds -- the pool's own ids sit in the same table the
+batch's do, so a generated id stays free across the whole pool and a re-run of one scan never comes
+back as a silent "already exists" skip.
 
 How to run (either works):
 
@@ -24,12 +26,18 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from datetime import datetime, timezone
 
 TOOL = Path(__file__).resolve().parent.parent / 'issue_manager.py'
 STORAGE_PY = TOOL.parent / 'storage.py'
 #: 50 x's: once the slug is cut to 40 characters, every one of these titles shares one prefix.
 X = 'x' * 50
 SLUG = 'x' * 40
+
+
+def _today() -> str:
+    """The day the tool would stamp: the record shape's UTC spelling, its first ten characters."""
+    return datetime.now(timezone.utc).strftime('%Y%m%d')
 
 
 def load_storage():
@@ -51,9 +59,21 @@ class TestAutoIdFromATitle(unittest.TestCase):
         self.assertEqual('demo-untitled', self.auto_id({'module': 'demo', 'title': ''}))
 
     def test_a_title_with_no_ascii_word_characters_becomes_untitled(self):
-        # A title of pure punctuation carries no ASCII word character, so the slug comes out empty.
-        self.assertEqual('demo-untitled', self.auto_id({'module': 'demo', 'title': '!!!'}))
-        self.assertEqual('unknown-untitled', self.auto_id({'title': '!!!'}))
+        # A title of pure punctuation washes clean away even now, so the id stamps the severity
+        # and the batch's day in -- two such findings stay distinguishable instead of sharing one
+        # `untitled` name.
+        self.assertEqual('demo-untitled-P3-20261211',
+                         self.auto_id({'module': 'demo', 'title': '!!!'},
+                                      '2026-12-11T10:00:00.000000Z'))
+        self.assertEqual('unknown-untitled-P1-20261211',
+                         self.auto_id({'title': '!!!', 'severity': 'P1'}, '2026-12-11T10:00:00Z'))
+
+    def test_a_cjk_title_reads_as_words_not_untitled(self):
+        # The slug keeps every Unicode letter or digit: a CJK title is words, and two different
+        # CJK titles compute two different ids.
+        self.assertEqual('demo-高亮遮挡箭头', self.auto_id({'module': 'demo', 'title': '高亮遮挡箭头'}))
+        self.assertNotEqual(self.auto_id({'module': 'demo', 'title': '高亮遮挡箭头'}),
+                            self.auto_id({'module': 'demo', 'title': '展开箭头被遮挡'}))
 
     def test_a_long_title_stops_at_forty_characters(self):
         """Where duplicates come from: titles whose first 40 characters are equal compute one id."""
@@ -118,7 +138,7 @@ class TestOneBatchOfAutoIds(BatchCase):
                                          {'module': 'demo', 'title': '!!!'}])
 
         self.assertEqual(code, 0, err or out)
-        self.assertEqual(['demo-untitled', 'demo-untitled-2'], self.ids())
+        self.assertEqual(['demo-untitled', f'demo-untitled-P3-{_today()}'], self.ids())
 
     def test_an_id_already_in_the_pool_yields_like_any_duplicate(self):
         """The pool's own ids sit in the same table the batch's do: an automatic id that computes

@@ -168,6 +168,8 @@ _ROUTES = {
                                                 a.cycle, a.node),
     ('config', 'unset'): lambda a: cmd_config_unset(a.key, _target_layer(a), a.project,
                                                     a.cycle, a.node),
+    ('config', 'describe'): lambda a: cmd_config_describe(a.key, a.project, a.cycle, a.node,
+                                                          a.global_, a.all),
 
     ('session', 'show'): lambda a: cmd_session_show(a.node, a.project, a.json),
     ('session', 'list'): lambda a: cmd_session_list(a.project, a.json),
@@ -425,7 +427,8 @@ def main(argv=None) -> None:
                     'own on top -- and a plugin\'s knob takes all four by default. The two file '
                     'layers are `~/.superworker/config.json` (global: travels with the person and '
                     'the machine, never generated for you) and `<project>/.superworker/'
-                    'config.json` (travels with the project; `init` puts an empty `{}` there); the '
+                    'config.json` (travels with the project; `init` lands the starter preset\'s '
+                    'fields there); the '
                     'two narrow ones ride on the cycle record and on one node\'s own '
                     '`config.json`. `set` stores a value and `unset` drops that one layer\'s entry '
                     '-- a switch is turned off by setting `off`, while dropping its entry is '
@@ -483,6 +486,38 @@ def main(argv=None) -> None:
     unset_layer.add_argument('--node', default=None,
                              help='Drop it from this node\'s layer instead (a node id)')
     p_cfg_unset.add_argument('--project', default=None, help='Project root (default: current directory)')
+
+    p_cfg_desc = cfg_sub.add_parser(
+        'describe',
+        help='One scope\'s knobs in force (type, default, layers, value and source), plus the '
+             'guides that hold',
+        description='One scope\'s knobs in force, and the guides that hold here. With no keys: '
+                    'every knob active in the named scope -- its kind and legal values, default, '
+                    'accepted layers, the value in force with the layer it came from, and its '
+                    'one-line summary. Dormant knobs stay out of it (a plugin whose `requires` '
+                    'parent is off, so `code = off` silences the kit that hangs below it; '
+                    '`on_review_limit` under `node_review_rounds = 0`), while the top switch '
+                    'itself (`code`, `node_review_rounds`, `worktree_mode`) stays listed whatever '
+                    'it reads. Naming keys answers exactly those; an unknown key is refused, and a '
+                    'named key dormant here prints marked `(inactive: ...)`. `--all` lists every '
+                    'known knob. The `guides:` block at the end names the absolute paths of the '
+                    'guides in force with their summaries; none in force, no block.',
+        formatter_class=argparse.RawDescriptionHelpFormatter)
+    p_cfg_desc.add_argument('key', nargs='*', metavar='KEY', choices=knob_choices,
+                            help='The knob(s) to describe; unknown names are refused')
+    p_cfg_desc.add_argument('--project', default=None, help='Project root (default: current directory)')
+    desc_layers = p_cfg_desc.add_mutually_exclusive_group()
+    desc_layers.add_argument('--cycle', default=None,
+                             help='Read this line\'s layer too (a cycle id): what that line sees, '
+                                  'its own policies included')
+    desc_layers.add_argument('--node', default=None,
+                             help='Read this node\'s layer too (a node id): what that node\'s run '
+                                  'sees')
+    desc_layers.add_argument('--global', dest='global_', action='store_true',
+                             help='Read the machine layer alone (~/.superworker/config.json): the '
+                                  'person\'s own default, before any project states anything')
+    p_cfg_desc.add_argument('--all', action='store_true',
+                            help='List every known knob, the dormant ones marked (inactive: ...)')
 
     p_sess = sub.add_parser(
         'session',

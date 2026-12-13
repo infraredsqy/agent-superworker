@@ -1,66 +1,64 @@
-# Compression Criteria
+# Optimization and Compression Criteria
 
-> For scan subagents to read alongside [`./garbage-patterns.md`](./garbage-patterns.md). This criterion looks at one thing only: **how much a test adds to the fast lane's measured duration**. Whether a test verifies real behavior belongs to `garbage-patterns.md`.
+> Used by scan subagents alongside [`./garbage-patterns.md`](./garbage-patterns.md). This document answers one question: **how to pull the measured wall-clock runtime of the default single-round verification command back under the threshold**.
 
-## What counts as slowing the fast lane
+## Identifying round-trip bottlenecks
 
-A test slows the fast lane if any of the following holds:
+A test or file slows the default round-trip verification if any of the following hold:
 
-1. **In the fast lane and expensive**: spawns real subprocesses, accesses external resources, waits on wall-clock time, loads models, binds ports, or performs network I/O.
-2. **In the fast lane and matches the project's slow-lane criteria** (e.g., real service subprocesses, wall-clock waits, slow model injection, or exceeding a per-test duration threshold).
-3. **No fast/slow split exists yet**, and the test noticeably dominates total suite duration.
+1. **High per-case system overhead in the default lane**: repeatedly spawning child processes, starting/stopping local servers or databases per test, waiting on fixed wall-clock `sleep` calls, loading heavy models, or making real network calls.
+2. **Artificial serialization**: independent tests running serially without runner parallelism, or expensive setup repeated in `beforeEach` instead of shared once per suite.
+3. **Matches project slow-lane criteria** or accounts for a disproportionate share of default verification runtime.
 
-Follow **the project's own criteria**. If the project sets a threshold (e.g., "fast lane ≤10s"), evaluate against it; otherwise report facts (per-test duration and share of suite runtime).
+## Optimization first (zero coverage loss)
 
-## Splitting rules
+Before splitting or moving any valid test, **prioritize these runtime optimizations**:
 
-A single test often mixes two kinds of assertions:
+1. **Enable or tune runner parallelism**: check test runner configuration (Vitest, Jest, pytest-xdist, CTest `-j`, etc.) and enable file- or worker-level parallelism wherever tests are isolated.
+2. **Hoist heavy fixtures**: move read-only or safely resettable setup (schema creation, read-only config loading, shared local/mock servers) from `beforeEach` to `beforeAll` or suite-level fixtures.
+3. **Replace blind `sleep` calls**: replace fixed `setTimeout` / `sleep` delays with event listeners, bounded condition/readiness polling, or injected fake timers.
+4. **Consolidate redundant subprocess spawns**: share a single process invocation across assertions checking the same CLI output or build artifact.
 
-- **Pure-logic / pure-structure assertions**: millisecond-level, no subprocesses, clocks, or models → **extract into the fast lane**.
-- **Environment-dependent parts**: keep in the slow lane.
+> If **Tier 1 (Deletion) + Tier 2 (Optimization)** already bring the default single-round verification below `test_seconds_limit`, **stop there—do not create or alter fast/slow lanes**.
 
-Extracted fast-lane tests must be **self-contained**: no reliance on slow-lane state or shared fixture side effects, runnable standalone in the fast lane.
+## Last resort: split or demote (gated by `test_audit_split`)
 
-> **Splitting beats moving whole tests**: splitting preserves fast feedback while cutting runtime. Always check whether a test can be split before moving it whole.
+Only when `test_audit_split = on` and the default round-trip still exceeds `test_seconds_limit` after deletion and optimization:
 
-## Moving a test out of the fast lane
-
-Match the project's convention:
-
-- **Markers** (e.g., `slow` tag): tag the slow test or file so the fast-lane command excludes it automatically.
-- **Separate entry points** (e.g., separate commands or directories such as `tests/` and `bench/`): move the test to the slow entry and update build/collection lists in step.
-
-**If the project has no fast/slow split, create one**: separate the irreducible heavy tests (real subprocesses, wall-clock waits, model loading, port binding) into a slow lane via a marker or dedicated entry, update build/collection lists, run both lanes once, and report measured timings.
+- **Prefer splitting over moving whole cases**: heavy tests often mix millisecond pure-logic assertions with real-environment/wait assertions. Extract self-contained pure-logic assertions (with zero dependency on slow-lane side effects) into the default fast lane and keep the heavy portion in the slow lane.
+- **Lane demotion**: use the project's existing mechanism (`slow` tags, separate slow-lane script/directory) to move irreducible heavy tests out of the default round-trip command, updating both lane manifests. If no split exists and `test_audit_split = on`, establish a minimal fast/slow split and measure both.
+- **When `test_audit_split = off`**: creating or modifying fast/slow lanes is forbidden; `compression.action` must not be `move` or `split` (use `optimize` or `none` only).
 
 ## Prohibitions
 
-- **Never trade deletion for speed**: slow tests that verify real behavior must be moved or split—deleting them drops coverage.
-- **Never pull slow assertions into the fast lane**: only millisecond-level pure-logic assertions belong in the fast lane.
+- **Never trade valid business coverage for time**: never delete valuable tests to reduce runtime.
+- **Never skip optimization and jump to moving**: if parallelism, fixture hoisting, or removing fixed sleeps can fix the runtime, do not hide the slowness in a slow lane.
+- **Never move slow assertions into the fast lane**: only millisecond, self-contained assertions belong in the fast lane.
 
-## Merged return format
+## Unified return schema
 
-Combined with `garbage-patterns.md` into one JSON object, with both `quality` and `compression` per finding:
+Merged with `garbage-patterns.md` into one JSON payload per finding:
 
 ```json
 {
-  "file": "tests/test_example.mjs",
+  "file": "tests/test_example.ts",
   "findings": [
     {
-      "test_name": "listens on 127.0.0.1 only",
-      "quality": { "type": "hardcoded-count", "line_start": 15, "line_end": 22, "judgment": "partial" },
+      "test_name": "validates port parsing and starts local server",
+      "quality": { "class": "none", "type": "none", "line_start": 15, "line_end": 42, "judgment": "none" },
       "compression": {
-        "slows_fast_lane": true,
-        "reason": "spawns real service subprocess + waits on wall-clock time",
+        "slows_round_trip": true,
+        "reason": "beforeEach cold-starts child process and sleeps 800ms",
+        "optimizations": ["Hoist read-only server startup from beforeEach to beforeAll", "Replace fixed sleep with port-readiness poll"],
         "splittable": [
-          { "what": "pure-logic assertions for port parser", "lines": "31-38" }
+          { "what": "Pure-logic port parsing assertions", "lines": "18-25" }
         ],
-        "action": "split"
+        "action": "optimize"
       }
     }
   ]
 }
 ```
 
-- `quality.judgment`: `entire` (whole block is garbage) / `partial` (mixed; remove garbage lines only) / `none` (verifies real behavior)
-- `compression.action`: `move` (move out of fast lane) / `split` (splittable; list fast assertions in `splittable`) / `none`
-- **The conductor decides deletion via the action table**: deletion applies only when `quality.judgment` is `entire` or `partial` **and** the coverage gate passes. Scan subagents report facts only—never write "suggest deleting".
+- `compression.action`: `optimize` (preferred) / `split` (when `split=on`) / `move` (when `split=on` and unsplittable) / `none`
+- **The conductor decides final actions** using the three-tier priority and policy knobs; scan subagents report facts and optimization options only.

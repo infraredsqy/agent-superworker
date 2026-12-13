@@ -23,7 +23,8 @@ from cases_base import Base, NODE, NODE2, pipeline  # noqa: E402
 from harness import run_dag, run_state_manage  # noqa: E402
 
 __all__ = ['TestInstructionScope', 'TestInstructionTargets', 'TestInstructionAuthority',
-           'TestInstructionClaimGate', 'TestInstructionRemoval', 'TestInstructionRevival']
+           'TestInstructionClaimGate', 'TestInstructionRemoval', 'TestInstructionRevival',
+           'TestInstructionMalformedRows']
 
 
 class TestInstructionScope(Base):
@@ -619,3 +620,39 @@ class TestInstructionRevival(Base):
         self.assertEqual(sb.instruct_list(), [])
         self.assertNotIn('a global constraint',
                          (sb.root / '.superworker' / 'instructions.json').read_text(encoding='utf-8'))
+
+
+class TestInstructionMalformedRows(Base):
+    """A row that is not an entry at all (a `null`, or not an object): every read skips it the way
+    `locate` does -- no view dereferences it -- and the account views say out loud, in one tail
+    line, that it sits there. An id it cannot carry never existed on this account.
+    """
+
+    def forge_malformed_rows(self, sb):
+        """Two rows a hand-edited account can carry, written straight to the file: fixture data,
+        never a pipeline step."""
+        account = sb.read_instructions()
+        account['instructions'].extend([None, 'a plain string row'])
+        (sb.root / '.superworker' / 'instructions.json').write_text(
+            json.dumps(account, ensure_ascii=False, indent=2), encoding='utf-8')
+
+    def test_a_row_that_is_not_an_entry_is_skipped_and_counted(self):
+        sb = self.make()
+        sb.instruct('a global constraint')
+        self.forge_malformed_rows(sb)
+
+        account = run_state_manage(sb.root, 'instruction', 'list', '--all')
+        self.assertEqual(0, account.returncode, account.stderr)
+        self.assertIn('i-0001', account.stdout, 'the well-formed rows answer as they always did')
+        self.assertIn('(2 rows on this account are not an entry at all -- a null or a non-object, '
+                      'skipped by every read. No verb reaches it; clean the record by hand.)',
+                      account.stdout)
+        self.assertEqual(['a global constraint'],
+                         [i['text'] for i in sb.instruct_visible_cli(node=NODE)],
+                         'the reader\'s view weighs entries, not shapes')
+
+        resolve = run_state_manage(sb.root, 'instruction', 'resolve', 'a plain string row',
+                                   '--state', 'withdrawn', check=False)
+        self.assertNotEqual(0, resolve.returncode)
+        self.assertIn('no instruction', resolve.stderr,
+                      'an id a malformed row cannot carry never existed on this account')

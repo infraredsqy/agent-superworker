@@ -1,57 +1,58 @@
-# sw-test-audit Anti-patterns
+# sw-test-audit Anti-Patterns
 
-Check before starting. The full rules live in [`./SKILL.md`](./SKILL.md), [`./garbage-patterns.md`](./garbage-patterns.md), and [`./compression-criteria.md`](./compression-criteria.md); this page lists symptoms and correction signals only.
+Review before starting. Full rules live in [`./SKILL.md`](./SKILL.md), [`./garbage-patterns.md`](./garbage-patterns.md), and [`./compression-criteria.md`](./compression-criteria.md); this page lists symptoms and correction signals only.
 
-## `test-audit-conductor-reads-code` — Conductor reads test source directly
+## `test-audit-conductor-reads-code` · Conductor reads test source directly
 
-**Symptom**: The conductor opens and reads test source files directly.
+**Symptom**: the conductor opens test source files directly with `read_file`.
+**Correction signal**: the conductor already read source code that a subagent was supposed to scan.
 
-**Correction signal**: The conductor has already read the raw source that the subagent is reporting on.
+## `test-audit-only-shuffles-lanes` · Shuffling lanes without deleting garbage or optimizing
 
-## `test-audit-ships-without-verifying` — Closing without verification
+**Symptom**: scan finds Class A hard garbage or obvious serialization / `beforeEach` cold starts / fixed sleeps, yet the pass only moves tests to a slow lane.
+**Correction signal**: the report is full of `move` actions with no `optimize` or Class A deletions.
 
-**Symptom**: Finishing without compiling or running the remaining tests after edits.
+## `test-audit-keeps-garbage-for-coverage` · Preserving Class A garbage under a coverage excuse
 
-**Correction signal**: The final report lacks compile and test readings.
+**Symptom**: refusing to delete `constant-or-enum-bound`, `trivial-init`, or `field-roundtrip` because "no other test checks that constant or default".
+**Correction signal**: a Class A item was kept by invoking a coverage gate.
 
-## `test-audit-deletes-a-whole-mixed-case` — Deleting a whole mixed test case
+## `test-audit-splits-when-disabled` · Splitting lanes when `test_audit_split = off` or unnecessary
 
-**Symptom**: Deleting an entire `TEST_CASE` when only some of its assertions are garbage.
+**Symptom**: creating slow-lane tags or scripts even though `test_audit_split = off`, or after Tiers 1–2 already brought runtime under the limit.
+**Correction signal**: lane-splitting configuration introduced when forbidden or already below threshold.
 
-**Correction signal**: Deletion is applied at the whole-case level while valid business assertions remain inside it.
+## `test-audit-trades-coverage-for-time` · Deleting valid business tests for speed
 
-## `test-audit-empties-a-file-without-the-build` — Emptying a file without updating the build system
+**Symptom**: deleting slow tests that verify real business invariants (`quality.class = none`, or deleting Class B under `conservative`).
+**Correction signal**: a deleted item had `quality.class = none`, or a Class B item was deleted under `conservative`.
 
-**Symptom**: Leaving an emptied test file on disk while the build system still compiles it.
+## `test-audit-ships-without-verifying` · Closing without measured verification
 
-**Correction signal**: The file is empty, yet `CMakeLists.txt` / `Cargo.toml` / `package.json` still references it.
+**Symptom**: finishing edits without building, running remaining tests, or measuring actual wall-clock seconds.
+**Correction signal**: the wrap-up report lacks build status or measured default round-trip seconds.
 
-## `test-audit-splits-for-the-count` — Splitting subagents unnecessarily
+## `test-audit-deletes-a-whole-mixed-case` · Deleting an entire mixed test case
 
-**Symptom**: Mechanically spawning four or five scan subagents by module when there are few test files.
+**Symptom**: deleting an entire test case when only some of its assertions are garbage.
+**Correction signal**: a whole case was deleted despite containing assertions on real business invariants.
 
-**Correction signal**: One subagent could easily cover the entire list, yet it was split into several.
+## `test-audit-empties-a-file-without-the-build` · Emptying a file without updating the build
 
-## `test-audit-trades-coverage-for-time` — Trading coverage for speed
+**Symptom**: leaving an emptied test file referenced in `CMakeLists.txt`, `Cargo.toml`, `package.json`, or test manifests.
+**Correction signal**: an empty test file remains registered in the build or test runner.
 
-**Symptom**: Deleting slow tests that verify real business logic just to reduce fast-lane duration.
+## `test-audit-moves-one-lane-only` · Moving out of the fast lane without updating the slow lane
 
-**Correction signal**: Entries marked for deletion match only the compression criterion, with quality empty or `none`.
+**Symptom**: removing a test from the fast lane under `split = on` without wiring it into the slow-lane command/manifest or running it.
+**Correction signal**: moved tests disappear from both lanes or lack post-move slow-lane verification.
 
-## `test-audit-moves-one-lane-only` — Updating only the fast lane without the slow lane
+## `test-audit-scanner-decides` · Scan subagent issues deletion verdicts
 
-**Symptom**: Moving tests out of the fast lane without updating the slow-lane command, marker, or collection list—or without running verification afterward.
+**Symptom**: scan output says "recommend deleting" instead of reporting pattern/compression facts.
+**Correction signal**: structured scan JSON contains final action verdicts instead of objective findings.
 
-**Correction signal**: Moved tests disappear from both lanes, or the report lacks post-move measured readings.
+## `test-audit-asks-the-human` · Pushing decisions back to the user
 
-## `test-audit-scanner-decides` — Scan subagent outputs "suggest deleting"
-
-**Symptom**: A scan subagent writes "suggest deleting" or "safe to delete" in its output.
-
-**Correction signal**: Structured output contains action verdicts instead of raw hit facts for both criteria.
-
-## `test-audit-asks-the-human` — Pushing decisions back to the user
-
-**Symptom**: The report asks "please check which ones to delete" or "waiting for your confirmation before editing".
-
-**Correction signal**: A report meant to run end-to-end ends with confirmation questions.
+**Symptom**: pausing or writing "please confirm which tests to delete" in the report.
+**Correction signal**: an autonomous audit report contains confirmation prompts.

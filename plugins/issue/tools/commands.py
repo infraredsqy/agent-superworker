@@ -50,6 +50,10 @@ _read = _storage._read
 _write = _storage._write
 RecordUnreadable = _storage.RecordUnreadable
 
+#: The default for a cell a hand-written record may leave out; one table, so a count, a filter and
+#: a printed row cannot disagree.
+CELL_FALLBACK = {'severity': '?', 'status': '?', 'module': 'unknown', 'source': 'scan'}
+
 # ═══════════════════════════════════════════════════════════════════════════════
 #  Commands
 # ═══════════════════════════════════════════════════════════════════════════════
@@ -79,6 +83,34 @@ def _gate(source, name, default):
         return source.get(name, default)
     value = getattr(source, name, None)
     return default if value is None else value
+
+
+def _cell_of(issue: dict, field: str):
+    """One cell as every read of this pool sees it: the value, or the vocabulary's default -- a
+    `null` cell reads as the default too."""
+    return issue.get(field) if issue.get(field) is not None else CELL_FALLBACK[field]
+
+
+def _decision_of(issue: dict) -> str:
+    return issue.get('decision') or 'unknown'
+
+
+def _filter_issues(issues: list, options) -> list:
+    """The filter set `list` and `search` share: each filter applies only when the caller spelled
+    it, and every cell is read through `_cell_of` -- the same reading a count and a printed row
+    take."""
+    out = issues
+    if options.status:
+        out = [i for i in out if _cell_of(i, 'status') == options.status]
+    if options.severity:
+        out = [i for i in out if _cell_of(i, 'severity') == options.severity]
+    if getattr(options, 'decision', None):
+        out = [i for i in out if _decision_of(i) == options.decision]
+    if options.source:
+        out = [i for i in out if _cell_of(i, 'source') == options.source]
+    if getattr(options, 'module', None):
+        out = [i for i in out if options.module in str(_cell_of(i, 'module'))]
+    return out
 
 
 def build_issue_record(source, uid: str, now: str, where: str = '') -> dict:
@@ -241,7 +273,7 @@ def cmd_add_from_file(args):
         uid = item.get('id')
         if not uid:
             if args.auto_id:
-                base = _auto_id(item)
+                base = _auto_id(item, now)
                 uid = _free_id(base, named)
                 if uid != base:
                     print(f'Auto-id disambiguated: {row} "{base}" -> "{uid}"')
@@ -295,18 +327,11 @@ def cmd_list(args):
     data = _read()
     issues = list(data['issues'].values())
 
-    if args.status:
-        issues = [i for i in issues if i['status'] == args.status]
-    elif not args.all:
-        issues = [i for i in issues if i.get('status') in OWED]
-    if args.severity:
-        issues = [i for i in issues if i['severity'] == args.severity]
-    if args.module:
-        issues = [i for i in issues if args.module in i.get('module', '')]
-    if args.decision:
-        issues = [i for i in issues if i.get('decision', 'unknown') == args.decision]
-    if args.source:
-        issues = [i for i in issues if i.get('source', 'scan') == args.source]
+    # The debt view first (`--status` names its own view of the account and needs no `--all`), then
+    # the shared filter set: one reading of a cell for every reader of it.
+    if not args.status and not args.all:
+        issues = [i for i in issues if _cell_of(i, 'status') in OWED]
+    issues = _filter_issues(issues, args)
 
     sev_order = {s: i for i, s in enumerate(sorted(VALID_SEVERITIES))}
     # Stable sort: newest first, then by severity
@@ -671,12 +696,7 @@ def cmd_search(args):
     data = _read()
     issues = list(data['issues'].values())
 
-    if args.status:
-        issues = [i for i in issues if i['status'] == args.status]
-    if args.severity:
-        issues = [i for i in issues if i['severity'] == args.severity]
-    if args.source:
-        issues = [i for i in issues if i.get('source', 'scan') == args.source]
+    issues = _filter_issues(issues, args)
 
     try:
         pattern = re.compile(args.query, re.IGNORECASE)
@@ -762,7 +782,9 @@ def cmd_search(args):
 def cmd_export_plan(args):
     """Generate a subagent-executable plan for given issue IDs."""
     data = _read()
-    ids = args.ids or []
+    # The same reading of one line's ids every other multi-id verb takes: a repeat names one record
+    # once, so `export_plan a a` lays the plan out once.
+    ids = list(dict.fromkeys(args.ids or []))
     if not ids:
         print('Error: specify issue IDs to export', file=sys.stderr)
         sys.exit(1)

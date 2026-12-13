@@ -109,12 +109,24 @@ def _now() -> str:
     return _loader().load_shared('clock').now()
 
 
-def _auto_id(item: dict) -> str:
-    """Generate a kebab-case ID from module and title."""
+def _auto_id(item: dict, moment: str = '') -> str:
+    """Build a kebab-case id out of the module and the title (`--auto-id`).
+
+    The slug keeps every Unicode letter or digit -- a CJK title reads as words instead of washing
+    away into `untitled` -- and when a title still washes clean away (punctuation only) the id
+    stamps its severity and day in, so two such findings stay distinguishable rather than sharing
+    one `untitled` name.
+    """
     mod = (item.get('module', 'unknown') or 'unknown').replace('/', '-')
     title = (item.get('title', 'untitled') or 'untitled').lower()
-    slug = re.sub(r'[^a-z0-9]+', '-', title).strip('-')[:40]
-    return f'{mod}-{slug}' if slug else f'{mod}-untitled'
+    slug = re.sub(r'[\W_]+', '-', title, flags=re.UNICODE).strip('-')[:40]
+    if slug:
+        return f'{mod}-{slug}'
+    # The batch's moment is the record shape's UTC spelling (`YYYY-MM-DDT...`): its first ten
+    # characters are the day, no clock arithmetic of a second kind.
+    day = str(moment)[:10].replace('-', '')
+    severity = item.get('severity', 'P3')
+    return f'{mod}-untitled-{"P3" if severity is None else severity}-{day}'
 
 
 def _read() -> dict:

@@ -21,8 +21,8 @@ engine's (`ctx.declaration(__file__)` -- the folder asks with its own implementa
 engine answers the parsed `plugin.json`, once per process), so this folder keeps no reader of its
 own and the shape test below only reads the tables it takes out of that declaration. The core merges
 names, looks for collisions, and turns an offer into a node in `insertion.py`. Whether this plugin
-is asked at all is the host's two gates (`enable_knob`, and the declaration's `applies_to` against
-the line's `kind`) -- no judgement of that lives here.
+is asked at all is the host's two gates (its own `enable_knob`, and the declaration's `requires`
+against the installed parents) -- no judgement of that lives here.
 
 `offer(ctx)` is the whole of its contract with the core: it answers the insertion this plugin wants
 now (a title, the dedupe identity, a text builder and the sentence saying why), or `None` -- the
@@ -131,9 +131,9 @@ def offer(ctx):
     `None` covers every way the plugin stays shut: no number for the metric, no line on this line, a
     number under its line, and this metric's node still open on the graph -- one identity has one
     live node at a time (the dedupe reads the `inserted_by` cell the landed node carries). Whether
-    this plugin is asked at all is not one of them: the host's two gates (`enable_knob`, and the
-    declaration's `applies_to` against the line's `kind`) are answered before this door is knocked
-    on.
+    this plugin is asked at all is not one of them: the host's two gates (its own `enable_knob`, and
+    the declaration's `requires` against the installed parents) are answered before this door is
+    knocked on.
     """
     decl = ctx.declaration(__file__)
     if not decl:

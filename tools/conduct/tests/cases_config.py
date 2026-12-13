@@ -15,7 +15,7 @@ What is worth a case here, because each fails silently otherwise:
   * which layers a knob takes is its own business: a core setting takes the project and global layers
     only, while a declared knob takes all four unless its own `layers` cell names a narrower set -- a
     write anywhere else is refused, naming the layers it does take
-  * the line's own knobs are two grades: a folded knob (`when_shelved` / `spawner` / `kind`) takes
+  * the line's own knobs are two grades: a folded knob (`when_shelved` / `spawner`) takes
     the cycle layer only -- `set` / `unset` name the line with `--cycle <id>` and land on the line
     record's `policies` cell, a wide write of one is refused, a wide `list` leaves it out, and a
     wide `get` refuses naming the flag that is missing -- while `parallel` and `model` take the
@@ -76,7 +76,8 @@ def _install_plugin(plugins: Path) -> None:
 
     A plugin is a folder: a declaration (data) and an implementation (code). Nothing here runs the
     implementation -- what is wanted is only that its knobs exist, one `number` and one `switch`, so
-    the four kinds this file pins are all reachable through the same merged table.
+    the word kind this file pins travels with them, and all four kinds are reachable through the
+    same merged table.
     """
     folder = plugins / 'sandbox'
     folder.mkdir(parents=True)
@@ -88,6 +89,7 @@ def _install_plugin(plugins: Path) -> None:
         'knobs': {
             'sandbox_on': {'kind': 'switch', 'default': 'on'},
             'sandbox_number': {'kind': 'number'},
+            'test_tier': {'kind': 'word', 'values': ['full', 'minimal'], 'default': 'full'},
         },
     }), encoding='utf-8')
 
@@ -251,7 +253,7 @@ class TestConfig(unittest.TestCase):
         self.assertEqual({'when_shelved': 'continue', 'spawner': 'dsh'}, policies)
 
         for key, value in (('when_shelved', 'maybe'), ('stop_after_nodes', '3'),
-                           ('spawner', 'claude'), ('parallel', '1.5'), ('kind', 'prose')):
+                           ('spawner', 'claude'), ('parallel', '1.5')):
             with self.subTest(key=key, value=value):
                 refused = self.set_(key, value, '--cycle', 'c1')
                 self.assertNotEqual(0, refused.returncode, f'{key}={value} must be refused')
@@ -280,29 +282,6 @@ class TestConfig(unittest.TestCase):
         self.assertEqual(('prov/project', 'project .superworker/config.json'),
                          self.effective('--cycle', 'c1')['model'],
                          'unset steps back to the fall-through, it does not pin anything')
-
-    def test_kind_lands_on_its_own_cell(self):
-        """`kind` is a cycle-layer knob whose value is NOT a policy: it rides on the record's `kind`
-        cell, and the default `code` is the absent key -- setting `code` clears, it does not write
-        the default down."""
-        self.assertEqual(0, self.state('cycle', 'create', 'c1').returncode)
-        record = self.read_state()['cycles'][0]
-        self.assertNotIn('kind', record,
-                         'a code line -- the default -- writes no kind key at all')
-        self.assertEqual(('code', 'factory default'), self.effective('--cycle', 'c1')['kind'])
-
-        self.assertEqual(0, self.set_('kind', 'art', '--cycle', 'c1').returncode)
-        record = self.read_state()['cycles'][0]
-        self.assertEqual('art', record.get('kind'),
-                         'the value lands on its own cell, never inside `policies`')
-        self.assertNotIn('kind', record.get('policies') or {})
-        self.assertEqual(('art', 'cycle c1'), self.effective('--cycle', 'c1')['kind'])
-
-        self.assertEqual(0, self.set_('kind', 'code', '--cycle', 'c1').returncode)
-        record = self.read_state()['cycles'][0]
-        self.assertNotIn('kind', record,
-                         'the default is the absent key: setting it clears the cell')
-        self.assertEqual(('code', 'factory default'), self.effective('--cycle', 'c1')['kind'])
 
     def test_a_setting_takes_the_two_wide_layers_only(self):
         """`--node` and `--cycle` are refused for a core setting, naming the layers it does take: a
@@ -561,13 +540,13 @@ class TestConfig(unittest.TestCase):
         self.assertIn('sandbox_number', page.stdout,
                       'the declared knob is on the page, off the same merged table the write '
                       'side judges with')
-        self.assertIn('{kind,max_agents', page.stdout,
+        self.assertIn('{max_agents,', page.stdout,
                       'the metavar is the table\'s candidates, not a bare word')
 
         refused = self.set_('nope', '1')
         self.assertNotEqual(0, refused.returncode)
         self.assertIn("argument key: invalid choice: 'nope'", refused.stderr)
-        self.assertIn("choose from 'kind', 'max_agents'", refused.stderr,
+        self.assertIn("choose from 'max_agents', 'model'", refused.stderr,
                       'the candidates are the table\'s, in its own sorted order')
 
     def test_a_refusal_names_the_words_the_key_takes(self):

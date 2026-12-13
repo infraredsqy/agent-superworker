@@ -14,12 +14,12 @@ Landing and launching are two distinct steps: **landing writes records without o
   The ready nodes among `--nodes` become the opening cells, pinned in ranking order up to the line's width (`--parallel` reads the chain when left out). The call also writes the default-line pointer, so later calls without `--cycle` land on this line.
 - **Open a new cycle (no pinning yet, the two-step)**:
   ```pwsh
-  sw cycle create <slug> --title "<user's exact words>" --kind <code|art|doc|none>
+  sw cycle create <slug> --title "<user's exact words>"
   sw cycle add <slug> <node…>
   ```
   Then Step 4's `sw hold` pins the named node.
 
-`--nodes` is required on `cycle start`: it is the line's first subgraph, and only nodes in that set are ever scheduled (`--kind` defaults to `code`; `none` is pure execution—type-scoped plugins are never asked on such a line). A start that cannot pin one ready node refuses and no line stands; a delivered node refuses every door. The `Node:` lines in `sw cycle current` and `STARTED:` from `sw cycle start` record which nodes the cycle holds; sessions do not open until Step 4.
+`--nodes` is required on `cycle start`: it is the line's first subgraph, and only nodes in that set are ever scheduled. A start that cannot pin one ready node refuses and no line stands; a delivered node refuses every door. The `Node:` lines in `sw cycle current` and `STARTED:` from `sw cycle start` record which nodes the cycle holds; sessions do not open until Step 4.
 
 ## 2. Commit
 

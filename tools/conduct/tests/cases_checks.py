@@ -165,7 +165,8 @@ class TestTheValidator(Base):
         validator names the half that is missing rather than taking it for "no timing at all". This is
         the reading of a declaration that brings `sw` a word of its own: it is asked at no moment of the
         pipeline, so stating neither half is legal, and stating one half alone is what this names. A
-        declaration that brings no word keeps occupying the cell it was written for (the case below).
+        declaration that brings neither half at all -- only knobs, or only commands -- occupies no
+        cell either (the case below).
         """
         word = {'probe-cmd': {'summary': 'the fixture line'}}
         missing_action = self.one(action=None, commands=word)
@@ -174,24 +175,15 @@ class TestTheValidator(Base):
         self.assertIn('timing and action travel together', '\n'.join(missing_action))
         self.assertIn('timing and action travel together', '\n'.join(missing_timing))
 
-    def test_a_declaration_that_brings_no_word_still_occupies_a_cell(self):
-        """Only a declaration that brings `sw` a word of its own is spared the cell.
-
-        With no word to bring it is asked at a moment of the pipeline, so stating neither half is the
-        two problems it always was: the three shapes a declaration can have without a word -- knobs
-        only, a name and nothing else, a metric -- are each named, and what is named is the half that
-        is absent.
+    def test_a_kit_declaration_with_no_timing_at_all_is_legal(self):
+        """A declaration that states neither half has no timing at all -- only knobs, or only
+        commands: a kit plugin's shape. It is asked at no moment of the pipeline, so there is no
+        cell to serve, and the validator has nothing to say about it (a half-stated pair is still
+        the problem -- the case above).
         """
-        for problems in (
-            self.one(name='knob-only', timing=None, action=None, readings={}, metrics={}),
-            self.one(name='name-only', timing=None, action=None, knobs={}, readings={}, metrics={}),
-            self.one(name='metric-only', timing=None, action=None, knobs={}, readings={},
-                     metrics={'probe_minutes': {'line': 'probe_limit',
-                                                'method': None, 'order': 0}}),
-        ):
-            text = '\n'.join(problems)
-            self.assertIn("timing None is not one of ['close', 'cycle_drain', 'dispatch']", text)
-            self.assertIn("action None is not one of ['insert', 'block']", text)
+        problems = self.one(name='kit', timing=None, action=None, readings={}, metrics={})
+
+        self.assertEqual([], problems)
 
     # ── (a3) the command face: a word, a line, whether it travels ───────────
     def test_a_command_only_plugin_occupies_no_cell_and_is_legal(self):

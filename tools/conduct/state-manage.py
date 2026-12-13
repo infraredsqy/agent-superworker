@@ -141,8 +141,8 @@ _ROUTES = {
     ('advance', None): cmd_advance,
     ('dispatch', None): cmd_dispatch,
 
-    ('cycle', 'create'): lambda a: cmd_cycle_create(a.id, a.title, a.kind),
-    ('cycle', 'start'): lambda a: cmd_cycle_start(a.id, a.title, a.nodes, a.kind, a.parallel),
+    ('cycle', 'create'): lambda a: cmd_cycle_create(a.id, a.title),
+    ('cycle', 'start'): lambda a: cmd_cycle_start(a.id, a.title, a.nodes, a.parallel),
     ('cycle', 'add'): lambda a: cmd_cycle_add(a.id, a.node),
     ('cycle', 'pause'): lambda a: cmd_cycle_pause(a.id),
     ('cycle', 'resume'): lambda a: cmd_cycle_resume(a.id),
@@ -214,8 +214,8 @@ def main(argv=None) -> None:
         description='A cycle is one line of work over an explicitly colored subgraph: the nodes it '
                     'owns live in its `nodes` set, it schedules only inside that set by DAG '
                     'dependency order, and it records each step it walks. This group owns the line '
-                    'itself -- its identity, its kind (which type-scoped plugins subscribe), its '
-                    'policies, and the path it has walked. Which nodes it holds is the `hold` '
+                    'itself -- its identity, its policies, and the path it has walked. Which nodes '
+                    'it holds is the `hold` '
                     'word\'s business; which nodes it owns is `cycle add` (and, on one line at a '
                     'time, the claim itself). A line runs while it holds nodes and waits while a '
                     'stop gate stands -- `cycle pause` / `cycle resume` is the one stored state '
@@ -224,15 +224,9 @@ def main(argv=None) -> None:
         formatter_class=argparse.RawDescriptionHelpFormatter)
     cyc_sub = p_cyc.add_subparsers(dest='cycle_command')
 
-    kind_help = ('The line\'s work kind (default: code; a code line writes no kind key). '
-                 'Type-scoped plugins declare the kinds they apply to and are asked only on a '
-                 'matching line; `none` is pure execution -- no type-scoped plugin is asked at all')
-
     p_cc = cyc_sub.add_parser('create', help='Create a line, coloring nothing in yet')
     p_cc.add_argument('id')
     p_cc.add_argument('--title', help='Cycle title (auto-generated if omitted)')
-    p_cc.add_argument('--kind', default=None, choices=POLICY_SPECS['kind']['values'],
-                      help=kind_help)
 
     p_cst_ = cyc_sub.add_parser(
         'start',
@@ -246,8 +240,6 @@ def main(argv=None) -> None:
                              'from birth. The ready ones among them are pinned (todo, every '
                              'dependency delivered, held by no other line), up to the line\'s '
                              'width; a start that cannot pin one refuses, and no line stands')
-    p_cst_.add_argument('--kind', default=None, choices=POLICY_SPECS['kind']['values'],
-                        help=kind_help)
     p_cst_.add_argument('--parallel', default=None,
                         help='How many nodes this line holds and runs at once: pin that many of '
                              'the ready set right here, and write it down as the line\'s '
@@ -276,7 +268,7 @@ def main(argv=None) -> None:
 
     cyc_sub.add_parser('list',
                        help='Show every line with its derived state (running / waiting / paused / '
-                            'archived / idle) and its kind')
+                            'archived / idle)')
     cyc_sub.add_parser('current',
                        help='Show the lines running, paused, or waiting on a human, each with the '
                             'nodes in its hand (idle and archived lines are left out)')
@@ -428,12 +420,10 @@ def main(argv=None) -> None:
                     'only, so naming `--cycle <id>` is how it is read and written, and `key` widens '
                     'to it exactly then; the line\'s `model` route takes the line layer and the '
                     'project layer, so a wide read answers the route this line inherits and '
-                    '`--cycle <id>` carries the line\'s own on top; the line\'s `kind` takes the '
-                    'line layer only too, and its value lands on the `kind` field of the line record '
-                    'itself rather than in its `policies` slot -- the settings verbs are still its '
-                    'only door; `parallel` takes the line layer and the two wide ones too, so a '
-                    'plain wide read answers it and a line naming `--cycle <id>` carries its own '
-                    'width on top -- and a plugin\'s knob takes all four by default. The two file '
+                    '`--cycle <id>` carries the line\'s own on top; `parallel` takes the line '
+                    'layer and the two wide ones too, so a plain wide read answers it and a line '
+                    'naming `--cycle <id>` carries its own width on top -- and a plugin\'s knob '
+                    'takes all four by default. The two file '
                     'layers are `~/.superworker/config.json` (global: travels with the person and '
                     'the machine, never generated for you) and `<project>/.superworker/'
                     'config.json` (travels with the project; `init` puts an empty `{}` there); the '

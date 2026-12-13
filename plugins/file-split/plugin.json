@@ -4,7 +4,7 @@
   "enable_knob": "file_split",
   "timing": "close",
   "action": "insert",
-  "applies_to": ["code"],
+  "requires": ["code"],
   "knobs": {
     "file_split": {
       "kind": "switch",

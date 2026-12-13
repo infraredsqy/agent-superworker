@@ -56,7 +56,7 @@ class TestSubgraphLifecycle(Base):
         afterwards -- and only then does the pick see it. The whole batch is one write."""
         sb = self.make()
         sb.add_node(NODE, 'UI design', mode='auto')
-        sb.create_cycle('cyc', kind='art')
+        sb.create_cycle('cyc')
 
         # before the coloring: the line owns nothing, so the pick has nothing of its own
         self.assertEqual('stop_pipeline', sb.plan('cyc')['action'])

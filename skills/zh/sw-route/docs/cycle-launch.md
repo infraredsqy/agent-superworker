@@ -14,12 +14,12 @@
   `--nodes` 里就绪的节点成为开线的格子，按排名钉住、至多到线的宽度（`--parallel` 不写就读整条链）。这条命令同时写下默认线指针，此后不带 `--cycle` 的调用都落到这条线。
 - **开新线（两步式，暂不钉节点）**：
   ```pwsh
-  sw cycle create <slug> --title "<用户原话>" --kind <code|art|doc|none>
+  sw cycle create <slug> --title "<用户原话>"
   sw cycle add <slug> <node…>
   ```
   再由第 4 步的 `sw hold` 钉住点名的节点。
 
-`--nodes` 在 `cycle start` 上必填：它是这条线的第一份子图，此后只有子图里的节点会被排到（`--kind` 缺省 `code`；`none` 是纯执行——按类型订阅的插件在这种线上一概不被问）。一个就绪节点都钉不了的开线当场拒绝，线不立；已交付的节点在任何门上都拒收。`sw cycle current` 的 `Node:` 行与 `sw cycle start` 输出的 `STARTED:` 仅表示线已握住的节点，会话要到第 4 步才会真正打开。
+`--nodes` 在 `cycle start` 上必填：它是这条线的第一份子图，此后只有子图里的节点会被排到。一个就绪节点都钉不了的开线当场拒绝，线不立；已交付的节点在任何门上都拒收。`sw cycle current` 的 `Node:` 行与 `sw cycle start` 输出的 `STARTED:` 仅表示线已握住的节点，会话要到第 4 步才会真正打开。
 
 ## 2. 提交
 

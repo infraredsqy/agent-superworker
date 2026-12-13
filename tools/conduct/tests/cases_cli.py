@@ -171,28 +171,28 @@ class TestCLIEntryPoints(Base):
         after = self.cli(sb, 'cycle', 'show', 'cyc', NODE)
         self.assertIn('signal: completed', after.stdout)
 
-    def test_the_line_readings_carry_the_kind_and_the_state(self):
-        """`cycle list` / `cycle current` print each line's kind beside its derived state.
+    def test_the_line_readings_carry_the_derived_state(self):
+        """`cycle list` / `cycle current` print each line's derived state.
 
-        Which work a line carries is the one fact a human needs before deciding who takes the next
-        node, and both readings must answer it -- especially for a waiting line, which is exactly
-        the one a handoff decision is about. The state word is derived (`running` / `waiting` /
-        `paused` / `archived` / `idle`), never stored: the same line reads `running` in its hand and
-        `waiting` behind its gate.
+        Whether a line moves by itself is the one fact a human needs before deciding who takes the
+        next node, and both readings must answer it -- especially for a waiting line, which is
+        exactly the one a handoff decision is about. The state word is derived (`running` /
+        `waiting` / `paused` / `archived` / `idle`), never stored: the same line reads `running` in
+        its hand and `waiting` behind its gate.
         """
         sb = self.make(cli=True)
         sb.add_node(NODE, 'UI design', mode='checkpoint')
         sb.add_node(NODE2, 'carry on', mode='auto', deps=[NODE])
-        sb.start_cycle(nodes=[NODE, NODE2], kind='art')
+        sb.start_cycle(nodes=[NODE, NODE2])
 
         listed = self.cli(sb, 'cycle', 'list')
         self.assertEqual(listed.returncode, 0, listed.stderr)
-        self.assertIn('art', listed.stdout)
         self.assertIn('running', listed.stdout)
 
         current = self.cli(sb, 'cycle', 'current')
         self.assertIn('[running]', current.stdout)
-        self.assertIn('kind: art', current.stdout)
+        self.assertNotIn('kind:', current.stdout,
+                         'the kind is retired: no reading spells it any more')
 
         waiting = finish_node(sb)
         settled = self.cli(sb, 'settle', waiting['node_id'])
@@ -200,15 +200,12 @@ class TestCLIEntryPoints(Base):
 
         held_back = self.cli(sb, 'cycle', 'current')
         self.assertIn('[waiting]', held_back.stdout)
-        self.assertIn('kind: art', held_back.stdout,
-                      'a waiting line is exactly the one whose kind a human must read')
         listed_again = self.cli(sb, 'cycle', 'list')
         self.assertIn('waiting', listed_again.stdout)
 
-    def test_an_inline_option_value_goes_through_the_same_choices(self):
-        """`--kind=bogus` and `--kind bogus` are one spelling apart and one judgement: the parser
-        checks the value cell whichever way it is spelled, so the inline form cannot slip a word
-        the vocabulary refuses past it. A word the vocabulary takes lands the same way both ways."""
+    def test_the_retired_kind_flag_is_a_usage_refusal(self):
+        """`--kind` is gone from the two set-up words: a line that still names it is a usage
+        refusal naming the flag, and no line stands behind it."""
         sb = self.make(cli=True)
         sb.add_node(NODE, 'UI design', mode='auto')
         sb.add_node(NODE2, 'carry on', mode='auto')
@@ -216,16 +213,15 @@ class TestCLIEntryPoints(Base):
         refused = self.cli(sb, 'cycle', 'start', 'cyc', '--title', 't',
                            '--nodes', f'{NODE},{NODE2}', '--kind=bogus')
         self.assertNotEqual(refused.returncode, 0)
-        self.assertIn("argument --kind: invalid choice: 'bogus' "
-                      "(choose from 'code', 'art', 'doc', 'none')", refused.stderr)
+        self.assertIn('--kind', refused.stderr, 'the refusal names the flag it refused')
         self.assertEqual([], (sb.state() or {'cycles': []})['cycles'],
                          'a refused start leaves no line behind')
 
-        started = self.cli(sb, 'cycle', 'start', 'cyc', '--title', 't',
-                           '--nodes', f'{NODE},{NODE2}', '--kind=doc')
-        self.assertEqual(started.returncode, 0, started.stderr)
-        self.assertEqual('doc', sb.cycle().get('kind'),
-                         'the inline spelling lands like the space one')
+        created = self.cli(sb, 'cycle', 'create', 'cyc', '--kind', 'art')
+        self.assertNotEqual(created.returncode, 0)
+        self.assertIn('--kind', created.stderr)
+        self.assertEqual([], (sb.state() or {'cycles': []})['cycles'],
+                          'a refused create leaves no line behind')
 
     def test_plan_help_documents_the_surface(self):
         proc = run_argv([STATE_MANAGE, 'plan', '--help'], check=False)

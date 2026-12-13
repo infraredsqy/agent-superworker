@@ -28,11 +28,10 @@ disable-model-invocation: true
 | 模式（`mode`） | `manual` / `checkpoint` / `auto` | `sw dag info` | 是否停手、是否可向用户提问 |
 | 重量（`weight`） | `light` / 缺省（`standard`） | `sw dag info` | 执行与修复谁动手 |
 | 方法（`method`） | `spec.md` 中的 `method: <技能名>` | 读 `spec.md` | 节点按指定技能执行，优先级高于 `weight` |
-| 测试档（`test_tier`） | `full` / `minimal`（默认 `full`） | `sw config get test_tier` | 写不写测试、每轮与收尾验什么 |
+| 测试档 | `full` / `minimal`（默认 `full`） | `sw config list` —— 其中验证档那一行 | 写不写测试、每轮与收尾验什么 |
 | worktree 档 | `off` / `fork`（默认）/ `reuse` | `sw config get worktree_mode` | 准备 fork 与收尾合回（见 [`docs/git-and-worktree.md`](docs/git-and-worktree.md)） |
 | 子 agent 上限 | 正整数 | `sw config get max_agents` | 并行派发上限（见 [`../shared/superworker/subagents.md`](../shared/superworker/subagents.md)） |
 | 并行策略（`parallel`） | 正整数 | `sw cycle current` 的 `Policy:` 行 | 当前线同时持有几个节点 |
-| 线的类型（`kind`） | `code` / `art` / `doc` / `none` | 线记录自己的格子（缺省 `code`） | 哪些按类型订阅的插件会被这条线问（见 [`docs/conduct-node-tags.md`](docs/conduct-node-tags.md)） |
 
 ### 模式（`mode`）
 
@@ -62,7 +61,7 @@ disable-model-invocation: true
 
 ### 测试档与验证
 
-准备第 2 步读取 `sw config get test_tier`，随补充信息传给 Execute / Review / Fix（`light` 节点自己遵守）。这是项目级配置，不写进 spec。
+准备第 2 步读取验证档（`sw config list`），随补充信息传给 Execute / Review / Fix（`light` 节点自己遵守）。这是项目级配置，不写进 spec。
 
 | 维度 | `full`（完整套装） | `minimal`（一切从简） |
 |---|---|---|
@@ -119,7 +118,7 @@ sw instruction list --node <节点id> --project <项目根绝对路径>
 4. 读取同目录 `intention.md`（若存在，严格只读；不存在则把 `spec.md` 视同 `intention.md` 只读）。
 5. 若 `spec.md` 有 `method: <技能名>`，读 `~/.zcode/skills/<技能名>/SKILL.md` 并按「方法」定执行方式。
 6. 读 `spec.md` 引用的参考文件及项目 `CLAUDE.md` / 相关 `docs/`。
-7. 读 `sw config get test_tier`、`sw config get worktree_mode`、`sw config get max_agents` 与 `sw cycle current`，记入 `run.md` 的「已核事实」。
+7. 读验证档（`sw config list`），再读 `sw config get worktree_mode`、`sw config get max_agents` 与 `sw cycle current`，记入 `run.md` 的「已核事实」。
 
 ### 3. 核验 spec（未通过不开工）
 

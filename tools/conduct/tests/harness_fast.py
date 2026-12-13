@@ -136,11 +136,9 @@ class FastStateManage:
     #: list of the group's surface: the first is what the argv is parsed with, the second names the
     #: `cmd_*` each verb reaches.
     _CYCLE_SPEC = {
-        'create': (('id',), {'--title': ('title', True, None),
-                             '--kind': ('kind', True, None)}),
+        'create': (('id',), {'--title': ('title', True, None)}),
         'start': (('id',), {'--title': ('title', True, None),
                             '--nodes': ('nodes', True, None),
-                            '--kind': ('kind', True, None),
                             '--parallel': ('parallel', True, None)}),
         'add': (('id', 'node'), {}),
         'pause': (('id',), {}),
@@ -156,8 +154,8 @@ class FastStateManage:
     #: `sw cycle <verb>` -> the `cmd_*` the group's own dispatch calls for it. `add`'s node
     #: positional is variadic on the real parser (`nargs='+'`), so it lands in `_VARIADIC` too.
     _CYCLE_CALLS = {
-        'create': lambda mod, ns: mod.cmd_cycle_create(ns.id, ns.title, ns.kind),
-        'start': lambda mod, ns: mod.cmd_cycle_start(ns.id, ns.title, ns.nodes, ns.kind, ns.parallel),
+        'create': lambda mod, ns: mod.cmd_cycle_create(ns.id, ns.title),
+        'start': lambda mod, ns: mod.cmd_cycle_start(ns.id, ns.title, ns.nodes, ns.parallel),
         'add': lambda mod, ns: mod.cmd_cycle_add(ns.id, ns.node),
         'pause': lambda mod, ns: mod.cmd_cycle_pause(ns.id),
         'resume': lambda mod, ns: mod.cmd_cycle_resume(ns.id),

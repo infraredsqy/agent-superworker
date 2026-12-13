@@ -3,12 +3,12 @@
 
 A plugin is a folder under the plugins directory, and the folder is its identity: remove it and
 the plugin is gone, with no second place remembering it. The folder carries two files -- a
-declaration (`plugin.json`: the data, which timing it takes, which line kinds it subscribes to,
-which names it claims, which action it produces, per metric the dedupe method whose skill a session
-reads (the identity a landed node carries), the reading sources it claims for itself, and the
-commands `sw` itself hands to it) and an implementation (`impl.py`: the code, called once at the
-timing it claimed, or run as a script by one of those commands) -- and, when a method it names has
-a skill, the skill itself under `skills/<lang>/<method>/`. The names the outside
+declaration (`plugin.json`: the data, which timing it takes, which parent plugins its `requires`
+names, which names it claims, which action it produces, per metric the dedupe method whose skill a
+session reads (the identity a landed node carries), the reading sources it claims for itself, and
+the commands `sw` itself hands to it) and an implementation (`impl.py`: the code, called once at
+the timing it claimed, or run as a script by one of those commands) -- and, when a method it names
+has a skill, the skill itself under `skills/<lang>/<method>/`. The names the outside
 writes down to name one of its debts, and the words `sw` routes to it, live in that declaration, never
 here.
 
@@ -72,14 +72,6 @@ ACTIONS = ('insert', 'block')
 #: declaration naming another cell would pass a plain membership check and then never run -- a
 #: closed set that lies -- so it is a problem.
 CELLS = (('close', 'insert'), ('cycle_drain', 'insert'), ('dispatch', 'block'))
-
-#: The work kinds a line may declare: the same vocabulary the `kind` knob carries
-#: (`state/knobs.py`'s `BUILTIN`). This file restates the names because it is loaded by path from
-#: two packages and imports neither; they are the closed set a declaration's `applies_to` cell may
-#: subscribe to. There is deliberately no `all`: a declaration without the cell is the one asked on
-#: every line, and `none` -- the pure-execution kind -- can never be one of its words, because a
-#: line of that kind asks no type-subscribed plugin at all.
-CYCLE_KINDS = ('code', 'art', 'doc', 'none')
 
 #: The one reading source the core serves itself: the number the worker reports in its ticket. Every
 #: other number a reading may draw on is a name some declaration claims for itself (`SOURCES_GROUP`):
@@ -291,8 +283,8 @@ def _parse_a_value(kind, value, values=None):
 
     The one source of this judgement is `state/knobs.py`'s `parse` -- the write side and every layer
     reading come through it -- and this file restates it because it is loaded by path from two
-    packages and imports neither (the same restatement `LAYERS` and `CYCLE_KINDS` carry). A
-    declaration's own cells (`default`, `recommended`) are judged against it: the doctor is where a
+    packages and imports neither (the same restatement `LAYERS` carries). A declaration's own
+    cells (`default`, `recommended`) are judged against it: the doctor is where a
     stated value the knob would refuse is named. Same judgements, one vocabulary:
     `number` positive, `integer` a whole number 1 and up, `count` a whole number 0 and up or the one
     word `unlimited`, `word` one of its declared words, `switch` on / off.
@@ -350,6 +342,32 @@ def _source_cells(decl: dict) -> dict:
     return out
 
 
+def requires_of(plugin: dict) -> list:
+    """The parent plugin names a declaration's `requires` cell states, as words: an absent or
+    misshapen cell names none (the shape is `_declaration_problems`' to name, and the gates stay
+    tolerant of it), an empty word inside the list is dropped the same way. One reader, because the
+    host's door walks this cell transitively and the ticket form asks the same question of a
+    reading's declaring plugin.
+    """
+    requires = (_decl_of(plugin) or {}).get('requires')
+    if not isinstance(requires, list):
+        return []
+    return [word for word in requires if isinstance(word, str) and word]
+
+
+def plugin_gate_on(value) -> bool:
+    """Whether a plugin's gate reads on with one switch reading: the literal word `off` reads off,
+    every other reading -- `0`, `None`, an unstated one -- reads on. The one named reading both
+    gate walks share (the runtime door in `plugin_host.py` and the ticket walk in
+    `state/knobs.py`'s `ticket_readings`), so "is the plugin switched on" has exactly one spelling.
+
+    Not `state/knobs.py`'s `knob_in_force`: that one asks whether a slot is in force *now* (`off`,
+    `0`, and an unstated value all sleep it); this one asks only whether the plugin is on. Two
+    different questions, and neither may stand in for the other.
+    """
+    return value != 'off'
+
+
 def _served(decl: dict) -> tuple:
     """What one declaration's readings may draw on: the core's own, then the names it claims.
 
@@ -378,11 +396,14 @@ def _declaration_problems(plugin: dict) -> list:
                    f'so the two have to agree')
     timing = decl.get('timing')
     action = decl.get('action')
-    # The pair is one cell: stated whole, or not at all. The one declaration that may state neither is
-    # the one that brings `sw` a word of its own -- it is asked at no moment of the pipeline -- and a
-    # half-stated pair there would name a thing nothing ever asks for. Every other declaration occupies
-    # the cell it was written for, and an absent half is named the way it always was.
+    # The pair is one cell: stated whole, or not at all. A declaration that states neither has no
+    # timing at all -- only knobs, or only commands (a kit plugin's shape), and it is asked at no
+    # moment of the pipeline -- and a half-stated pair there would name a thing nothing ever asks
+    # for. Every other declaration occupies the cell it was written for, and an absent half is named
+    # the way it always was.
     spared = bool(commands_of(plugin))
+    if timing is None and action is None:
+        spared = True
     if spared and (timing is None) != (action is None):
         out.append(f'plugin {name!r}: timing and action travel together -- {timing!r} and '
                    f'{action!r} state only one of the two (state both, or neither)')
@@ -395,31 +416,26 @@ def _declaration_problems(plugin: dict) -> list:
         out.append(f'plugin {name!r}: {action!r} at {timing!r} is not a cell this core serves '
                    f'({served})')
 
-    # `applies_to` is the type subscription: a non-empty list of words of the line-kind vocabulary,
-    # and nothing else. An empty list would subscribe to nothing while looking subscribed; a word
-    # outside the vocabulary can never match a line's kind (the write side refuses that word, the
-    # read side falls back to `code`); and `none` names the pure-execution kind -- a line of it asks
-    # no type-subscribed plugin, so a subscription naming it could never fire. A declaration without
-    # the cell is not subscribed (asked on every line), which is why absence is fine and there is no
-    # `all` word.
-    applies = decl.get('applies_to')
-    if applies is not None:
-        if (not isinstance(applies, list) or not applies
-                or not all(isinstance(word, str) and word.strip() for word in applies)):
-            out.append(f'plugin {name!r}: applies_to must be a non-empty list of line kinds '
-                       f'({", ".join(CYCLE_KINDS)}), got {applies!r}')
+    # `requires` is the dependency: a non-empty list of parent plugin names, and nothing else.
+    # Whether a named parent is really there is the runtime gate's question (`plugin_host.py`), not
+    # the declaration's -- a declaration may name a parent that is not installed (the gate then
+    # keeps this plugin silent), so absence is never a shape problem here. An empty list would look
+    # dependent while depending on nothing; naming itself would be a dependency nothing can satisfy,
+    # because the gate asks this plugin before any parent could be on.
+    requires = decl.get('requires')
+    if requires is not None:
+        if (not isinstance(requires, list)
+                or not all(isinstance(word, str) and word.strip() for word in requires)):
+            out.append(f'plugin {name!r}: requires must be a non-empty list of plugin names, '
+                       f'got {requires!r}')
         else:
-            unknown = [word for word in applies if word not in CYCLE_KINDS]
-            if unknown:
-                out.append(f'plugin {name!r}: applies_to names '
-                           f'{", ".join(repr(word) for word in unknown)}, which is not a line kind '
-                           f'(the vocabulary: {", ".join(CYCLE_KINDS)}); a line whose kind is not '
-                           f'named never asks this plugin')
-            if 'none' in applies:
-                out.append(f'plugin {name!r}: applies_to names "none", the pure-execution kind: a '
-                           f'line of that kind asks no type-subscribed plugin, so the subscription '
-                           f'could never fire; name the real work kinds, or drop the cell to be '
-                           f'asked on every line')
+            if not requires:
+                out.append(f'plugin {name!r}: requires is an empty list: a plugin that depends on '
+                           f'nothing is never asked about a dependency -- drop the cell')
+            if name in requires:
+                out.append(f'plugin {name!r}: requires names itself: the gate asks this plugin '
+                           f'before any parent could be on, so the dependency could never hold -- '
+                           f'name the other plugin')
 
     out.extend(_file_problems(name, decl.get(FILES)))
 
@@ -681,16 +697,11 @@ class _StandIn:
 
     The doors are the core `Context`'s (`plugin_host.Context`), answered the way a project that
     configured its knobs but holds nothing yet would: a declared knob reads the first value its cell
-    allows (a `number` / `integer` / `count` as 1, a `word` as its first declared word, a `switch` as
-    `on`), a declared reading the core hands a number for reads 1 -- the ticket's, and one drawn on a
-    source this declaration claims -- the line is in service with the default kind, and the graph is
-    empty.
+    allows (a `number` / `integer` / `count` as 1, a `word` as its first declared word, a `switch`
+    as `on`), a declared reading the core hands a number for reads 1 -- the ticket's, and one drawn
+    on a source this declaration claims -- and the graph is empty.
     A reading on a source this declaration neither is served nor claims reads nothing here, exactly
     as the real context would answer it: the stand-in says what the real context would say.
-
-    The line carries the default kind on purpose: which kinds a plugin is asked on is the host's
-    `applies_to` gate, answered before the door is knocked on, and a kind judgement of its own is
-    not something this file hands a plugin.
 
     **No child process starts and nothing is written.** `capture` answers the empty text without
     running anything, `run` does nothing, and `spec_path` only spells a landing spot: the validator
@@ -704,7 +715,7 @@ class _StandIn:
     def __init__(self, decl: dict, project):
         self.project = Path(project)
         self.cycle = {'id': 'validator', 'title': 'the validator\'s stand-in line',
-                      'kind': 'code', 'status': 'active'}
+                      'status': 'active'}
         self.node_id = None
         self.sig = {}
         self.dag = {'nodes': {}}

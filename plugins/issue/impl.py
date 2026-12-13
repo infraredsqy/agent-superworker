@@ -32,8 +32,8 @@ common case. It never writes a file, never opens a session, and never raises for
 no readable number this pass answers `None`, which is what keeps a close without a crossing
 byte-for-byte what it was before this plugin existed.
 
-Whether this plugin is asked at all is not this file's judgement: the host's two gates (the
-`enable_knob` switch, and the declaration's `applies_to` against the line's `kind`) are answered
+Whether this plugin is asked at all is not this file's judgement: the host's two gates (its own
+`enable_knob` switch, and the declaration's `requires` against the installed parents) are answered
 before this door is knocked on.
 
 **The pool's weight is not a number a session reports.** This plugin claims the source it draws on
@@ -183,8 +183,8 @@ def offer(ctx):
     `None` covers every way the plugin stays shut: no number for the metric, no line in force on
     the chain, a number under its line, and this metric's node still open on the graph -- one
     identity has one live node at a time (the dedupe reads the `inserted_by` cell the landed node
-    carries). Whether this plugin is asked at all is not one of them: the host's two gates
-    (`enable_knob`, and the declaration's `applies_to` against the line's `kind`) are answered
+    carries). Whether this plugin is asked at all is not one of them: the host's two gates (its own
+    `enable_knob`, and the declaration's `requires` against the installed parents) are answered
     before this door is knocked on.
 
     The child is asked late on purpose: the number is wanted only when a line is in force, so a

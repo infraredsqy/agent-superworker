@@ -18,9 +18,6 @@ only, and this command is its one door -- a wide write of one of them is refused
 a project or a global file would be a setting nothing reads. `parallel` and `model` are chain knobs
 (the line, then the project -- and for the width, the machine and the factory 1): a line that states
 none inherits, and `config set parallel <n> --cycle <line>` is still how its own slot is written.
-`kind` rides on the line record too, in its own cell -- the record's `kind` key, never the
-`policies` slot; the default `code` is the absent key, so `config set kind code --cycle <line>`
-clears the cell rather than writing a word for the default.
 
 The two *file* override layers are written here: the project layer (`<project>/.superworker/config.json`,
 written by `init` as an empty object) and the global layer (`~/.superworker/config.json`, which nobody

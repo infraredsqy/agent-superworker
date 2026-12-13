@@ -57,14 +57,16 @@ __all__ = ['TestKnobKinds', 'TestKnobTable', 'TestKnobChain', 'TestKnobTicketRea
 STATE_DIR = CONDUCT_DIR / 'state'
 #: The settings the core itself reads, stated here as the expectation and never asked of the tool.
 #: They come in three groups, and the line between them is the LAYERS cell: the three **wide**
-#: settings (`max_agents` / `test_tier` / `worktree_mode`) take the project and global layers; the
-#: **folded** knobs (`when_shelved` / `spawner` / `kind`) take the cycle layer only -- a knob no
+#: settings (`max_agents` / `worktree_mode`) take the project and global layers; the **convergence**
+#: knobs (`node_review_rounds` / `on_review_limit`) take all four; the
+#: **folded** knobs (`when_shelved` / `spawner`) take the cycle layer only -- a knob no
 #: wide layer can carry, which is why `sw config set --cycle` is the one door that writes it; and
 #: **parallel / model** are chain knobs: they take the cycle layer and the project layer (the width
 #: goes on to the machine and the factory 1), so a line that states none inherits. `cases_config`
 #: pins the word face; `cases_node` / `cases_parallel_slots` pin the readers.
-SETTING_NAMES = {'max_agents', 'test_tier', 'worktree_mode'}
-FOLDED_KNOB_NAMES = {'when_shelved', 'spawner', 'kind'}
+SETTING_NAMES = {'max_agents', 'worktree_mode'}
+CONVERGENCE_NAMES = {'node_review_rounds', 'on_review_limit'}
+FOLDED_KNOB_NAMES = {'when_shelved', 'spawner'}
 LINE_KNOB_NAMES = FOLDED_KNOB_NAMES | {'parallel', 'model'}
 #: A node id the graph knows nothing about: the node layer is one run's own file, not a DAG lookup.
 NODE = 'deadbeef-0000-1111-2222-333344445555'
@@ -213,17 +215,20 @@ class TestKnobKinds(unittest.TestCase):
 class TestKnobTable(_Sandbox):
     """`specs`: the built-in settings, with the declarations merged in and the built-in cell kept."""
 
-    def test_the_builtin_settings_come_in_two_groups_by_layer(self):
+    def test_the_builtin_settings_come_in_groups_by_layer(self):
         """With no plugin folder installed the table is exactly the knobs the core reads itself:
-        the declarations add knobs, they do not have to be there for the core to work. The three
-        wide settings take the project and global layers; the folded knobs take the cycle layer
-        only; and `parallel` is the chain knob between the two -- the line layer and the two wide
-        ones. That cell is the whole line between "a setting", "a line knob" and "a chain knob"."""
+        the declarations add knobs, they do not have to be there for the core to work. The two
+        wide settings take the project and global layers; the convergence knobs take all four; the
+        folded knobs take the cycle layer only; and `parallel` is the chain knob between the two --
+        the line layer and the two wide ones. That cell is the whole line between "a setting", "a
+        line knob" and "a chain knob"."""
         table = knobs().specs()
-        self.assertEqual(SETTING_NAMES | LINE_KNOB_NAMES, set(table) - {'audit_limit'},
-                         'with no plugin installed, the table is the core\'s own cells')
+        self.assertEqual(SETTING_NAMES | CONVERGENCE_NAMES | LINE_KNOB_NAMES, set(table),
+                         'the convergence knobs are the engine\'s cells too')
         for name in SETTING_NAMES:
             self.assertEqual(('project', 'global'), knobs().layers_of(table[name]), name)
+        for name in CONVERGENCE_NAMES:
+            self.assertEqual(knobs().LAYERS, knobs().layers_of(table[name]), name)
         for name in FOLDED_KNOB_NAMES:
             self.assertEqual(('cycle',), knobs().layers_of(table[name]), name)
         self.assertEqual(('cycle', 'project', 'global'), knobs().layers_of(table['parallel']),
@@ -231,6 +236,10 @@ class TestKnobTable(_Sandbox):
         self.assertEqual(('cycle', 'project'), knobs().layers_of(table['model']),
                          'the route is a chain knob too: the line states it, the project inherits')
         self.assertEqual(1, knobs().default_of('parallel'), 'the line knobs carry factory values too')
+        self.assertEqual('unlimited', knobs().default_of('node_review_rounds'),
+                         'the factory ceiling is no ceiling')
+        self.assertEqual('stop', knobs().default_of('on_review_limit'),
+                         'past the cap a critical stops the line')
         self.assertIsNone(knobs().default_of('model'),
                           'a route nobody states is no route -- that is the honest default')
         self.assertNotIn('stop_after_nodes', table,
@@ -240,7 +249,7 @@ class TestKnobTable(_Sandbox):
         """Which layers a knob takes is its own cell: the settings are how this project and this
         machine behave, while a declared knob is read through the whole chain by the plugin host.
         The line's own knobs are the third shape -- the cycle layer only (`test_the_builtin_settings_
-        come_in_two_groups_by_layer` pins the cell)."""
+        come_in_groups_by_layer` pins the cell)."""
         self.assertEqual(('project', 'global'), knobs().layers_of(knobs().specs()['max_agents']))
         write_plugin(self.plugins, 'auditor', auditor_declaration())
         self.assertEqual(knobs().LAYERS, knobs().layers_of(knobs().specs()['audit_limit']))
@@ -359,13 +368,14 @@ class TestKnobChain(_Sandbox):
                          'the route is a chain knob too, resting on None when nobody states one')
         self.assertEqual((None, 'builtin'), effective['audit_limit'],
                          'a knob with no factory value rests on None, not on a guess')
+        self.assertEqual(('unlimited', 'builtin'), effective['node_review_rounds'],
+                         'the convergence knobs take the wide layers, at the factory underneath')
+        self.assertEqual(('stop', 'builtin'), effective['on_review_limit'])
 
         carried = knobs().resolve(str(self.root), cycle=self._record())
         self.assertTrue(LINE_KNOB_NAMES <= set(carried),
                         'naming the line widens the reading to the line\'s own knobs')
         self.assertEqual((1, 'builtin'), carried['parallel'])
-        self.assertEqual(('code', 'builtin'), carried['kind'],
-                         'the work kind carries a factory value like any other knob')
 
     def test_the_label_names_the_layer(self):
         source_label = knobs().source_label
@@ -423,8 +433,8 @@ class TestKnobChain(_Sandbox):
         self.assertEqual((2, 'cycle'), carried['parallel'])
         self.assertEqual(('prov/route', 'cycle'), carried['model'])
         self.assertEqual(('continue', 'cycle'), carried['when_shelved'])
-        self.assertEqual(('art', 'cycle'), carried['kind'],
-                         'the work kind reads off its own record cell, not out of `policies`')
+        self.assertNotIn('kind', carried,
+                         'a record still carrying the retired kind key reads it as nothing stated')
 
         self.write_project({'model': 'prov/wide'})
         inherited = knobs_mod.resolve(str(self.root), cycle={'id': 'c1'})
@@ -436,6 +446,25 @@ class TestKnobChain(_Sandbox):
         wide = knobs_mod.resolve(str(self.root))
         self.assertEqual(('prov/wide', 'project'), wide['model'],
                          'the wide read answers the route every line inherits')
+
+    def test_knob_in_force_and_moot_of_are_the_one_judgement(self):
+        """`off`, `0`, and an unstated value are the three spellings of "this knob is dormant", and
+        `knob_in_force` is the one rule every gated reader asks; `moot_of` is the engine's one
+        dormancy rule on top -- a review ceiling of 0 leaves `on_review_limit` nothing to govern."""
+        knobs_mod = knobs()
+        for value in (None, 'off', 0):
+            self.assertFalse(knobs_mod.knob_in_force(value), repr(value))
+        for value in ('on', 3, 'continue', 0.5, 'unlimited'):
+            self.assertTrue(knobs_mod.knob_in_force(value), repr(value))
+
+        chain = {'node_review_rounds': (0, 'project')}
+        self.assertEqual('node_review_rounds = 0',
+                         knobs_mod.moot_of('on_review_limit', chain),
+                         'the reason names the knob that governs')
+        self.assertIsNone(knobs_mod.moot_of('on_review_limit', {'node_review_rounds': (3, 'project')}))
+        self.assertIsNone(knobs_mod.moot_of('on_review_limit', {}))
+        self.assertIsNone(knobs_mod.moot_of('node_review_rounds', chain),
+                          'the governing knob itself is never moot')
 
 
 class TestKnobTicketReadings(_Sandbox):
@@ -464,6 +493,44 @@ class TestKnobTicketReadings(_Sandbox):
         self.assertEqual(['audit_minutes', 'always_asked'],
                          knobs().ticket_readings(str(self.root), record),
                          "a threshold this line set is in force for this line's readings")
+
+    def test_a_reading_whose_plugin_cannot_ask_this_round_is_not_asked(self):
+        """The declaring plugin's own gate is answered off the same resolved chain: a `requires`
+        parent that is not installed, a parent whose declaration cannot be honoured, and a parent
+        whose own switch reads off all keep the slot out of the form -- the judgement the host's
+        door makes, read off the chain."""
+        write_plugin(self.plugins, 'kit', {
+            'name': 'kit', 'summary': 'a fixture kit', 'enable_knob': 'kit_on',
+            'knobs': {'kit_on': {'kind': 'switch', 'default': 'off',
+                                 'summary': 'whether the kit is carried'}},
+        })
+        shutil.rmtree(self.plugins / 'auditor')   # the setUp's plain one; this case needs the gated one
+        auditor = auditor_declaration()
+        auditor['requires'] = ['kit']
+        write_plugin(self.plugins, 'auditor', auditor)
+
+        # the parent is not installed at all: nothing from the child
+        self.assertEqual([], knobs().ticket_readings(str(self.root)))
+
+        # the parent is installed but cannot be honoured (no implementation beside it): no parent
+        # this chain can stand on
+        (self.plugins / 'kit' / 'impl.py').write_text('def offer(ctx):\n    return None\n',
+                                                      encoding='utf-8')
+        self.assertEqual([], knobs().ticket_readings(str(self.root)),
+                         'a broken parent declaration still let the child ask')
+        shutil.rmtree(self.plugins / 'kit')
+
+        # a usable parent whose own switch reads off: silent. Turned on: the form asks again.
+        write_plugin(self.plugins, 'kit', {
+            'name': 'kit', 'summary': 'a fixture kit', 'enable_knob': 'kit_on',
+            'knobs': {'kit_on': {'kind': 'switch', 'default': 'off',
+                                 'summary': 'whether the kit is carried'}},
+        })
+        self.assertEqual([], knobs().ticket_readings(str(self.root)),
+                         'the parent switch off still let the child ask')
+        self.write_project({'kit_on': 'on'})
+        self.assertEqual(['always_asked'], knobs().ticket_readings(str(self.root)),
+                         'the kit on put the reading back -- the threshold question is its own')
 
 
 class TestKnobPluginsDir(_Sandbox):

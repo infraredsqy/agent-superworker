@@ -1,12 +1,13 @@
-"""The widened declaration face: the three cells, the type subscription, the dedupe identity, and
-the dispatch's rehearsal.
+"""The widened declaration face: the three cells, the requires gate, the dedupe identity, and the
+dispatch's rehearsal.
 
 The shape comes from the upstream declaration rules (`docs/upstream-alignment.md`, the declaration
 baseline): three timings (`close` / `cycle_drain` / `dispatch`) and two actions, the two axes making
 exactly three legal cells -- `close+insert`, `cycle_drain+insert`, `dispatch+block`; anything else is
-skipped at runtime and named by `sw doctor`. `applies_to` is the type subscription: a declaration
-naming it is asked only on a line whose `kind` is one of its words (there is deliberately no `all` --
-the declaration without the cell is the asked-everywhere one). Dedupe is the node record's
+skipped at runtime and named by `sw doctor`. `requires` is the dependency: a declaration naming
+parents is asked only while every parent is installed, usable, and on with its own switch -- a
+dependency that does not hold skips the plugin silently, and a parent that is not there is never a
+declaration problem (the gate's question, not the validator's). Dedupe is the node record's
 `inserted_by` cell, keyed by the offer's `identity`. And `sw dispatch --dry-run` is the plugin gate's
 rehearsal: the same gate question the real call asks, then the open list, and nothing opened --
 deliberately distinct from the spawn drill (`DSH_CONDUCT_SPAWN_DRY_RUN`), which shapes the real
@@ -28,7 +29,7 @@ from cases_plugin import (BLOCK_IMPL, PluginBase, block_decl,  # noqa: E402
                           insert_decl, insert_impl)
 from harness import TOOLS_DIR, _run_proc, plugins_dir, write_plugin  # noqa: E402
 
-__all__ = ['TestTheThreeCells', 'TestTheTypeSubscription', 'TestTheDispatchRehearsal',
+__all__ = ['TestTheThreeCells', 'TestTheRequiresGate', 'TestTheDispatchRehearsal',
            'TestTheDedupeIdentity']
 
 #: The shipped `sw` entry: the doctor runs are real processes against the sandbox.
@@ -96,57 +97,99 @@ class TestTheThreeCells(PluginBase):
         self.assertIn("'block' at 'close'", proc.stdout)
 
 
-class TestTheTypeSubscription(PluginBase):
-    """`applies_to` is the type subscription: asked on a line whose kind is named, asked everywhere
-    without the cell, and never on a `none` line."""
+class TestTheRequiresGate(PluginBase):
+    """`requires` is the dependency: the parent installed, usable and on is what lets the child be
+    asked; anything short of that skips it silently, and absence is never a declaration problem."""
 
-    def an_art_line(self):
-        """A line that declared `art`: no `code`-subscribed plugin is asked on it."""
+    def close_scene(self):
+        """A line one ticket away from a close: the scene every gate case is asked at."""
         sb = self.make()
-        sb.add_node(NODE, 'Paint A', mode='auto')
-        sb.start_cycle(nodes=[NODE], kind='art')
+        sb.add_node(NODE, 'Write code A', mode='auto')
+        sb.start_cycle(nodes=[NODE])
         sb.advance()['plan']
         sb.write_signal('cyc', NODE, 'completed', 'done', {'deliverable': 'x'})
         return sb
 
-    def test_a_line_outside_the_subscription_never_asks_the_plugin(self):
-        """The close on an `art` line does not ask a `["code"]` plugin: the offer list is empty and
-        the graph does not grow -- the subscription is the host's gate, not the plugin's judgement."""
-        sb = self.an_art_line()
-        write_plugin(self.plugins(), 'scoped', {
-            'name': 'scoped', 'summary': 'a fixture', 'timing': 'close', 'action': 'insert',
-            'applies_to': ['code'], 'knobs': {}, 'readings': {}, 'metrics': {},
-        }, insert_impl('sw-scoped'))
-        decl = pipeline.registry().load_all()[0]['decl']
-        self.assertEqual(['code'], decl.get('applies_to'), 'the fixture lost its subscription')
-
+    def asked(self, sb, *names):
+        """The plugins the close would hear from, as names."""
         ctx = pipeline.Context(sb.root, cycle=sb.cycle(), node_id=NODE,
                                sig=sb.read_signal('cyc', NODE), dag=sb.dag())
-        self.assertEqual([], pipeline.insertions('close', ctx),
-                         'a plugin subscribed to code was asked on an art line')
+        offers = [offer['plugin'] for offer in pipeline.insertions('close', ctx)]
+        return [name for name in offers if not names or name in names]
 
-    def test_no_applies_to_is_asked_on_every_line_including_none(self):
-        """A declaration without the cell is asked on an `art` line and on a `none` line alike --
-        `none` stops only the type-subscribed plugins; and a `none` line never asks a subscribed
-        one, whatever its declaration claims."""
+    def test_a_missing_parent_skips_the_plugin_and_names_no_problem(self):
+        """The parent the declaration names is not installed: the close hears nothing from the
+        child -- and `validate()` stays green, because "the parent is not here" is the runtime
+        gate's question and never a shape problem."""
         root = self.plugins()
-        write_plugin(root, 'free', insert_decl('free'), insert_impl('sw-free'))
-        write_plugin(root, 'scoped', {
-            'name': 'scoped', 'summary': 'a fixture', 'timing': 'close', 'action': 'insert',
-            'applies_to': ['code'], 'knobs': {}, 'readings': {}, 'metrics': {},
-        }, insert_impl('sw-scoped'))
+        write_plugin(root, 'scoped', insert_decl('scoped', requires=['code']),
+                     insert_impl('sw-scoped'))
+        sb = self.close_scene()
 
-        for kind in ('art', 'none'):
-            sb = self.make()
-            sb.add_node(NODE, f'the {kind} job', mode='auto')
-            sb.start_cycle(nodes=[NODE], kind=kind)
-            sb.advance()['plan']
-            sb.write_signal('cyc', NODE, 'completed', 'done', {'deliverable': 'x'})
-            ctx = pipeline.Context(sb.root, cycle=sb.cycle(), node_id=NODE,
-                                   sig=sb.read_signal('cyc', NODE), dag=sb.dag())
-            self.assertEqual(['free'], [offer['plugin'] for offer in
-                                        pipeline.insertions('close', ctx)],
-                             f'the {kind} line asked the wrong plugins')
+        self.assertEqual([], self.asked(sb, 'scoped'), 'a missing parent still let the child speak')
+        self.assertEqual([], pipeline.registry().validate(),
+                         'a declaration naming an uninstalled parent is not a declaration problem')
+
+    def test_a_parent_off_at_the_chain_skips_the_plugin(self):
+        """The parent is installed but its own switch reads off: the child stays silent, and
+        turning the parent on lets it speak -- the one switch that silences a whole subtree."""
+        root = self.plugins()
+        write_plugin(root, 'kit', {
+            'name': 'kit', 'summary': 'a fixture kit', 'enable_knob': 'kit_on',
+            'knobs': {'kit_on': {'kind': 'switch', 'default': 'off',
+                                 'summary': 'whether the kit is carried'}},
+        }, 'def offer(ctx):\n    return None\n')
+        write_plugin(root, 'scoped', insert_decl('scoped', requires=['kit']),
+                     insert_impl('sw-scoped'))
+        sb = self.close_scene()
+
+        self.assertEqual([], self.asked(sb, 'scoped'),
+                         'the parent switch off still let the child speak')
+        (sb.root / '.superworker' / 'config.json').write_text('{"kit_on": "on"}', encoding='utf-8')
+        self.assertEqual(['scoped'], self.asked(sb, 'scoped'),
+                         'the parent on did not let its child back in')
+
+    def test_the_whole_ancestor_chain_is_walked(self):
+        """A grandparent off silences the grandchild too: the gate walks the chain transitively,
+        and a mutual `requires` between two declarations (the closed-set check refuses a
+        self-reference, not a pair) costs one pass, not a hang."""
+        root = self.plugins()
+        write_plugin(root, 'kit', {
+            'name': 'kit', 'summary': 'a fixture kit', 'enable_knob': 'kit_on',
+            'knobs': {'kit_on': {'kind': 'switch', 'default': 'off',
+                                 'summary': 'whether the kit is carried'}},
+        }, 'def offer(ctx):\n    return None\n')
+        write_plugin(root, 'mid', insert_decl('mid', requires=['kit', 'scoped']),
+                     'def offer(ctx):\n    return None\n')
+        write_plugin(root, 'scoped', insert_decl('scoped', requires=['mid']),
+                     insert_impl('sw-scoped'))
+        sb = self.close_scene()
+
+        self.assertEqual([], self.asked(sb, 'scoped'),
+                         'an off grandparent let the grandchild speak through its on middle')
+        (sb.root / '.superworker' / 'config.json').write_text('{"kit_on": "on"}', encoding='utf-8')
+        self.assertEqual(['scoped'], self.asked(sb, 'scoped'),
+                         'the chain on did not let the grandchild back in')
+
+    def test_the_requires_cell_has_a_shape(self):
+        """An empty list and a self-reference are declaration problems naming the plugin: the
+        first would look dependent while depending on nothing, the second could never hold (the
+        gate asks this plugin before any parent could be on)."""
+        root = self.plugins()
+        write_plugin(root, 'empty', insert_decl('empty', requires=[]),
+                     'def offer(ctx):\n    return None\n')
+        write_plugin(root, 'selfy', insert_decl('selfy', requires=['selfy']),
+                     'def offer(ctx):\n    return None\n')
+        write_plugin(root, 'wrong', insert_decl('wrong', requires='code'),
+                     'def offer(ctx):\n    return None\n')
+
+        problems = '\n'.join(pipeline.registry().validate())
+        self.assertIn("'empty'", problems)
+        self.assertIn('requires is an empty list', problems)
+        self.assertIn("'selfy'", problems)
+        self.assertIn('requires names itself', problems)
+        self.assertIn("'wrong'", problems)
+        self.assertIn('requires must be a non-empty list of plugin names', problems)
 
 
 class TestTheDispatchRehearsal(PluginBase):

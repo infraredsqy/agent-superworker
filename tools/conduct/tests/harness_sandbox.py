@@ -203,20 +203,18 @@ class Sandbox:
                 out.append(uid)
         return out
 
-    def create_cycle(self, cycle_id='cyc', title='test cycle', kind=None, check=True):
+    def create_cycle(self, cycle_id='cyc', title='test cycle', check=True):
         """`cycle create`: a new line, coloring nothing in yet.
 
         `cycle create` colors no node: `cycle add` is how work enters the subgraph afterwards, and
         a case whose subject is that two-step drives both words itself.
         """
         args = ['cycle', 'create', cycle_id, '--title', title]
-        if kind:
-            args += ['--kind', kind]
         self._tool(*args, check=check)
         return cycle_id
 
-    def start_cycle(self, cycle_id='cyc', title='test cycle', nodes=None, kind=None,
-                    parallel=None, check=True):
+    def start_cycle(self, cycle_id='cyc', title='test cycle', nodes=None, parallel=None,
+                    check=True):
         """`cycle start`: create the line AND color and pin its opening nodes.
 
         `nodes` is the line's first subgraph (`--nodes`, comma-joined) and the tool REQUIRES it:
@@ -236,8 +234,6 @@ class Sandbox:
             nodes = self.ready_nodes()
         args = ['cycle', 'start', cycle_id, '--title', title,
                 '--nodes', ','.join(str(n) for n in nodes)]
-        if kind:
-            args += ['--kind', kind]
         if parallel is not None:
             args += ['--parallel', str(parallel)]
         return self._tool(*args, check=check)

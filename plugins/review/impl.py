@@ -22,25 +22,23 @@ of its own -- the same cell the sibling plugin folders take their own declaratio
 nothing is held, and no close-time plugin inserted anything this round -- the moment the line would
 otherwise read as archived. The judgement, in order:
 
-1. the line's kind: a `none` line is pure execution and stays silent unless the line itself states
-   the switch on (its own `policies.review_auto == 'on'` -- explicit, on the line record);
-2. the just-ended step: the node this settle closed (`ctx.node_id` -- the record's `path` step is
+1. the just-ended step: the node this settle closed (`ctx.node_id` -- the record's `path` step is
    laid down in apply, after this seam, so the closed node is named in the context rather than read
    off the path). When it is one of this plugin's own review nodes, the work was judged and passed --
    the drain without a new insert **is** the archive, and the round ends here in silence;
-3. the ceiling (`max_review_rounds`, a count): `unlimited` states no ceiling at all, `0` states that
+2. the ceiling (`max_review_rounds`, a count): `unlimited` states no ceiling at all, `0` states that
    this line never runs a review round, and a chain that states no readable count is no line at all,
    so the drain stays silent -- the same answer a `0` gives. A line that has already had its last
    allowed round archives the same way -- the cap round itself was the last, and it was asked to
    pass or to shelve;
-4. the fork grounds: the acceptance rounds are dispatched **forked from a routing conversation** on
+3. the fork grounds: the acceptance rounds are dispatched **forked from a routing conversation** on
    the host that can do that (the capability file stating `fork: true`, and the line's route-session
    anchor `meta/routes/<line>.json` -- both machine-local, both written by that host half, both only
    ever read here). Without them there is no ground to insert on: the plugin **lets the line
    archive** and raises -- the raise is the one user-visible WARNING channel a plugin door has
    (`WARNING: plugin review failed: ...`), so the skip is never silent (the `review_auto` switch
    off turns it silent by the host's own gate);
-5. otherwise one `mode: auto` review node is offered, deduped by this plugin's own name: while one
+4. otherwise one `mode: auto` review node is offered, deduped by this plugin's own name: while one
    review node is still open the subgraph cannot drain, so rounds run strictly one after another.
 
 **Why the grounds are read and never written here**: this tree's sessions are opened by its own
@@ -101,27 +99,17 @@ def fork_grounds(ctx, cycle_id: str) -> str | None:
 def offer(ctx):
     """The insertion wanted right now, or `None`.
 
-    `None` covers every way the plugin stays silent except the grounds: a `none` line that has not
-    stated the switch itself, a line that never walked anything, a passed review round as the
-    just-ended step (the drain without a new insert is the archive), a ceiling already spent or a
-    count that no layer states readably (the `0` answer: no line, no judgement), and a review node
-    still open on the graph. The grounds are the one silence that must not be quiet: they raise
-    instead, into the plugin door's one user-visible WARNING.
+    `None` covers every way the plugin stays silent except the grounds: a line that never walked
+    anything, a passed review round as the just-ended step (the drain without a new insert is the
+    archive), a ceiling already spent or a count that no layer states readably (the `0` answer: no
+    line, no judgement), and a review node still open on the graph. The grounds are the one silence
+    that must not be quiet: they raise instead, into the plugin door's one user-visible WARNING.
     """
     decl = ctx.declaration(__file__)
     if decl is None:
         return None
     identity = decl.get('name') if isinstance(decl.get('name'), str) and decl.get('name') else 'review'
     cycle = ctx.cycle or {}
-
-    # The line's kind, as the record states it (absent and unknown read as the default `code`): a
-    # `none` line is pure execution, unless the line itself states the switch on.
-    kind = cycle.get('kind')
-    if kind not in ('art', 'doc', 'none'):
-        kind = 'code'
-    stated = _object_of(cycle.get('policies'))
-    if kind == 'none' and stated.get('review_auto') != 'on':
-        return None
 
     # The just-ended step: the node this settle closed. A drain that closed nothing has nothing to
     # judge (and never happens on the real route; a rehearsal may ask this way).

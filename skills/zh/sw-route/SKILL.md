@@ -38,8 +38,8 @@ disable-model-invocation: true
 2. 读项目 `docs/` 与相关规格文档。
 3. **首次冷启动初始化**：若当前工作区还没有 `.superworker/` 记录目录，先执行 `sw init` 初始化（若用户意图落在子目录且工作区位置有歧义，先向用户确认目录），再继续读图或建图。
 4. **读取用户指令清单**：`sw-route` 会话没有派发认领，位置面读到的是空——从管理面读当前生效的约束：运行 `sw instruction list --live`（若当前工作目录可能不在项目根，再显式加 `--project <项目根绝对路径>`），逐条遵守读到的条目，不要猜测。
-5. **建图或改图时**（纯查图跳过），用 `sw config get test_tier` 查看测试档（`full` / `minimal`，默认 `full`）。若该项目尚未配置且本次需要 `minimal`，只问一次并给出建议（demo/快速原型 → `minimal`，长期维护产品 → `full`），由用户拍板后执行 `sw config set test_tier minimal` 写入 `.superworker/config.json`。两档定义见 [`../sw-conduct/SKILL.md`](../sw-conduct/SKILL.md) 的「测试档与验证」。**禁止把配置写入项目根的 `AGENTS.md` / `CLAUDE.md`**；`worktree_mode` 同理，走 `sw config set worktree_mode`。
-6. 读图与 cycle 状态：先调用 `sw dag --help` 确认命令集，再用 `sw dag list` 看图骨架（默认只列未完成节点，`completed` 历史不在其中——确实要看历史时加 `--all` 或 `--status completed`；或针对具体功能用 `sw dag search` 检索；Windows 下正则含 `|` 时改调 `python -X utf8 <checkout>/tools/bin/sw.py dag search ...`），命中节点后用 `sw dag info` 查看详情与直接依赖，需要时按路径读 `spec.md`。同时执行 `sw cycle list` 和 `sw cycle current`，看清各条线与它们手里的活（`cycle list` 印每条线的派生状态——在跑 / 等人 / 暂停 / 归档 / 空转——与线的类型；`cycle current` 不列空转与归档的线）。
+5. **建图或改图时**（纯查图跳过），查看项目的验证档（`full` / `minimal`，默认 `full`；`sw config list` 印得出）。若该项目尚未配置且本次需要 `minimal`，只问一次并给出建议（demo/快速原型 → `minimal`，长期维护产品 → `full`），由用户拍板后执行 `sw config set <档位键> minimal`（键名见 `--help` 的候选）写入 `.superworker/config.json`。两档定义见 [`../sw-conduct/SKILL.md`](../sw-conduct/SKILL.md) 的「测试档与验证」。**禁止把配置写入项目根的 `AGENTS.md` / `CLAUDE.md`**；`worktree_mode` 同理，走 `sw config set worktree_mode`。
+6. 读图与 cycle 状态：先调用 `sw dag --help` 确认命令集，再用 `sw dag list` 看图骨架（默认只列未完成节点，`completed` 历史不在其中——确实要看历史时加 `--all` 或 `--status completed`；或针对具体功能用 `sw dag search` 检索；Windows 下正则含 `|` 时改调 `python -X utf8 <checkout>/tools/bin/sw.py dag search ...`），命中节点后用 `sw dag info` 查看详情与直接依赖，需要时按路径读 `spec.md`。同时执行 `sw cycle list` 和 `sw cycle current`，看清各条线与它们手里的活（`cycle list` 印每条线的派生状态——在跑 / 等人 / 暂停 / 归档 / 空转；`cycle current` 不列空转与归档的线）。
 
 ### 第二步：退一步，对齐要什么
 

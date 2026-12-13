@@ -2,10 +2,10 @@
 
 A plugin is a folder under `plugins/` with two files in it: a declaration (`plugin.json`) and an
 implementation (`impl.py`). The core knows the **kinds** only -- five knob kinds, three timings
-(`close` / `cycle_drain` / `dispatch`), two actions (`insert` / `block`), and the line kinds a
-declaration's `applies_to` may name -- and every name comes from a declaration, merged and
-de-duplicated by the registry (`plugin_registry.py`, loaded here by path); the method a metric
-names points at a skill in the plugin's own folder, which this module never reads.
+(`close` / `cycle_drain` / `dispatch`) and two actions (`insert` / `block`) -- and every name comes
+from a declaration, merged and de-duplicated by the registry (`plugin_registry.py`, loaded here by
+path); the method a metric names points at a skill in the plugin's own folder, which this module
+never reads.
 
 Two questions are asked of a folder, and this module is the one place they are asked:
 
@@ -30,11 +30,13 @@ guesses.
 alike: a switch that resolves to `off` skips that plugin at that timing, whatever its
 implementation would have said -- turning a plugin off is a word knob on the resolution chain
 (node -> line -> project -> global -> factory default), so it needs no second mechanism and the
-plugin itself does not have to know it can be turned off. Beside it stands the **type
-subscription**: a declaration with `applies_to` is asked only on a line whose `kind` is one of the
-words it names, and a declaration without the cell is asked on every line (the shape plugins
-carried before the cell existed). A `none` line -- pure execution -- never sees a type-subscribed
-plugin.
+plugin itself does not have to know it can be turned off. Beside it stands the **dependency**: a
+declaration naming parent plugins (`requires`) is asked only while every parent -- and every
+parent those name in turn, the whole ancestor chain -- is installed, usable, and on with its own
+`enable_knob` at the level in force. The gate is silent -- a dependency that does not hold skips
+the plugin this round without a word, because "the workspace does not carry the code suite" is a
+shape of the workspace, not a fault of the plugin; only a parent switch that cannot be *read*
+leaves a line. A declaration without `requires` has no parent and is asked on its own merits.
 
 **What a plugin may look at is this module's `Context`, and nothing else.** It is handed the cycle,
 the node, the ticket and the graph the caller already read -- never a path to the ledger and never
@@ -438,30 +440,50 @@ def _enabled(plugin: dict, ctx: Context) -> bool:
     if not key:
         return True
     try:
-        return ctx.knob(key) != 'off'
+        return registry().plugin_gate_on(ctx.knob(key))
     except Exception as e:                       # noqa: BLE001
         warn(plugin.get('name') or '?', f'could not read its switch {key!r}', e)
         return False
 
 
-def _subscribed_to_line(plugin: dict, ctx: Context) -> bool:
-    """Whether this plugin is subscribed to the line this round runs on: a declaration without
-    `applies_to` subscribes to nothing (asked everywhere, the shape before the cell existed); one
-    with it is asked only when the line's `kind` is one of the words it names.
+def _dependencies_hold(plugin: dict, by_name: dict, ctx: Context) -> bool:
+    """Whether this plugin's dependencies hold this round: a declaration without `requires` has no
+    parent (asked on its own merits); one with it is asked only while every named parent is in the
+    folder table (installed; a disabled parent is not loaded at all, so it reads as absent), usable
+    (a broken declaration is no parent), and on with its own `enable_knob` at the level in force. A
+    parent that states no switch of its own is always on. The gate is silent by design; a parent
+    switch that cannot be *read* is the one anomaly that leaves a line, naming the child that
+    stayed silent because of it.
 
-    A pure-execution line (`kind: none`) asks no type-subscribed plugin, whatever the declaration
-    claims -- the kind is read after the not-subscribed early returns and short-circuits there, so
-    the invariant holds even when a declaration names `none` itself (a hand-edited file, or one
-    written before the declaration check refused it). A shape problem is the doctor's to report;
-    the gate stays tolerant and reads a broken cell as not subscribed.
+    The whole ancestor chain is walked, not recursed, and every name is marked on the way in: a
+    mutual `requires` between two declarations (the closed-set check refuses a self-reference, not
+    a pair) ends the walk after one pass instead of looping the round to death.
     """
-    applies = _decl(plugin).get('applies_to')
-    if not isinstance(applies, list) or not applies:
-        return True
-    kind = store.cycle_kind_of(ctx.cycle)
-    if kind == 'none':
+    found = _registry_or_none()
+    if found is None:
         return False
-    return kind in applies
+    visited = {plugin.get('name') or '?'}
+    pending = list(found.requires_of(plugin))
+    while pending:
+        name = pending.pop()
+        if name in visited:
+            continue                # a hand-written cycle costs one pass, not a hang
+        visited.add(name)
+        parent = by_name.get(name)
+        if parent is None or not found.usable(parent):
+            return False
+        pending.extend(found.requires_of(parent))
+        parent_key = _decl(parent).get('enable_knob')
+        if not parent_key:
+            continue
+        try:
+            value = ctx.knob(parent_key)
+        except Exception as e:                   # noqa: BLE001
+            warn(plugin.get('name') or '?', f'could not read its parent\'s switch {parent_key!r}', e)
+            return False
+        if not found.plugin_gate_on(value):
+            return False
+    return True
 
 
 def _usable_offer(name: str, offer):
@@ -545,16 +567,19 @@ def insertions(timing: str, ctx: Context) -> list:
     as the caller's fields. Nothing is inserted here -- the graph edit is `insertion.py`'s, and the
     caller places it (`actions._insertions_due`, which also contains the text builder's eager run).
 
-    Two gates stand in front of the door: the plugin's switch (`_enabled`), then the type
-    subscription (`_subscribed_to_line`) -- a plugin that declared `applies_to: ["code"]` is not
-    asked on an art line, and no type-subscribed plugin is asked on a `none` line.
+    Two gates stand in front of the door, the parent question first: the dependencies
+    (`_dependencies_hold`), then the plugin's own switch (`_enabled`) -- a dependency that already
+    fails is why the plugin stays silent, so its own switch is never asked -- and never warns -- on
+    a round its dependency closed the door.
     """
     offers = []
+    found = _registry_or_none()
+    by_name = {} if found is None else {row.get('name'): row for row in found.load_all()}
     for plugin in _by_timing(timing):
         if _decl(plugin).get('action') != 'insert':
             continue
         name = plugin.get('name') or '?'
-        if not _enabled(plugin, ctx) or not _subscribed_to_line(plugin, ctx):
+        if not _dependencies_hold(plugin, by_name, ctx) or not _enabled(plugin, ctx):
             continue
         door = DOORS['insert'][1 if ctx.preview else 0]
         impl = _impl_of(plugin)
@@ -583,16 +608,18 @@ def gates(timing: str, ctx: Context) -> list:
     """One reason string per plugin that says "not now"; an empty list is a green light.
 
     Gates combine with **and**: any one saying no is no. A gate that raises is skipped (its own
-    failure is not a reason to stop somebody's line), and the reason it carries is prose for a human.
-    The same two gates stand in front of this door as stand in front of an offer's (`_enabled`, then
-    `_subscribed_to_line`).
+    failure is not a reason to stop somebody's line), and the reason it carries is prose for a
+    human. The same two gates stand in front of this door as stand in front of an offer's
+    (`_dependencies_hold`, then `_enabled`).
     """
     reasons = []
+    found = _registry_or_none()
+    by_name = {} if found is None else {row.get('name'): row for row in found.load_all()}
     for plugin in _by_timing(timing):
         if _decl(plugin).get('action') != 'block':
             continue
         name = plugin.get('name') or '?'
-        if not _enabled(plugin, ctx) or not _subscribed_to_line(plugin, ctx):
+        if not _dependencies_hold(plugin, by_name, ctx) or not _enabled(plugin, ctx):
             continue
         door = DOORS['block'][1 if ctx.preview else 0]
         impl = _impl_of(plugin)

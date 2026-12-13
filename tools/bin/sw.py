@@ -407,7 +407,8 @@ def _knob_line(name: str, spec: dict) -> str:
 
 def _report_plugins() -> int:
     """Say which plugins are installed and how each one works -- its own summary, the knobs it
-    declares, the methods the outside writes down, the reading sources it computes itself,
+    declares, the parents its `requires` names, the methods the outside writes down, the reading
+    sources it computes itself,
     the commands it contributes -- print every problem the validator found, and count those problems
     for the doctor's exit code.
 
@@ -446,6 +447,9 @@ def _report_plugins() -> int:
             for index, (name, spec) in enumerate(mine):
                 lead = '      knobs: ' if index == 0 else '             '
                 print(lead + _knob_line(name, spec))
+            requires = registry.requires_of(plugin)
+            if requires:
+                print('      requires: ' + ', '.join(requires))
             methods = registry.methods_of(plugin)
             claimed = registry.sources_of(plugin)
             words = registry.commands_of(plugin)

@@ -208,7 +208,9 @@ class TestTheCoreNamesNoPlugin(Base):
 
     What a declaration does NOT invent is the name of the folder it sits in (`load_all`'s `name`): a
     folder is given its name and a declaration merely agrees with it. So it is not one of the six --
-    but the words a declaration invents are, and this check is a plain substring scan over the shipped
+    and neither is the knob that spells that same name (a kit's own switch is the folder's identity
+    word by another spelling: the ordinary-language name no substring scan could police anyway). The
+    words a declaration invents are watched, and this check is a plain substring scan over the shipped
     modules: a declaration that claims a word as ordinary as a command word or a source name makes
     that string the core's to lose, wherever the core used to spell it for its own work.
     """
@@ -223,7 +225,7 @@ class TestTheCoreNamesNoPlugin(Base):
             for group in ('knobs', 'readings', 'commands', 'sources'):
                 cells = decl.get(group)
                 if isinstance(cells, dict):
-                    names |= set(cells)
+                    names |= {key for key in cells if key != plugin.get('name')}
             for cell in (decl.get('metrics') or {}).values():
                 if isinstance(cell, dict):
                     names |= {cell.get('tag'), cell.get('method')}
@@ -261,9 +263,10 @@ class TestTheSkillsNameNoPlugin(Base):
     installed and removed with that plugin.
 
     The folder name is not one of the six here either, and for the same reason the core guard gives --
-    but the words a declaration invents are, so a skill may not carry one any more than a core module
-    may: the scan here is case-insensitive, because a skill's prose is read by a human before it is
-    run.
+    and neither is the knob that spells that name (a kit's own switch is the folder's identity word by
+    another spelling) -- but the words a declaration invents are, so a skill may not carry one any
+    more than a core module may: the scan here is case-insensitive, because a skill's prose is read by
+    a human before it is run.
     """
 
     def outside_names(self) -> set:
@@ -276,7 +279,7 @@ class TestTheSkillsNameNoPlugin(Base):
             for group in ('knobs', 'readings', 'commands', 'sources'):
                 cells = decl.get(group)
                 if isinstance(cells, dict):
-                    names |= set(cells)
+                    names |= {key for key in cells if key != plugin.get('name')}
             for cell in (decl.get('metrics') or {}).values():
                 if isinstance(cell, dict):
                     names |= {cell.get('tag'), cell.get('method')}

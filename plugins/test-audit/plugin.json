@@ -4,7 +4,7 @@
   "enable_knob": "test_audit",
   "timing": "close",
   "action": "insert",
-  "applies_to": ["code"],
+  "requires": ["code"],
   "knobs": {
     "test_audit": {
       "kind": "switch",

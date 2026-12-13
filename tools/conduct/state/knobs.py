@@ -30,12 +30,13 @@ only (`SETTING_LAYERS`). The line's own knobs are the mirror image in two grades
 to the line record; a **chain** knob takes the wide layers too (`parallel`: the line, then the
 project, then the machine, then the factory 1; `model`: the line, then the project -- the spawner
 side answers what is left) -- the line's slot sits on top of the fall-through, and the plan's slot
-count and a line's opening pin read the whole chain. `kind` rides on the line record too, in its own
-cell (the record's `kind` key, not `policies` -- see `_cycle_layer`). A knob a plugin declares is
-read through the whole chain by the plugin host, so it takes all four unless its own declaration
-narrows the set (`layers`, copied in by `plugin_registry.knob_specs`). A value hand-written into a
-layer the knob does not take is *reported* when that layer file is read and never quietly ignored: a
-setting nobody reads is exactly the complaint this table exists to end.
+count and a line's opening pin read the whole chain. The convergence knobs
+(`node_review_rounds` / `on_review_limit`) take all four: one node, one line, one project or the
+machine can carry its own ceiling. A knob a plugin declares is read through the whole chain by the
+plugin host, so it takes all four unless its own declaration narrows the set (`layers`, copied in by
+`plugin_registry.knob_specs`). A value hand-written into a layer the knob does not take is
+*reported* when that layer file is read and never quietly ignored: a setting nobody reads is exactly
+the complaint this table exists to end.
 
 `worktree_mode`'s factory value is a condition rather than a constant (`fork` in a git project, `off`
 otherwise), so its cell states no default and `default_of` computes it. A knob with no default at all
@@ -109,13 +110,24 @@ BUILTIN = {
         'layers': SETTING_LAYERS,
         'summary': 'how many subagents one session may have in flight at once',
     },
-    'test_tier': {
+    # The convergence knobs: the two readings a node's own review-fix loop answers to. Both take
+    # the whole chain, because the ceiling is a per-node decision a line or a project may set for
+    # its own kind of work. The summaries carry the rule their readers judge by.
+    'node_review_rounds': {
+        'kind': 'count',
+        'default': 'unlimited',
+        'layers': LAYERS,
+        'summary': 'how many independent review rounds one node may run inside itself: 0 skips '
+                   'the review-fix loop, unlimited keeps it until the criticals are gone',
+    },
+    'on_review_limit': {
         'kind': 'word',
-        'values': ('full', 'minimal'),
-        'default': 'full',
-        'layers': SETTING_LAYERS,
-        'summary': 'how this project is verified: full runs the whole suite, minimal runs only the '
-                   'few checks the project names',
+        'values': ('stop', 'continue'),
+        'default': 'stop',
+        'layers': LAYERS,
+        'summary': 'what a node does when its capped review rounds end with a critical still '
+                   'open: stop and report to a person, or note the item and carry on to the '
+                   'wrap-up',
     },
     'worktree_mode': {
         'kind': 'word',
@@ -128,8 +140,7 @@ BUILTIN = {
     # The line's own knobs: a knob that takes the line layer rides on the line record, so
     # `sw config set <key> <value> --cycle <id>` is the one door that writes it there. A knob that
     # takes a wide layer too (`parallel`, `model`) is a chain knob: the chain reads it with its own
-    # fall-through, and the line's slot sits on top. `kind` rides on the record as well, but in its
-    # own cell (see `_cycle_layer`): a line's make-up is not a policy.
+    # fall-through, and the line's slot sits on top.
     'when_shelved': {
         'kind': 'word',
         'values': ('stop', 'continue'),
@@ -145,16 +156,6 @@ BUILTIN = {
         'summary': 'how many nodes this line holds and how many sessions it opens at once (a cap: '
                    'whether they can run side by side is the graph\'s call); a line that states '
                    'none inherits the project layer, then the machine layer',
-    },
-    'kind': {
-        'kind': 'word',
-        'values': ('code', 'art', 'doc', 'none'),
-        'default': 'code',
-        'layers': ('cycle',),
-        'summary': 'which work this line carries: type-scoped plugins (a declaration with '
-                   '`applies_to`) are asked only on a matching line, and `none` subscribes none of '
-                   'them; the value rides on the record\'s `kind` cell, and the default `code` '
-                   'writes no key at all',
     },
     'model': {
         'kind': 'word',
@@ -392,17 +393,11 @@ def _cycle_layer(cycle) -> dict:
     (the closing judgement must not die on a hand-edited record). `cycle` is the record itself -- the
     step from an id to a record is `cycle_record`'s, done by whoever holds an id.
 
-    One cell lives outside `policies`: the `kind` knob's value rides on the record's own `kind` key
-    (a line's make-up is not a policy), and the default `code` is the absent key -- both faces of
-    that rule belong to the writer (`state/cycles.py`), so a second spelling here would be a second
-    place to drift.
     """
     if isinstance(cycle, str):
         cycle = cycle_record(None, cycle)
     cycle = cycle if isinstance(cycle, dict) else None
     stated = dict((cycle or {}).get('policies') or {})
-    if cycle is not None and 'kind' in cycle:
-        stated['kind'] = cycle['kind']
     out = {}
     for key, value in stated.items():
         spec = specs().get(key)
@@ -517,32 +512,105 @@ def knob_sources(project: str | None = None, cycle=None, node: str | None = None
     return {key: source for key, (_value, source) in resolve(project, cycle=cycle, node=node).items()}
 
 
+# ── the judges: one rule, every gated reader ─────────────────────────────────
+
+def knob_in_force(value) -> bool:
+    """Whether a knob's value in force lets a gated cell through -- a reading's `when_knob`, a
+    plugin's own switch: stated on the chain, and neither the switch's `off` nor the count's `0`
+    nor the "nobody said anything" `None` of a knob without a factory value. Those are the three
+    spellings of "this knob is dormant" across the kinds the settings chain carries, judged here so
+    every reader keeps the one rule.
+
+    Not `plugin_registry.plugin_gate_on`: that one asks whether a plugin is *on* (only the literal
+    word `off` reads off); this one asks whether a slot is in force *now*.
+    """
+    return value is not None and value != 'off' and value != 0
+
+
+def moot_of(key: str, chain: dict) -> str | None:
+    """Why one engine knob's cell is moot given the chain's values in force -- the reason a
+    dormancy mark spells, or `None` when the knob governs. The engine declares one such rule
+    itself: a review ceiling of 0 skips the review-fix loop (`node_review_rounds`' summary says
+    so), so `on_review_limit` -- what a node does when the capped rounds end with a critical still
+    open -- has nothing left to govern. `chain` is the whole-chain reading (`resolve`'s shape:
+    `{key: (value, source)}`), so the rule lives once and every reader of that dormancy asks here.
+    """
+    if key == 'on_review_limit':
+        value = (chain.get('node_review_rounds') or (None, 'builtin'))[0]
+        if value == 0:
+            return 'node_review_rounds = 0'
+    return None
+
+
 # ── the ticket readings: what a worker is asked for ─────────────────────────
 
 def ticket_readings(project: str | None = None, cycle=None, node: str | None = None) -> list:
     """The reading keys a worker is asked for, in declaration order.
 
-    Narrowed by two things, and both are the declaration's own data: only `source: ticket` readings
-    are asked (only the session that ran the verification can measure them; a number a tool computes
-    is never asked of a worker), and only those whose `when_knob` has a value in force on the chain
-    -- some layer states it, or the declaration gives it a factory `default`. A threshold with
-    neither is "not configured" and would be measured for nothing, which is why it is not asked. Note
-    that a declared default counts as in force: the closing judgement already uses it, so the form
-    that asks for the number has to ask too. `node` is the node the asking reader has in hand: the
-    closing judgement resolves with it, so the form that asks a worker for the number has to resolve
-    with it too, or a threshold written on one node's own layer would judge but never be asked. With
-    no node named the answer is the chain's own (`cycle` and wider). This is the same reading the
-    form and the closing judgement use; the words each reading is asked with are the declaration's.
+    Narrowed by two gates on one resolved chain:
+
+    * **The declaring plugin may ask this round.** The same judgement the plugin host's door makes,
+      read off the chain instead of a live context: the declaring plugin's own switch is on
+      (`plugin_registry.plugin_gate_on`), and every parent its `requires` names -- transitively,
+      with a visited set so a hand-written cycle costs one pass -- is installed, usable, and on
+      with its own switch. A workspace whose kit is off asks nobody to measure a code-engineering
+      number: the slot's question would hang in a form no plugin of this line can judge.
+    * **The value is in force.** The `when_knob` gate reads the settings chain's one in-force rule
+      (`knob_in_force`): `off`, `0`, and an unstated value -- no layer says anything and no factory
+      default stands under it -- all leave the slot out, because measuring it would be judged by no
+      one. Note that a declared default counts as in force: the closing judgement already uses it,
+      so the form that asks for the number has to ask too.
+
+    Only `source: ticket` readings are asked either way (only the session that ran the verification
+    can measure them; a number a tool computes is never asked of a worker). `node` is the node the
+    asking reader has in hand: the closing judgement resolves with it, so the form that asks a
+    worker for the number has to resolve with it too, or a threshold written on one node's own
+    layer would judge but never be asked. With no node named the answer is the chain's own (`cycle`
+    and wider). This is the same reading the form and the closing judgement use; the words each
+    reading is asked with are the declaration's.
     """
     effective = resolve(project, cycle=cycle, node=node)
+    registry = _registry()
+    folders = {row.get('name'): row for row in registry.load_all()}
+    # The dependency answers are worked out once per plugin: the walk from one declaration visits
+    # every ancestor it names, so two slots of one line do not walk the same chain twice.
+    holds: dict = {}
+
+    def may_ask(name) -> bool:
+        if name in holds:
+            return holds[name]
+        visited = set()
+        pending = [name]
+        answer = True
+        while pending and answer:
+            current = pending.pop()
+            if current in visited:
+                continue                      # a hand-written cycle costs one pass, not a hang
+            visited.add(current)
+            row = folders.get(current)
+            # Not installed (a disabled parent is not loaded either), or a declaration that cannot
+            # be honoured: neither is a parent this chain can stand on.
+            if row is None or not registry.usable(row):
+                answer = False
+                break
+            key = (row.get('decl') or {}).get('enable_knob') if isinstance(row.get('decl'), dict) else None
+            if key and not registry.plugin_gate_on(effective.get(key, (None, 'builtin'))[0]):
+                answer = False
+                break
+            pending.extend(registry.requires_of(row))
+        holds[name] = answer
+        return answer
+
     out = []
-    for reading in _registry().readings():
+    for reading in registry.readings():
         if reading.get('source') != 'ticket':
+            continue
+        if not may_ask(reading.get('plugin')):
             continue
         when = reading.get('when_knob') or ''
         if when:
             value, _source = effective.get(when, (None, 'builtin'))
-            if value is None:
+            if not knob_in_force(value):
                 continue
         out.append(reading['key'])
     return out

@@ -23,7 +23,7 @@ sw advance --json
 ```
 
 - Multiple cycles can be created concurrently without any status lock; bare `sw advance` requires `--cycle <id>` when several lines hold nodes and no pointer is written.
-- `--nodes` is **required**: it is the line's first subgraph, and only nodes in that set are ever scheduled. The ready ones among them are pinned in ranking order (`--kind` defaults to `code`; `--parallel` reads the chain when left out). A start that cannot pin one ready node refuses and no line stands. `--title` takes only the user's exact words (used as the cycle name, never injected into prompts).
+- `--nodes` is **required**: it is the line's first subgraph, and only nodes in that set are ever scheduled. The ready ones among them are pinned in ranking order (`--parallel` reads the chain when left out). A start that cannot pin one ready node refuses and no line stands. `--title` takes only the user's exact words (used as the cycle name, never injected into prompts).
 
 ## Stopping After `sw advance`
 

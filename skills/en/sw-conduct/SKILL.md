@@ -28,11 +28,10 @@ Read the settings below at Prepare steps 0 and 2 and record them under "Facts ch
 | Mode (`mode`) | `manual` / `checkpoint` / `auto` | `sw dag info` | Stopping points and whether user questions are allowed |
 | Weight (`weight`) | `light` / omitted (`standard`) | `sw dag info` | Who performs Execute and Fix |
 | Method (`method`) | `method: <skill name>` in `spec.md` | Read `spec.md` | Runs the node via a named skill; overrides `weight` |
-| Test tier (`test_tier`) | `full` / `minimal` (default `full`) | `sw config get test_tier` | Test authoring and per-round/close verification |
+| Test tier | `full` / `minimal` (default `full`) | `sw config list` — the verification-tier row | Test authoring and per-round/close verification |
 | Worktree mode | `off` / `fork` (default) / `reuse` | `sw config get worktree_mode` | Prepare fork and close merge-back (see [`docs/git-and-worktree.md`](docs/git-and-worktree.md)) |
 | Subagent cap | Positive integer | `sw config get max_agents` | Concurrent subagent limit (see [`../shared/superworker/subagents.md`](../shared/superworker/subagents.md)) |
 | Parallelism (`parallel`) | Positive integer | `Policy:` line of `sw cycle current` | Max nodes held concurrently by this cycle |
-| Line kind (`kind`) | `code` / `art` / `doc` / `none` | The line record's own cell (default `code`) | Which type-scoped plugins are asked on this line (see [`docs/conduct-node-tags.md`](docs/conduct-node-tags.md)) |
 
 ### Mode (`mode`)
 
@@ -62,7 +61,7 @@ When `spec.md` contains `method: <skill name>`, read `~/.zcode/skills/<skill nam
 
 ### Test Tier and Verification
 
-Read `sw config get test_tier` at Prepare step 2 and pass it in dispatch supplements to Execute / Review / Fix (follow it yourself on `light` nodes). This is a project-level setting and does not belong in `spec.md`.
+Read the verification tier (`sw config list`) at Prepare step 2 and pass it in dispatch supplements to Execute / Review / Fix (follow it yourself on `light` nodes). This is a project-level setting and does not belong in `spec.md`.
 
 | Aspect | `full` | `minimal` |
 |---|---|---|
@@ -121,7 +120,7 @@ sw instruction list --node <node id>
 4. Read sibling `intention.md` if present (strictly read-only); if absent, treat `spec.md` as read-only `intention.md`.
 5. If `spec.md` contains `method: <skill name>`, read that skill's `SKILL.md` and follow "Method."
 6. Read reference files cited in `spec.md`, plus project `CLAUDE.md` and relevant `docs/`.
-7. Read `sw config get test_tier`, `sw config get worktree_mode`, `sw config get max_agents`, and `sw cycle current`; record them in `run.md` under "Facts checked."
+7. Read the verification tier (`sw config list`), then `sw config get worktree_mode`, `sw config get max_agents`, and `sw cycle current`; record them in `run.md` under "Facts checked."
 
 ### 3. Validate the Spec (Gate Before Work)
 

@@ -142,7 +142,6 @@ cycle_sink_ids = _STATE_CYCLES.cycle_sink_ids
 cycle_empty_subgraph_reason = _STATE_CYCLES.cycle_empty_subgraph_reason
 drop_node_from_cycles = _STATE_CYCLES.drop_node_from_cycles
 cycle_paused = _STATE_CYCLES.cycle_paused
-cycle_kind_of = _STATE_CYCLES.cycle_kind_of
 cycle_schedule_block = _STATE_CYCLES.cycle_schedule_block
 default_cycle_id = _STATE_CYCLES.default_cycle_id
 resolve_default_cycle = _STATE_CYCLES.resolve_default_cycle

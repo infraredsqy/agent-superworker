@@ -124,8 +124,8 @@ class JudgementCase(unittest.TestCase):
                 json.dumps({'v': 1, 'session': 'session-route', 'at': '2020-01-01T00:00:00Z'}),
                 encoding='utf-8')
 
-    def scene(self, *, kind: str | None = None, policies: dict | None = None,
-              rounds: int = 0, closed: str | None = None, open_review: bool = False,
+    def scene(self, *, policies: dict | None = None, rounds: int = 0,
+              closed: str | None = None, open_review: bool = False,
               knobs: dict | None = None, cycle_id: str = 'c1') -> Ctx:
         """The drained line: `rounds` completed review rounds walked, ordinary work just closed.
 
@@ -145,7 +145,7 @@ class JudgementCase(unittest.TestCase):
             live = 'review-open'
             nodes[live] = {'status': 'todo', 'inserted_by': IDENTITY, 'title': 'an open round'}
             subgraph.append(live)
-        cycle = {'id': cycle_id, 'title': f'cycle {cycle_id}', 'kind': kind,
+        cycle = {'id': cycle_id, 'title': f'cycle {cycle_id}',
                  'policies': policies, 'nodes': subgraph,
                  'path': [{'node': self.WORK, 'started_at': None,
                            'ended_at': '2020-01-01T00:00:03Z', 'result': 'completed'}]}
@@ -160,17 +160,6 @@ class JudgementCase(unittest.TestCase):
 
 
 class TestTheJudgementChain(JudgementCase):
-
-    def test_a_none_line_stays_silent_unless_the_line_itself_states_the_switch(self):
-        """A pure-execution line gets no review round; the line naming `review_auto: on` in its own
-        policies asks for one, and then the ordinary judgement runs."""
-        self.grounds()
-        silent = self.offer(self.scene(kind='none'))
-        self.assertIsNone(silent, 'a none line without its own switch got a round')
-
-        stated = self.scene(kind='none', policies=self.SWITCH_ON)
-        made = self.offer(stated)
-        self.assertTrue(made, 'a none line that states the switch on got no round')
 
     def test_a_plain_code_line_ships_silent_the_factory_default_is_off(self):
         """This tree ships the switch off at the factory: a code line that states nothing resolves

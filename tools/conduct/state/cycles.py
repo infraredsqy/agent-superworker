@@ -2,8 +2,8 @@
 
 Owns the verbs of `sw cycle` -- create / start / add / pause / resume / rename / list / current /
 show / close / retry -- plus the readings a line's record answers for: its **subgraph**
-(`cycle_nodes_of` and the derived readings around it), its **kind**, and the **default line**
-(`default_cycle_id` / `resolve_default_cycle`, the top-level `current` pointer).
+(`cycle_nodes_of` and the derived readings around it) and the **default line** (`default_cycle_id` /
+`resolve_default_cycle`, the top-level `current` pointer).
 
 The write side is where ownership is decided. A line's subgraph (`nodes`) is colored in **explicitly
 at creation or after** -- `cycle start --nodes`, `cycle add`, `hold` -- and only nodes in the set are
@@ -21,10 +21,8 @@ factory value are read off the knob table and this file keeps no second copy, so
 (`sw config set <key> <value> --cycle <id>`), the chain's own reading and this record-side writer
 cannot drift apart. A knob that also takes a wide layer (`parallel` and `model`) is a chain knob --
 the chain reads it with its own fall-through to the project layer, so folding it here would read as
-"one line can override the project" where the chain says otherwise -- and `kind` is a chain knob of
-the other kind: its value lives on the record's `kind` cell, never in `policies`, so the two
-spellings of a line's make-up do not melt into one another. The readings that print a whole set lay
-the chain's answers on top (`_policy_line`, the `Policy:` row).
+"one line can override the project" where the chain says otherwise. The readings that print a whole
+set lay the chain's answers on top (`_policy_line`, the `Policy:` row).
 
 A line carries no status word. The five states a human reads -- running / waiting / paused /
 archived / idle -- are derived (`planner`'s `cycle_derived_state` through `_load_pipeline`): the
@@ -82,13 +80,6 @@ def cycle_paused(record: dict) -> bool:
     """The explicit pause bit: a line the word `cycle pause` put on pause. Absent reads as not
     paused."""
     return record.get('paused') is True
-
-
-def cycle_kind_of(record: dict) -> str:
-    """The work kind one line declared: the word on the record; absent (the default) or an unknown
-    word reads `code` -- the write side refuses an unknown word, the read side stays tolerant."""
-    kind = record.get('kind')
-    return kind if kind in knobs.BUILTIN['kind']['values'] else 'code'
 
 
 def cycle_archived(record: dict, nodes: dict) -> bool:
@@ -257,26 +248,9 @@ def resolve_default_cycle(state: dict) -> dict | None:
     return running[0] if len(running) == 1 else None
 
 
-# ── the kind: judged at the door, read tolerantly ────────────────────────────
-
-def _cycle_kind_or_refuse(kind, verb: str) -> str | None:
-    """One work kind from the command line: absent reads as the default `code`; anything outside
-    the vocabulary is refused with the words it could have been."""
-    if kind is None:
-        return None
-    values = knobs.BUILTIN['kind']['values']
-    if kind not in values:
-        print(f'Error: {verb}: kind {kind!r} is not one of {list(values)} '
-              f'(the default is `code`; `none` subscribes no type-scoped plugin)', file=sys.stderr)
-        sys.exit(2)
-    return kind
-
-
-def _entry(cycles: list, verb: str, cycle_id: str, title: str | None, kind, now: str) -> dict:
-    """The block both set-up verbs share: the kind is judged (absent = the default `code`), the id
-    must be unused, and no key beyond what was stated lands (a `code` line writes no `kind` key at
-    all)."""
-    kind = _cycle_kind_or_refuse(kind, verb)
+def _entry(cycles: list, cycle_id: str, title: str | None, now: str) -> dict:
+    """The block both set-up verbs share: the id must be unused, and no key beyond what was stated
+    lands."""
     for c in cycles:
         if c['id'] == cycle_id:
             print(f'Error: cycle "{cycle_id}" already exists', file=sys.stderr)
@@ -289,8 +263,6 @@ def _entry(cycles: list, verb: str, cycle_id: str, title: str | None, kind, now:
         'holding': [], 'path': [],
         'created_at': now, 'updated_at': now,
     }
-    if kind is not None and kind != 'code':
-        entry['kind'] = kind
     return entry
 
 
@@ -342,7 +314,7 @@ def _refuse_conflict(how: str, node_id: str, other_id, verb: str) -> None:
 
 # ── the set-up verbs ─────────────────────────────────────────────────────────
 
-def cmd_cycle_create(cycle_id: str, title: str | None, kind=None) -> None:
+def cmd_cycle_create(cycle_id: str, title: str | None) -> None:
     """Create a line of work, coloring nothing in: `sw cycle add` is how work enters its subgraph,
     and `hold` is how a node is claimed into it.
 
@@ -351,14 +323,12 @@ def cmd_cycle_create(cycle_id: str, title: str | None, kind=None) -> None:
     at a time -- and a bare `advance` lands on the default line (`cycle start`'s pointer, then the
     single line holding nodes).
     """
-    _cycle_kind_or_refuse(kind, 'sw cycle create')
     with _ledger_lock():
         state = _read_state()
-        entry = _entry(state['cycles'], 'sw cycle create', cycle_id, title, kind, _now())
+        entry = _entry(state['cycles'], cycle_id, title, _now())
         state['cycles'].append(entry)
         _write_state(state)
-    print(f'CREATED: cycle "{cycle_id}"'
-          + (f' (kind={entry["kind"]})' if 'kind' in entry else ''))
+    print(f'CREATED: cycle "{cycle_id}"')
 
 
 def _split_nodes(raw) -> list:
@@ -378,8 +348,7 @@ def _split_nodes(raw) -> list:
     return out
 
 
-def cmd_cycle_start(cycle_id: str, title: str | None, nodes=None, kind=None,
-                    parallel=None) -> None:
+def cmd_cycle_start(cycle_id: str, title: str | None, nodes=None, parallel=None) -> None:
     """Create a line AND color and pin its opening nodes: one command.
 
     `--nodes` is the line's first subgraph, and it is **required**: ownership is explicit from
@@ -430,7 +399,7 @@ def cmd_cycle_start(cycle_id: str, title: str | None, nodes=None, kind=None,
                   f'first. Nothing was created.', file=sys.stderr)
             sys.exit(2)
         now = _now()
-        entry = _entry(state['cycles'], 'sw cycle start', cycle_id, title, kind, now)
+        entry = _entry(state['cycles'], cycle_id, title, now)
         if stated is not None:
             entry['policies'] = {'parallel': stated}
         # The line's subgraph is exactly what it was told to color; the pins come out of that
@@ -441,8 +410,7 @@ def cmd_cycle_start(cycle_id: str, title: str | None, nodes=None, kind=None,
         # The default-line pointer is explicit from here on: this line is where an unnamed call lands.
         state['current'] = entry['id']
         _write_state(state)
-    print(f'CREATED: cycle "{cycle_id}"'
-          + (f' (kind={entry["kind"]})' if 'kind' in entry else ''))
+    print(f'CREATED: cycle "{cycle_id}"')
     print(f'STARTED: cycle "{cycle_id}" → {ranked[0].get("title", ranked[0]["id"])}'
           + (f'  ({len(ranked)} node(s) pinned)' if len(ranked) > 1 else ''))
 
@@ -515,8 +483,8 @@ def cmd_cycle_list() -> None:
         return
     pipeline = _load_pipeline()
     nodes = _read_dag() or {}
-    print(f'{"ID":<22} {"Title":<34} {"State":<12} {"Kind":<8} {"Steps":<6} {"Node":<10}')
-    print('-' * 96)
+    print(f'{"ID":<22} {"Title":<34} {"State":<12} {"Steps":<6} {"Node":<10}')
+    print('-' * 88)
     for c in state['cycles']:
         holding = _holding_ids(c)
         node = holding[0][:8] if holding else '-'
@@ -524,7 +492,7 @@ def cmd_cycle_list() -> None:
             node += f'+{len(holding) - 1}'
         word = pipeline.cycle_derived_state(c, nodes)
         print(f'{c["id"]:<22} {c.get("title","?"):<34} '
-              f'{word:<12} {cycle_kind_of(c):<8} {len(c.get("path") or []):<6} {node:<10}')
+              f'{word:<12} {len(c.get("path") or []):<6} {node:<10}')
 
 
 def cmd_cycle_current() -> None:
@@ -551,7 +519,7 @@ def cmd_cycle_current() -> None:
         # ● running, ○ waiting on a human or paused -- one glance says whether this line moves on
         # by itself.
         mark = '●' if word == 'running' else '○'
-        print(f'{mark} {c["id"]} — {c.get("title","")}  [{word}]  kind: {cycle_kind_of(c)}')
+        print(f'{mark} {c["id"]} — {c.get("title","")}  [{word}]')
         print(f'  Policy: {_policy_line(c)}  Steps walked: {len(c.get("path") or [])}')
         holding = _holding_of(c)
         if holding:
@@ -731,26 +699,17 @@ def cmd_cycle_rename(cycle_id: str, title: str) -> None:
 # knobs the table declares for the cycle layer and for no wide layer. A knob that also takes a wide
 # layer (`parallel`) is a chain knob -- the chain reads it with its own fall-through to the project
 # layer, so folding it here would read as "one line can override the machine" where the chain says
-# otherwise. `kind` is a chain knob of the other kind: its value lives on the record's own `kind`
-# cell, never in `policies`, so the two spellings of a line's make-up do not melt into one another.
-#
-# The tables below are derived from `knobs.specs()` -- no plugin's name is spelled in this file.
+# otherwise. The tables below are derived from `knobs.specs()` -- no plugin's name is spelled in
+# this file.
 
-#: The knob whose value lives on the record itself rather than in `policies`: a line's make-up is
-#: not a policy, so the `kind` knob reads and writes the record's `kind` cell, and the default
-#: `code` is the absent key, never a written word.
-_RECORD_KEY = 'kind'
-
-#: The folded table: every knob that takes the cycle layer and no wide layer -- except `kind`,
-#: whose value lives on the record's own cell (see `_RECORD_KEY`) and never folds into `policies`.
-#: What `cycle_policy` reads, and what the record side answers for.
+#: The folded table: every knob that takes the cycle layer and no wide layer. What `cycle_policy`
+#: reads, and what the record side answers for.
 _SPECS = {key: cell for key, cell in knobs.specs().items()
-          if key != _RECORD_KEY
-          and 'cycle' in knobs.layers_of(cell)
+          if 'cycle' in knobs.layers_of(cell)
           and not ({'project', 'global'} & set(knobs.layers_of(cell)))}
 #: The gate table: every knob that takes the cycle layer at all -- the same cells the chain reads,
-#: so a write refuses exactly what a read would skip. `parallel`, `model` and `kind` live here
-#: beside the folded set.
+#: so a write refuses exactly what a read would skip. `parallel` and `model` live here beside the
+#: folded set.
 POLICY_SPECS = {key: cell for key, cell in knobs.specs().items()
                 if 'cycle' in knobs.layers_of(cell)}
 #: The knobs every line carries a value for, in the order a reading prints them. Their defaults are
@@ -786,10 +745,10 @@ def cycle_policy(cycle: dict) -> dict:
     plus every value the line states on its own record, parsed by its kind.
 
     A value the kind refuses (a hand-edited record) is read as not stated rather than raising: the
-    reading side of a state record is tolerant, the writing side is what refuses. `parallel`,
-    `model` and `kind` are not in the set -- the chain reads the first two (`pipeline.cycle_parallel`,
-    and `_policy_line`'s route reading below) and the record's own `kind` cell carries the third; the
-    readings that print a whole set lay the chain's answers on top.
+    reading side of a state record is tolerant, the writing side is what refuses. `parallel` and
+    `model` are not in the set -- the chain reads them (`pipeline.cycle_parallel`, and
+    `_policy_line`'s route reading below); the readings that print a whole set lay the chain's
+    answers on top.
     """
     stated = cycle.get('policies') or {}
     out = dict(POLICY_DEFAULTS)
@@ -879,9 +838,7 @@ def write_cycle_policy(cycle_id: str, key: str, value) -> dict:
     effective policy set.
 
     **The one writer of this part of the cycle record**: `sw config set <key> <value> --cycle <id>`
-    is its one door, so the record has one writer and one place where its `updated_at` moves. The
-    `kind` knob is the one detour: its value lives on the record's own `kind` cell -- a line's
-    make-up is not a policy -- and the default `code` is the absent key, never a written word.
+    is its one door, so the record has one writer and one place where its `updated_at` moves.
     """
     if key not in POLICY_SPECS:
         print(f'Error: unknown policy {key!r}; valid keys: {list(POLICY_KEYS)}', file=sys.stderr)
@@ -889,17 +846,11 @@ def write_cycle_policy(cycle_id: str, key: str, value) -> dict:
     with _ledger_lock():
         state = _read_state()
         cycle = _find_cycle(state, cycle_id)
-        if key == _RECORD_KEY:
-            if value is None or value == 'code':
-                cycle.pop(_RECORD_KEY, None)
-            else:
-                cycle[_RECORD_KEY] = value
+        policies = cycle.setdefault('policies', {})
+        if value is None:
+            policies.pop(key, None)
         else:
-            policies = cycle.setdefault('policies', {})
-            if value is None:
-                policies.pop(key, None)
-            else:
-                policies[key] = value
+            policies[key] = value
         cycle['updated_at'] = _now()
         _write_state(state)
         return cycle_policy(cycle)

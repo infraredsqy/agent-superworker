@@ -8,7 +8,7 @@
     "review_auto": {
       "kind": "switch",
       "default": "off",
-      "summary": "whether a drained line inserts an acceptance-review node (a `none` line stays silent unless the line itself states this knob on)"
+      "summary": "whether a drained line inserts an acceptance-review node"
     },
     "max_review_rounds": {
       "kind": "count",

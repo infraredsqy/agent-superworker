@@ -4,7 +4,7 @@
   "enable_knob": "issue_pool",
   "timing": "close",
   "action": "insert",
-  "applies_to": ["code"],
+  "requires": ["code"],
   "commands": {
     "issue": {
       "summary": "the issue pool",

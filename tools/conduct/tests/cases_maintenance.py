@@ -939,24 +939,25 @@ class TestPoolThresholds(ThresholdCases, Base):
 
 
 class ScopeCases:
-    """What the plugin reads, and from where: the ticket, the pool tool, and the code branch only."""
+    """What the plugin reads, and from where: the ticket, the pool tool, and the kit gate."""
 
     DEBT = None
 
-    def test_a_line_that_is_not_about_code_reads_the_number_and_does_nothing(self):
-        """Another KIND of line reads the same number (both the line and the number are in hand) but
-        does nothing -- these metrics belong to the code branch, and the line's own `kind` is where
-        that is declared."""
+    def test_a_workspace_off_the_kit_reads_the_number_and_does_nothing(self):
+        """A workspace whose kit is off (`code = off` on the project layer) reads the same number
+        (both the line and the number are in hand) but inserts nothing -- these debts hang off the
+        code kit by `requires`, and the kit's own switch is the one place that silence is stated."""
         sb = self.make()
         sb.add_node(NODE, 'Write copy', mode='auto')
         sb.add_node(NODE2, 'Write copy 2', mode='auto', deps=[NODE])
-        sb.start_cycle(nodes=[NODE, NODE2], kind='doc')
+        sb.start_cycle(nodes=[NODE, NODE2])
         state_line(sb, self.DEBT, 1)
+        (sb.root / '.superworker' / 'config.json').write_text('{"code": "off"}', encoding='utf-8')
         sb.advance()['plan']
         self.DEBT.report(sb, NODE, self.DEBT.over)
 
         # the number and the line are both in hand and the crossing counts: the reason for doing
-        # nothing is that this line is not the code branch
+        # nothing is that this workspace does not carry the code kit
         self.assertEqual(pipeline.resolve_knob(sb.root, self.DEBT.line, cycle=sb.cycle()), 1)
         self.assertEqual(close_offers(sb), [])
 
@@ -1198,12 +1199,16 @@ class TestPoolDedup(DedupCases, Base):
 
 @contextlib.contextmanager
 def plugins_only(name):
-    """The shipped plugins tree with only `name`'s folder in it: one plugin installed, one gone.
+    """The shipped plugins tree with only `name`'s folder in it, plus the parents its declaration
+    requires: one plugin installed alone, everything else gone.
 
-    The folder is COPIED into a throwaway directory and the scan is pointed there
+    The folders are COPIED into a throwaway directory and the scan is pointed there
     (`SUPERWORKER_PLUGINS_DIR`), because "the folder was deleted" is a state of THIS tree and the suite must
-    not delete the tree's own folder to produce it. What the copy lands in is shaped like the
-    checkout it came from: `<tmp>/plugins/<name>/` is the folder, and the checkout's own
+    not delete the tree's own folder to produce it. A declaration's `requires` names parents that
+    must be installed for the plugin to run at all (the host's gate skips it whole otherwise), so a
+    copy without them would not be running the folder this checkout ships -- the required folders
+    travel with the child, transitively, and nothing else does. What the copy lands in is shaped
+    like the checkout it came from: `<tmp>/plugins/<name>/` is the folder, and the checkout's own
     `tools/shared/` is copied beside it, because a plugin's tool walks up from its own place for the
     shared libraries (`shared/loader.py`) -- a plugin folder is a part of a checkout, and a fixture
     that handed it those libraries some other way would no longer be running the folder this
@@ -1213,8 +1218,16 @@ def plugins_only(name):
     assert source.is_dir(), f'{source} is not the shipped plugin folder'
     with tempfile.TemporaryDirectory(prefix='conduct-plugins-one-') as tmp:
         base = Path(tmp)
-        shutil.copytree(source, base / 'plugins' / name,
-                        ignore=shutil.ignore_patterns('__pycache__'))
+        wanted, seen = [name], {name}
+        while wanted:
+            decl = json.loads((PLUGINS_DIR / wanted.pop() / 'plugin.json').read_text(encoding='utf-8'))
+            for parent in decl.get('requires') or []:
+                if isinstance(parent, str) and parent not in seen and (PLUGINS_DIR / parent).is_dir():
+                    seen.add(parent)
+                    wanted.append(parent)
+        for folder in sorted(seen):
+            shutil.copytree(PLUGINS_DIR / folder, base / 'plugins' / folder,
+                            ignore=shutil.ignore_patterns('__pycache__'))
         shared = base / 'tools' / 'shared'
         shared.mkdir(parents=True)
         for path in sorted((TOOLS_DIR / 'shared').glob('*.py')):

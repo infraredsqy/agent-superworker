@@ -1,6 +1,6 @@
 # Conduct: Explicit Subgraph Coloring
 
-> Design reference for **how a line owns its work**: the `nodes` subgraph, the exclusivity gate, `unassigned`, and the line's `kind`.
+> Design reference for **how a line owns its work**: the `nodes` subgraph, the exclusivity gate, and how an `unassigned` node is taken in.
 > For state and advancement contracts, see [`./conduct-state.md`](./conduct-state.md); for dispatch, see [`./conduct-dsh-dispatch.md`](./conduct-dsh-dispatch.md); for instruction scope visibility across concurrent cycles, see the session launch and instruction reading section in [`./conduct-state.md`](./conduct-state.md) (instructions exist at two levels only: `global` and `cycle`).
 >
 > Core rule in one sentence: **Only nodes a line colors into its `nodes` subgraph are ever scheduled; one unfinished node belongs to one line at a time; work no line owns reads as `unassigned` and never runs by itself.**

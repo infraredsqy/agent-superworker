@@ -1,6 +1,6 @@
 # conduct：显式子图着色
 
-> 本文件说明**一条线怎么拥有自己的活**：`nodes` 子图、独占闸、`unassigned`、线的 `kind`。
+> 本文件说明**一条线怎么拥有自己的活**：`nodes` 子图、独占闸，以及 `unassigned` 节点怎么被收编。
 > 状态与推进契约见 [`./conduct-state.md`](./conduct-state.md)；派发链见 [`./conduct-dsh-dispatch.md`](./conduct-dsh-dispatch.md)；多条 cycle 并行时指令作用域的可见性规则，见状态契约中的「会话唤醒、指令读取与收尾顺序」一节（指令聚焦 `global` 与 `cycle` 两级）。
 >
 > 核心规则一句话：**只有被染进一条线 `nodes` 子图的节点会被排到；一个未完成节点同一时刻至多属一条线；谁都不拥有的活读作 `unassigned`，它永远不会自己跑起来。**

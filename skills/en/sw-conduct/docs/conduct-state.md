@@ -113,7 +113,7 @@ Each invariant below prevented a real production bug:
 ## 9. Plugins and the Maintenance Channel
 
 **A plugin is a directory**: `plugins/<name>/` holds up to four parts:
-1. **Declaration (`plugin.json`)**: Pure data declaring timing, the parent plugins it depends on (`requires`), registered knobs and readings, action type, per metric the method name (the dedupe identity), command words, and auxiliary `files`.
+1. **Declaration (`plugin.json`)**: Pure data declaring timing, the parent plugins it depends on (`requires`), its switch knob (`enable_knob`), registered knobs and readings, action type, per metric the method name (the dedupe identity), command words, and auxiliary `files`.
 2. **Implementation (`impl.py`)**: Executable Python module invoked at the declared timing (or run as a script for declared `sw <word>` commands).
 3. **Bundled skills (`skills/<lang>/<method>/`)**: Linked by `install.ps1` (e.g., `install.ps1 -SkillsFor zcode`) into `~/.zcode/skills/<method>/` so skills install and uninstall alongside the plugin.
 4. **Plugin tools (`tools/`)**: Optional plugin-private helper scripts shipped inside the same folder.

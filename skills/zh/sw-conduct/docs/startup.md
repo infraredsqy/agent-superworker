@@ -27,7 +27,7 @@ sw advance --json
 
 ## `sw advance` 之后的收手规则
 
-`sw advance` 会按图排名钉住可用槽位（最多 `parallel` 个）、落地 prompt 与本轮 run 文档，并调用 spawner（`dsh` / `zcode`，可用 `--spawner <dsh|zcode|path>` 临时指定或由线层 `spawner` 策略决定）开出会话：
+`sw advance` 会按图排名钉住可用槽位（最多 `parallel` 个）、落地 prompt，并调用 spawner（`dsh` / `zcode`，可用 `--spawner <dsh|zcode|path>` 临时指定或由线层 `spawner` 策略决定）开出会话：
 - **spawner 派发成功**：新会话已在宿主中打开，本会话到此结束，**不要等待**。
 - **派发失败（`spawn_error`）**：spawner 落下降级标记且会话未打开；把 prompt 路径与调用行（`/sw-conduct <node_id> [pipeline]`）交给用户后收手。
 

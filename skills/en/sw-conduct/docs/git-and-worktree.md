@@ -1,6 +1,6 @@
 # Git Sync, the Record Repository, and Worktree Runbook
 
-> When to read this: Prepare step 0 (sync conflicts), Prepare step 4 (creating a worktree), or Close steps 3 & 7 (merge-back and record commits).
+> When to read this: while `worktree_mode` is not `off` (Prepare step 4 forks, Close steps 3–4 merge back and clean up), or when handling git sync conflicts (Prepare step 0) or record-repository commits (Close step 7).
 
 ## 1. `.superworker/` Sync and Conflict Handling
 
@@ -50,7 +50,7 @@ Then run `sw init` once to plant the `info/exclude` line, and `sw doctor`'s `rec
 
 ## 2. `worktree_mode` and Fork / Merge-Back Runbook
 
-`sw config get worktree_mode` options (update via `sw config set worktree_mode <value>`):
+`worktree_mode` options (inspect via `sw config describe` or `sw config get worktree_mode`; update via `sw config set worktree_mode <value>`):
 
 | Mode | Behavior |
 |---|---|
@@ -92,7 +92,7 @@ Record the main tree's current branch (`git rev-parse --abbrev-ref HEAD`) as the
 
 ### 2. Working Inside the Worktree
 
-- Point all Execute / Review / Fix / Doc-sync code and doc paths at the worktree's absolute path (same workdir for `light` nodes and fast-lane runs).
+- Point Execute (and Review / Fix / Doc-sync when enabled) paths at the worktree's absolute path (same workdir for `light` nodes and checks).
 - **`run.md` and report set**: always write in the **main tree's** `.superworker/nodes/<uuid>/` (a worktree carries no `.superworker/`).
 - **`temp/` (probes and raw outputs)**: also in the **main tree's** `.superworker/nodes/<uuid>/temp/`.
 - `sw` commands work from inside the worktree cwd automatically—`sw` resolves the main tree.
@@ -101,7 +101,7 @@ Record the main tree's current branch (`git rev-parse --abbrev-ref HEAD`) as the
 
 ### 3. Merge-Back and Cleanup (Close Steps 3–4)
 
-Prerequisite: both Doc-sync and `run.md` have landed. **Run all commands below from the main tree root**:
+Prerequisite: `run.md` (and Doc-sync when enabled) has landed. **Run all commands below from the main tree root**:
 
 1. **Commit inside the worktree and merge latest main tree**:
    ```pwsh
@@ -109,17 +109,17 @@ Prerequisite: both Doc-sync and `run.md` have landed. **Run all commands below f
    git -C .superworker/worktrees/<node short id> commit -m "feat: <what this node did>"
    git -C .superworker/worktrees/<node short id> merge <exit branch>
    ```
-   Resolve any conflict inside the worktree and re-run the fast lane.
+   Resolve any conflict inside the worktree: if the code kit is on, re-run the fast lane; otherwise re-verify against `spec.md`'s done criteria.
 2. **Squash-merge into the main tree as one commit**:
    ```pwsh
    git merge --squash sw/<node short id>
    git commit -m "feat: <same message>"
    ```
    If the main tree is not on the exit branch or squash still conflicts (another cycle merged meanwhile), stop and escalate to the user.
-3. **Run full verification on the main tree and clean up**:
-   - Run full verification on the main tree; before reporting numbers, check `git log` to ensure no other cycle merged after your merge-back (if so, re-run full verification).
-   - Once passing, remove the worktree and branch immediately before proceeding to Step 5 (self-check)—**`sw settle` gates on `.superworker/meta/FORK-<node short id>.json` and refuses to settle while either the worktree or branch `sw/<node short id>` still exists**:
-     ```pwsh
-     git worktree remove .superworker/worktrees/<node short id>
-     git branch -D sw/<node short id>
-     ```
+3. **Verify on the main tree**:
+   - If the code kit is on, run full verification on the main tree; before reporting numbers, check `git log` to ensure no other cycle merged after your merge-back (if so, re-run full verification). Otherwise verify the deliverables on the main tree against `spec.md`'s done criteria.
+4. **Clean up once verification passes, before Step 5 (self-check)**: **`sw settle` gates on `.superworker/meta/FORK-<node short id>.json` and refuses to settle while either the worktree or branch `sw/<node short id>` still exists**:
+   ```pwsh
+   git worktree remove .superworker/worktrees/<node short id>
+   git branch -D sw/<node short id>
+   ```

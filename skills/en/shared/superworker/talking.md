@@ -30,13 +30,18 @@ Present one problem at a time, and include all four parts:
 - **No code coordinates**: omit file paths, line numbers, raw identifier spellings, and call chains from user-facing explanations.
 - **Concrete failure scenario**: the user must be able to picture *when* and *how* it breaks. Vague statements (such as "these two modules are somewhat coupled and should be cleaned up") convey nothing and must be rewritten.
 
-## 3. Terminology level
+## 3. Terminology level (`sw config get answer`)
 
-When speaking to a human user, keep the accurate technical term and follow it with a brief plain-language one-sentence gloss (e.g., "switch to an event-driven model — the producer notifies listeners on change, rather than polling on an interval").
+Read the user's preference via `sw config get answer`. Two values are supported:
 
-- **Once the user signals familiarity** with a term or domain, drop the inline gloss and use the precise technical term directly.
-- **Both styles carry the same substance**: all four parts remain intact, and neither style includes code coordinates. Dropping the gloss omits only the inline explanation sentence, never the analysis itself.
-- This guidance applies only when addressing a human user and is ignored in fully automated runs.
+| Value | How terms are presented |
+|---|---|
+| `technical` | Use the precise technical term directly (e.g., "Should this switch to an event-driven model?") |
+| `plain` (default) | Use the same term followed by a one-sentence explanation (e.g., "the producer notifies listeners on change, rather than polling on an interval") |
+
+**Both levels carry the same substance**: all four parts remain intact, and neither level includes code coordinates. `technical` omits only the inline explanation sentence, never the analysis itself.
+
+This setting applies only when addressing a human user and is ignored in fully automated runs. If the user indicates they already know a term, respond in `technical` for that turn; if this recurs, persist it with `sw config set answer technical --global`.
 
 ## 4. When to ask
 

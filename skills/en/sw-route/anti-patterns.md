@@ -28,7 +28,7 @@ Review this checklist before acting. The authoritative rules live in [`./SKILL.m
 
 ## `route-creates-orphan-node` — Creating an orphan node with no downstream dependency
 
-**Symptom**: A new node declares only upstream dependencies (what it depends on) and no downstream dependents (what depends on it). An orphan sits outside every recommended path with urgency and importance of 0, effectively excluded from the pipeline.
+**Symptom**: A new node declares only upstream dependencies (what it depends on) and no downstream dependents (what depends on it). An orphan sits outside every recommended path; its importance is 0 (nothing downstream depends on it), and the ranking puts importance first and sinks it to the bottom—effectively excluded from the pipeline.
 
 **Correction signal**: Listing the graph shows the node missing from all recommended paths.
 

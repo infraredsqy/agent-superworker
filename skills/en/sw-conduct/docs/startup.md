@@ -27,7 +27,7 @@ sw advance --json
 
 ## Stopping After `sw advance`
 
-`sw advance` pins top-ranked ready nodes up to `parallel`, writes their prompts and run docs, and invokes the resolved spawner (`dsh` / `zcode`, selectable via `--spawner` or `sw config set spawner <dsh|zcode> --cycle <cycle>`):
+`sw advance` pins top-ranked ready nodes up to `parallel`, writes their prompts, and invokes the resolved spawner (`dsh` / `zcode`, selectable via `--spawner` or `sw config set spawner <dsh|zcode> --cycle <cycle>`):
 - **Spawn succeeded**: the spawner opened the next session(s); end this session here—**do not wait**.
 - **Spawn failed (`spawn_error` or degradation marker)**: report honestly and hand the user the prompt paths, `[pipeline]` call lines, and degradation marker location (see [`conduct-dsh-dispatch.md`](conduct-dsh-dispatch.md)), then stop.
 

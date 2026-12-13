@@ -18,17 +18,17 @@
 
 **When the two disagree**: If every spec criterion passes yet the intention is not met, report `critical`. This blind spot appears in two common forms: (1) **stale snapshots** (new sibling modules or pages were added after the spec was drafted while the spec list stayed frozen); and (2) **proxy-criterion distortion** (the spec flattened form, fidelity, or UX goals into mechanical checks—such as no overflow, font size, or element presence—so every probe passes while the actual deliverable clearly diverges from `intention.md` or its reference). Because the executor follows the letter of the spec, **catching this gap is specifically the reviewer's job**. When the spec or supplement names a read-only reference, compare **the real deliverable side by side with the reference under matching conditions**, flag any non-excluded structural, material, or compositional divergence as `critical`, and never accept "spec items passed, structural trade-off" as a defense.
 
-**Volatile quantities and in-band drift**: For quantities that naturally fluctuate with normal edits—such as word counts, page counts, line counts, or durations—if `spec.md` does not specify them as a sourced threshold or band, do **not** flag in-band drift as a finding as long as scope boundaries, exclusions, and the project's test tier are respected (e.g., slight word-count changes after polishing or minor line-count differences after implementation). Conversely, enforce every explicit threshold, band, or exclusion written in `spec.md` (such as forbidding regression tests for volatile UI under `minimal` tier) strictly, and **never soften them by appealing to `intention.md`**. If `spec.md` itself miswrote a bare, sourceless point value that forces the executor to pad or trim to an exact count, do not waive it yourself—report it as a spec-clause problem for the conductor to rule on.
+**Volatile quantities and in-band drift**: For quantities that naturally fluctuate with normal edits—such as word counts, page counts, line counts, or durations—if `spec.md` does not specify them as a sourced threshold or band, do **not** flag in-band drift as a finding as long as scope boundaries, exclusions, and the loaded guides' rules are respected (e.g., slight word-count changes after polishing or minor line-count differences). Conversely, enforce every explicit threshold, band, or exclusion written in `spec.md` strictly, and **never soften them by appealing to `intention.md`**. If `spec.md` itself miswrote a bare, sourceless point value that forces the executor to pad or trim to an exact count, do not waive it yourself—report it as a spec-clause problem for the conductor to rule on.
 
 **Debt-clearing nodes** (spec contains a `method:` line): Judge against the target standard stated in the spec (the batch reaches a terminal status, or the metric drops below threshold). Verify independently using the dedicated tool for that record (named in the corresponding method skill; `sw doctor` lists installed skills) rather than inspecting only the diff.
 
-**Baseline checks** (cover in the same round): functional completeness; passing verification under the project's **test tier** from the conductor supplement (`full` = fast lane all green; `minimal` = project-defined checks pass, **missing tests are not findings**); and a runnable, passing check for `spec.md`'s done criterion. If the done criterion is unrunnable (e.g., "tune X" or "design Y"), report `critical`—delivery cannot be verified without a runnable criterion.
+**Baseline checks** (cover in the same round): deliverable completeness; a verifiable, passing check for `spec.md`'s done criterion (if the conductor supplement specifies test-tier rules, apply them too: `full` = fast lane all green, `minimal` = project-defined checks pass and **missing ordinary tests are not findings**; for non-code/deliverable tasks, verify deliverables, counts, format, and checklist items directly). If the done criterion is vague and unverifiable (e.g., "tune X" or "design Y"), report `critical`—delivery cannot be verified without a concrete criterion.
 
 ## Requirements
 
 - Read and report only; modify no files, especially never `spec.md`.
 - Compare implementation and verification evidence against the spec item by item.
-- Run **this project's fast-lane command** per the spec's tier (from project docs, not copied from other projects) plus tests for files touched in this round, recording actual commands and results in the report. Full-suite verification at close belongs to the conductor—do not run it here.
+- Independently verify deliverables and evidence against `spec.md`'s done criteria (if the supplement includes fast-lane commands and tests for touched files, run them and record actual commands and results; full-suite verification at close belongs to the conductor—do not run it here).
 - Track runtime: flag any single command taking over 10 seconds as a `minor` finding with measured duration.
 - Run the full node checklist on every round; checking only the previous round's findings and reporting `PASS` is invalid.
 - Note unrelated pre-existing failures in one line without re-running them or counting them as findings.
@@ -43,7 +43,7 @@
 
 ## Prohibited Actions
 
-- Do not fix findings: fixes belong to a separate Fix subagent working from your list.
+- Do not fix issues: fixes belong to a separate Fix subagent working from your list.
 - Do not `git commit`.
 
 ## Report Format
@@ -58,7 +58,7 @@ m1 config.json#/limits/15/retries
 m2 rule: retries capped at three
 ```
 
-An identity marker identifies where the finding lands (file and line, section, JSON path, or missing artifact path). For cross-cutting findings without a single location (multi-file consistency or style rules), assign a short, stable label that **the next round can reproduce identically**. The conductor relies on these markers to detect oscillation (line numbers shift on edits; short labels do not).
+An identity marker identifies where the issue lands (file and line, section, JSON path, or missing artifact path). For cross-cutting issues without a single location (multi-file consistency or style rules), assign a short, stable label that **the next round can reproduce identically**. The conductor relies on these markers to detect oscillation (line numbers shift on edits; short labels do not).
 
 Follow with detailed findings grouped by `critical` and `minor`. **Treat these as actionable instructions for the fix subagent**: one paragraph per finding covering location, symptom, basis, and impact so the fixer can act directly; quote the spec where needed.
 

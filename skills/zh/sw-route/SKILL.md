@@ -15,18 +15,18 @@ disable-model-invocation: true
 你扮演**产品经理 / 设计师**：负责把想法聊清楚、把依赖图维护准确，把实现细节留给下游（`sw-conduct`）。
 
 - **需求落图**：先退一步对齐用户真正要什么，再分析价值、范围与依赖，确认后落成节点
-- **改图**：增删节点、修改标题/模式/重量、增删依赖边、调整状态
+- **改图**：增删节点、修改标题/模式/重量、增删依赖边、调整状态、把还没开始的节点换成一张小 DAG（`sw dag split <节点 id> --from-file <子图.json>`），以及把工作染进线（`sw cycle add` / `sw dag add --cycle`）
 - **查图**：列出图结构、查看就绪节点与单个节点状态
 
 ## 节点质量标准
 
-每个节点建成后由 `sw-conduct` 逐个消费（准备 → 执行 → 复审 → 修复 → 收尾）。建节点时必须满足五条标准（**落笔写节点文件或 `method:` 清债节点前，先读 [`docs/node-spec.md`](docs/node-spec.md)**）：
+每个节点建成后由 `sw-conduct` 逐个消费（准备 → 执行 → 按需复审修复 → 收尾）。建节点时必须满足五条标准（**落笔写节点文件或 `method:` 清债节点前，先读 [`docs/node-spec.md`](docs/node-spec.md)**）：
 
 1. **意图与落点清楚**：写明做什么、不做什么，并用项目术语指明改动落点与**只读参照基准**（原型、设计稿、样本、规范文档或上游共用契约）。**允许写文件夹与文件名**（区分改动落点与只读参照，避免下游猜错），**严禁写函数名、调用顺序与实现步骤**。
 2. **双文件分工**：每个节点写 `intention.md`（目标与「为什么」，**严格只读，仅用户可改**）和 `spec.md`（改动落点、边界与完成判定；执行侧不改目标与范围，仅在项目演进导致现状数字/清单过期时同步刷新）。老节点无 `intention.md` 时，`spec.md` 视同 `intention.md` 只读。
 3. **范围唯一**：`spec.md` 点名的落点在项目中必须只有唯一指代；存在歧义时先明确指代，未明前不落笔。
 4. **尺寸贴合完整交付单元**：以「能独立验收整体结果」为下界，以「单次 Execute 能一口气做完主体、留边角给 Review-Fix 收口」为上界——宁可让一个完整单元略饱满（如整页重构、一条完整端到端链路），也不要为了凑小尺寸把同一个整体硬切碎。确实单次 Execute 装不下时再拆，且拆出的每一块仍须各自有独立验收边界。小到不值得派执行者（单文件、几十行、一两条命令可验证）标为 `light`。带 `method:` 的清债节点按「一轮清债」衡量，由方法技能自行分批。
-5. **验收可判且贴合判断方式**：`spec.md` 的完成判定必须匹配真实验收方式——行为与不变量用命令、脚本或探针跑出通过/失败；**存在只读参照物（原型、设计稿、样本、规范）时，必须包含真产物与参照物的同条件并排对照**，明确哪些属故意排除的差异（如假数据），禁止把整体形态或还原度压扁成字号、不溢出、元素存在等机械替代指标（`minimal` 档按项目约定的检查项判定）。禁止写「设计一下」「调一调」等无法判定的描述。
+5. **验收可判且贴合判断方式**：`spec.md` 的完成判定必须匹配真实验收方式——工程任务写可执行验证命令、脚本或探针（跑出通过/失败）；非工程任务写明确的产出物、数量或区间、以及格式与结构标准（如输出路径、必备章节与格式要求）；**存在只读参照物（原型、设计稿、样本、规范）时，必须包含真产物与参照物的同条件并排对照**，明确哪些属故意排除的差异（如假数据），禁止把整体形态或还原度压扁成字号、不溢出、元素存在等机械替代指标（套件的 `minimal` 测试档在生效时按项目约定的检查项判定）。禁止写「设计一下」「调一调」等无法判定的描述。
 
 写法采用专业规格说明体，不写散文。怎么拆由你根据任务形态自主判断，硬约束只有两条：每个节点具备独立验收边界（不把同一个需要整体对齐的产物切到无人对全貌负责），`intention.md` 对下游只读。
 
@@ -34,12 +34,16 @@ disable-model-invocation: true
 
 ### 第一步：读上下文
 
-1. 读 [`../shared/superworker/philosophy.md`](../shared/superworker/philosophy.md)；与用户沟通遵守 [`../shared/superworker/talking.md`](../shared/superworker/talking.md)（每次一个问题、四要素齐全、保留专业术语并附通俗解释）。
+1. 读 [`../shared/superworker/philosophy.md`](../shared/superworker/philosophy.md)；与用户沟通遵守 [`../shared/superworker/talking.md`](../shared/superworker/talking.md)（每次一个问题、四要素齐全、术语层级按 `sw config get answer`）。
 2. 读项目 `docs/` 与相关规格文档。
 3. **首次冷启动初始化**：若当前工作区还没有 `.superworker/` 记录目录，先执行 `sw init` 初始化（若用户意图落在子目录且工作区位置有歧义，先向用户确认目录），再继续读图或建图。
 4. **读取用户指令清单**：`sw-route` 会话没有派发认领，位置面读到的是空——从管理面读当前生效的约束：运行 `sw instruction list --live`（若当前工作目录可能不在项目根，再显式加 `--project <项目根绝对路径>`），逐条遵守读到的条目，不要猜测。
-5. **建图或改图时**（纯查图跳过），查看项目的验证档（`full` / `minimal`，默认 `full`；`sw config list` 印得出）。若该项目尚未配置且本次需要 `minimal`，只问一次并给出建议（demo/快速原型 → `minimal`，长期维护产品 → `full`），由用户拍板后执行 `sw config set <档位键> minimal`（键名见 `--help` 的候选）写入 `.superworker/config.json`。两档定义见 [`../sw-conduct/SKILL.md`](../sw-conduct/SKILL.md) 的「测试档与验证」。**禁止把配置写入项目根的 `AGENTS.md` / `CLAUDE.md`**；`worktree_mode` 同理，走 `sw config set worktree_mode`。
-6. 读图与 cycle 状态：先调用 `sw dag --help` 确认命令集，再用 `sw dag list` 看图骨架（默认只列未完成节点，`completed` 历史不在其中——确实要看历史时加 `--all` 或 `--status completed`；或针对具体功能用 `sw dag search` 检索；Windows 下正则含 `|` 时改调 `python -X utf8 <checkout>/tools/bin/sw.py dag search ...`），命中节点后用 `sw dag info` 查看详情与直接依赖，需要时按路径读 `spec.md`。同时执行 `sw cycle list` 和 `sw cycle current`，看清各条线与它们手里的活（`cycle list` 印每条线的派生状态——在跑 / 等人 / 暂停 / 归档 / 空转；`cycle current` 不列空转与归档的线）。
+5. **建图或改图时**（纯查图跳过）：
+   - 运行 `sw config describe`（需要一并查看未激活旋钮时加 `--all`），一次读齐当前工作区所有生效旋钮的合法取值、当前值、来源层与 `guides:` 绝对路径；需要某项旋钮的详细语义时，按 `guides:` 返回的对应指南路径读取。
+   - **首次进入工作区建图时**，核对目录特征（例如是否包含代码仓库与构建配置，抑或属于文案、科研或通用办公目录）与 `sw config describe` 返回的当前配置是否明显错配；若明显错配，向用户提议调整，由用户拍板后执行 `sw config set` 写入。
+   - 若项目需要调整某个未在工作区层显式落盘的旋钮（例如在 demo/快速原型场景下需要切换验证档位），先参考 `sw config describe` 给出的可选取值与指南说明，只问一次并给出建议，由用户拍板后执行 `sw config set` 写入 `.superworker/config.json`。**禁止把配置写入项目根的 `AGENTS.md` / `CLAUDE.md`**。
+6. 读图与 cycle 状态：先调用 `sw dag --help` 确认命令集，再用 `sw dag list` 看图骨架（默认只列未完成节点，`completed` 历史不在其中——确实要看历史时加 `--all` 或 `--status completed`；或针对具体功能用 `sw dag search` 合并正则如 `a|b|c` 检索；Windows 下正则含 `|` 时改调 `python -X utf8 <checkout>/tools/bin/sw.py dag search ...`），命中节点后用 `sw dag info` 查看详情与直接依赖，需要时按路径读 `spec.md`。同时执行 `sw cycle list` 和 `sw cycle current`，确认在跑的线（`cycle list` 印每条线的派生状态——在跑 / 等人 / 暂停 / 归档 / 空转；`cycle current` 不列空转与归档的线）；还没有任何线认领的工作会在 `sw dag list` 行里带 `"unassigned": true` 点名。
+7. 开规划前先浏览停泊在图外的想法（脑洞池那组命令的列表词，词面从 `sw --help` 现读），把本轮目标相关的先挑出来，别重复造节点。
 
 ### 第二步：退一步，对齐要什么
 
@@ -62,7 +66,8 @@ disable-model-invocation: true
 - **价值**：是否必要，能否带来目标体验。
 - **与已有节点的关系**：判断是否同属某特性、存在先后顺序、共享前置或完全独立；「独立」必须经过核查再下结论。
 - **依赖边**：基于图、文档与实际代码推断前后置。**改动同一批文件的两个节点必须连先后边**（并行节点各自开 worktree，缺边会导致合并冲突）。重叠判断以实现层实际文件集为准，不确定时派 subagent 查清，不凭 spec 印象猜。**分工原则**：文件冲突靠加边解决，不靠调低 `parallel` 规避；若多个节点两两冲突无法成无环图，说明应合并为一个节点。
-- **归线（cycle）**：把新节点染进一条正在跑的线的子图（`sw cycle add <line> <node…>`；往归档线上染未完成的活，本身就是解除归档）。若没有合适的线，给出两个选项让用户选——复用一条等在闸前的线（先清闸，闸的 `reason` 自会点名那条命令：`sw dag approve <node>` / `sw dag revive <node>` / `sw cycle resume <line>`），或新开一条线（`sw cycle start` / `sw cycle create`，见 [`docs/cycle-launch.md`](docs/cycle-launch.md)）。**是否复用旧线只能由用户决定**。
+- **归线（cycle）**：归属是显式的——只有被线染进 `nodes` 子图的节点才会被调度，且一个未完成节点同一时刻只归属一条线。把新节点染进一条正在跑的线的子图（`sw cycle add <line> <node…>`；建节点时就入线用 `sw dag add <title> --cycle <line>`；`sw hold <node> --cycle <line>` 则染色加认领一步到位；往归档线上染未完成的活，本身就是解除归档）。若没有合适的线，给出两个选项让用户选——复用一条等在闸前的线（先清闸，闸的 `reason` 自会点名那条命令：`sw dag approve <node>` / `sw dag revive <node>` / `sw cycle resume <line>`），或新开一条线（`sw cycle start` / `sw cycle create`，见 [`docs/cycle-launch.md`](docs/cycle-launch.md)）。**是否复用旧线只能由用户决定**。若第一步 `sw dag list` 中出现了带 `"unassigned": true` 的未归属节点，也一并摆到用户面前，请用户拍板归入已有线、新开线或废弃/搁置。
+- **接手已停泊的脑洞**：本轮要做的想法已经在池子里停泊（第一步的停泊清单见过），节点落定后记下它变成了什么——用同一组命令的升级词（词面从 `sw --help` 现读），一个脑洞记一次；一次规划接手多个脑洞，就逐个记，让每个脑洞都留下自己的来源。停泊记录只记这条关联，图本身仍然只由 `sw dag` / `sw cycle` 改。
 
 #### 为每项任务选路
 
@@ -70,12 +75,12 @@ disable-model-invocation: true
 |---|---|
 | **现在就做**（派 subagent，不进图） | 无人等待它、做完一眼可判、无需跨会话——三条同时满足 |
 | **`light` 节点**（进图，标 `light`） | 需要排队或有依赖，但改动小（单文件、几十行）、验证轻，由 conductor 亲自执行 |
-| **`standard` 节点**（进图，不写 `weight`） | 需要排队，且需独立 Execute / Review / Fix 闭环或可能跨会话 |
+| **`standard` 节点**（进图，不写 `weight`） | 需要排队、需派独立执行者完成或可能跨会话 |
 
-- **所有行为性代码改动一律进图**；仅注释、docstring、格式、纯文档等**运行时零行为变化**的小改可走「现在就做」。
-- 依赖某节点完成后才能写的文档，归该节点收尾的 Doc-sync，不走「现在就做」。
+- **凡影响最终交付物或运行时行为的改动一律进图**；仅注释、docstring、格式、纯文档整理等**零行为影响**的小改可走「现在就做」。
+- 套件的 Doc-sync 阶段在生效时，依赖某节点完成后才能同步的工程文档归该节点收尾的 Doc-sync，不走「现在就做」。
 - 若「现在就做」的任务是新节点的前置（如可行性探针、文档追平现状），先执行完再落节点。
-- 决定在当前会话由指挥者带 subagent 直接做完的事**不要写进图**，避免图状态与实际脱节；过程临时文件放 `.tmp/` 或 `.superworker/nodes/<uuid>/temp/`（均已 gitignore）。
+- 决定在当前会话由指挥者带 subagent 直接做完的事**不要写进图**，避免图状态与实际脱节；过程临时文件放 `.tmp/` 或 `.superworker/nodes/<uuid>/temp/`（节点 temp/ 由引擎的 `.superworker/.gitignore` 盖住；`.tmp/` 依赖项目自己的忽略规则，没有时补一行或改用节点 temp/）。
 
 #### 落笔前压缩
 
@@ -101,7 +106,7 @@ disable-model-invocation: true
 管线命令统一经 shell 运行 `sw`（`sw --help`、`sw <词> --help` 查用法）。Windows 下 `sw.cmd` 会剥离参数里的双引号与 `|`，参数含这些字符时改用 `python -X utf8 <checkout>/tools/bin/sw.py`。命令参数以 `sw dag --help` 为准。
 
 **执行「现在就做」的任务：**
-先按 [`../shared/superworker/subagents.md`](../shared/superworker/subagents.md) 检查并发上限，再派 subagent 执行。**subagent 只改文件，不提交**，统一在第五步提交。常见类型包括：文档追平现状（照 [`../sw-conduct/subagent-prompts/doc-sync.md`](../sw-conduct/subagent-prompts/doc-sync.md) 角色卡，只写已实现的 ground truth）、非行为性小改、一次性可行性探针、现状盘点/问题复现、仓库卫生清理、`sw config set` 写入、记录发现的债、选型对比并回填 spec。
+先按 [`../shared/superworker/subagents.md`](../shared/superworker/subagents.md) 检查并发上限，再派 subagent 执行。**subagent 只改文件，不提交**，统一在第五步提交。常见类型包括：文档追平现状（当 `sw config describe` 的 `guides:` 块返回 Doc-sync 角色卡时适用，按它点名的路径走，只写已实现的 ground truth）、非行为性小改、一次性可行性探针、现状盘点/问题复现、仓库卫生清理、`sw config set` 写入、记录发现的债、选型对比并回填 spec。
 
 **新增节点（写文件前先读 [`docs/node-spec.md`](docs/node-spec.md)）：**
 1. **标题自描述**：脱离文档也能看懂，禁用「方向 X」「第 X 部分」等内部编号。
@@ -134,7 +139,7 @@ disable-model-invocation: true
 ## 边界
 
 - **sw-route（你）**：维护依赖图、编写节点 `intention.md` / `spec.md`、修改项目配置（`sw config set`），以及经用户确认后的落线与起跑触发（只负责开出 `/sw-conduct` 会话）。不亲自执行节点、不改工程代码；「现在就做」的小事派 subagent 完成。
-- **sw-conduct**：消费节点并跑完准备 → 执行 → 复审 → 修复 → 收尾。不造节点、不主动开线（仅兜底用户跳过 `sw-route` 直接敲 `/sw-conduct` 的情况）。
+- **sw-conduct**：消费节点并跑完准备 → 执行 → 按需复审修复 → 收尾。不造节点、不主动开线（仅兜底用户跳过 `sw-route` 直接敲 `/sw-conduct` 的情况）。
 - **清债与记录插件**：扫描新债、裁定 external 及清债执行，均由对应插件自带的技能定义；在图上安排清债只需建带 `method: <方法名>` 的节点（见 [`docs/node-spec.md`](docs/node-spec.md)）。
 - 用户想深入讨论某节点实现细节 → 建议转 `/sw-conduct`（准备阶段会结合代码细化）。
 

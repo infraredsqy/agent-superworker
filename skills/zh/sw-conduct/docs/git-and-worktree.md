@@ -1,6 +1,6 @@
 # Git 同步、记录仓库与 Worktree 手册
 
-> 何时读本文件：准备第 0 步遇到同步冲突、准备第 4 步需要创建 worktree、或收尾第 3/7 步需要合回与提交记录时。
+> 何时读本文件：`worktree_mode` 不读 `off` 期间（准备第 4 步 fork、收尾第 3~4 步合回与清理），或处理 git 同步冲突（准备第 0 步）、提交记录仓库（收尾第 7 步）时。
 
 ## 一、`.superworker/` 的同步与冲突处理
 
@@ -50,7 +50,7 @@ git commit -m "chore: untrack the superworker ledger"
 
 ## 二、`worktree_mode` 与 Fork / 合回规程
 
-`sw config get worktree_mode` 三档行为（修改用 `sw config set worktree_mode <值>`）：
+`worktree_mode` 三档行为（用 `sw config describe` 或 `sw config get worktree_mode` 现读；修改用 `sw config set worktree_mode <值>`）：
 
 | 档位 | 行为 |
 |---|---|
@@ -94,7 +94,7 @@ git worktree add .superworker/worktrees/<节点短id> -b sw/<节点短id>
 
 ### 2. Worktree 内干活与路径约定
 
-- Execute / Review / Fix / Doc-sync 的代码与文档路径一律指向 worktree 绝对路径（`light` 节点同样在 worktree 内操作、跑快档）。
+- Execute（及启用时的 Review / Fix / Doc-sync）的代码与文档路径一律指向 worktree 绝对路径（`light` 节点同样在 worktree 内操作与核验）。
 - **`run.md` 与报告集位置**：一律写在**主树**的 `.superworker/nodes/<uuid>/`（worktree 里没有 `.superworker/`）。
 - **`temp/`（探针与原始输出）**：也写**主树**的 `.superworker/nodes/<uuid>/temp/`。
 - `sw` 命令在 worktree 内直接执行即可，工具自动识别主树并写入记录。
@@ -103,7 +103,7 @@ git worktree add .superworker/worktrees/<节点短id> -b sw/<节点短id>
 
 ### 3. 合回与清理（收尾第 3~4 步）
 
-前提：Doc-sync 与 `run.md` 均已落盘。**以下命令全部在主树根目录执行**：
+前提：`run.md`（以及启用时的 Doc-sync）已落盘。**以下命令全部在主树根目录执行**：
 
 1. **在 worktree 内提交并合入主树最新进展**：
    ```pwsh
@@ -111,17 +111,17 @@ git worktree add .superworker/worktrees/<节点短id> -b sw/<节点短id>
    git -C .superworker/worktrees/<节点短id> commit -m "feat: <这个节点做了什么>"
    git -C .superworker/worktrees/<节点短id> merge <出口分支>
    ```
-   有冲突在 worktree 内解决并重跑快档。
+   有冲突在 worktree 内解决：代码工程套件开着就重跑快档，否则按 `spec.md` 的完成判定重新核验。
 2. **在主树 squash 合回成单次提交**：
    ```pwsh
    git merge --squash sw/<节点短id>
    git commit -m "feat: <同上>"
    ```
    若主树不在出口分支上、或 squash 仍冲突（期间他线合入了新提交），停手交用户。
-3. **主树跑全量并清理**：
-   - 全量验证在主树上跑；报数前确认 `git log` 未新增他线提交，若有则重跑全量。
-   - 全量通过后**必须先清理 worktree 与分支**，再进入第 5 步自查与第 6 步 `sw settle`（未清理时 `sw settle` 会按 `FORK-<节点短id>.json` 拒绝收尾）：
-     ```pwsh
-     git worktree remove .superworker/worktrees/<节点短id>
-     git branch -D sw/<节点短id>
-     ```
+3. **主树核验**：
+   - 代码工程套件开着时，全量验证在主树上跑；报数前确认 `git log` 未新增他线提交，若有则重跑全量。否则按 `spec.md` 的完成判定在主树核验交付物。
+4. **核验通过后清理，赶在第 5 步自查之前**：`sw settle` 以 `.superworker/meta/FORK-<节点短id>.json` 为检查依据，worktree 或分支 `sw/<节点短id>` 还在时拒绝收尾：
+   ```pwsh
+   git worktree remove .superworker/worktrees/<节点短id>
+   git branch -D sw/<节点短id>
+   ```

@@ -10,8 +10,8 @@ Separating goals/principles from point-in-time criteria prevents agents from col
 |---|---|---|
 | Answers | What is wanted, what is not, and **why** | Where changes land, boundaries, and what counts as done |
 | Who may edit | **The user only** | Downstream may only refresh stale snapshot counts/lists |
-| When the codebase evolves | **Stays fixed** | Counts/lists may go stale and should be updated |
-| Litmus test | Still holds after new modules, pages, or data files appear? | Depends on the state on disk when written |
+| When the workspace evolves | **Stays fixed** | Counts/lists may go stale and should be updated |
+| Litmus test | Still holds after new modules, pages, sections, or data files appear? | Depends on the state on disk when written |
 
 ### Writing `intention.md`
 
@@ -26,7 +26,7 @@ Separating goals/principles from point-in-time criteria prevents agents from col
 - Specify the landing point (in project vocabulary; **folders and file names are allowed, while function names, call order, and implementation steps are forbidden**), read-only reference baselines, scope boundaries, and completion criteria matched to how the work is actually judged.
 - **Point to references instead of paraphrasing**: when the repo already holds a reference artifact (mock page, design, sample, external spec), name its path directly and state what is excluded (e.g., dummy data or demo code)—**do not compress a rich reference into a few abstract bullets**. A project rule saying "application code must not import/reference directory X" governs runtime code, not `spec.md` pointing to X as a read-only reference.
 - **State replace vs. preserve explicitly**: if an old skeleton, stylesheet, or structure should be replaced wholesale, say so directly rather than writing vague "keep as-is" clauses that trap the new work inside the old shell. When an upstream node establishes a shared contract (such as shared visual tokens or a protocol), downstream nodes must explicitly require consuming it and retiring old private definitions.
-- `spec.md` inevitably captures point-in-time snapshots (module counts, file lists, current readings). Whenever writing numbers, lists, or enumerations, phrase them so downstream can tell whether they have gone stale.
+- `spec.md` inevitably captures point-in-time snapshots (module counts, file lists, section structure, current readings). Whenever writing numbers, lists, or enumerations, phrase them so downstream can tell whether they have gone stale.
 - **Do not pin volatile quantities to exact point values**: for quantities that naturally fluctuate with normal edits—such as word counts, page counts, line counts, test counts, or durations—ask **does the user care about this value?** before putting it in criteria:
   - **If yes (an external hard cap or explicit budget exists)**: write a **band or one-sided cap** with its **source** (e.g., "within the spec cap," "within the user-approved word-count band," "under the fast-tier time budget"), and never write a bare point value (do **not** write "cut to X lines" or "trim to Y words"—downstream will treat a bare number as an exact equality and spin on minor deltas). Definitional invariants such as fixed protocol field lengths or enum item counts are exempt.
   - **If no**: omit it from criteria. Point-in-time snapshots (current line counts, test counts) only describe the current state on disk and get refreshed when stale, never serving as done criteria; if the intent is "minimal disruption," state a **scope boundary** (e.g., "polish wording only, do not add or remove arguments," "leave unrelated existing tests untouched") rather than a constant-count promise on side-effect metrics (such as "keep word count identical" or "keep test count unchanged").

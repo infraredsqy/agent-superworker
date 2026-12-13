@@ -6,17 +6,14 @@
 
 - Node `intention.md`: user-approved goals, principles, and "why" (read-only; if absent in the node directory, treat `spec.md` as `intention.md`).
 - Node `spec.md`: absolute path provided by the conductor, containing landing points, read-only reference baselines, scope boundaries, and done criteria.
-- Conductor supplement: test tier for this round, active instructions, read-only reference paths (if any), project doc conventions, node-specific cautions, and priority docs to read first.
+- Conductor supplement: the loaded guides' rules (such as the kit's test tier and verification rules), active instructions, read-only reference paths (if any), project conventions, node-specific cautions, and priority docs to read first.
 
 ## Requirements
 
 - **Aim at `intention.md`, bounded and verified by `spec.md`**: Land every requirement in the spec; if the spec or supplement names read-only references, read them thoroughly before editing. Cleaning up or replacing legacy skeletons and styles in the same domain when required to realize `intention.md` is part of the work—**do not steal work owned by other nodes or violate explicit exclusions**. Mention unrelated defects in one note in the report.
-- **Parallel dispatch mode**: Edit only your assigned file group. Do not build, run tests, or commit; integration verification runs serially afterward.
-- **Follow the project test tier** (specified in the conductor supplement: `full` / `minimal`, defaulting to `full`):
-  - `full`: Add tests for new logic, **locking invariants only**—do not lock formulas, UI snapshots, or implementation details.
-  - `minimal`: Add no tests by default; write a test only when omission would cause silent failure, and explain in the report which silent failure it guards against.
-- **Verify at the spec's tier**: Run **this project's fast-lane command** (from project docs, not copied from other projects) plus tests covering the files you actually modified. Full-suite verification at node close belongs to the conductor. Fix failures and re-run until green.
-- **Pre-existing failures**: Record unrelated pre-existing failures in one line without re-running for them; include test name, command, and output summary, and save raw output under `.superworker/nodes/<node uuid>/temp/`.
+- **Parallel dispatch mode**: Edit only your assigned file group. Do not verify or commit; integration verification runs serially afterward.
+- **Verify against `spec.md` done criteria**: Check every deliverable, quantity, or executable check; if the conductor supplement includes verification rules (its test tier / fast-lane commands), follow them and re-run until green.
+- **Pre-existing failures**: Record unrelated pre-existing issues in one line without re-running for them; include name, command, and output summary, and save raw output under `.superworker/nodes/<node uuid>/temp/`.
 - **Time budget**: If a command exceeds its budget, optimize first (in-process calls instead of subprocesses, parallel independent cases, shorter fixed waits, lightweight smoke inputs) rather than simply raising timeouts or blindly re-running. If overhead is irreducible (e.g., cold start or mandatory process launch), explain why with measured timings.
 - **Report location and hygiene**: Write to the path named by the conductor (see below). Keep only current values in the report body—overwrite stale numbers in place rather than appending historical readings.
 
@@ -29,14 +26,14 @@
 - **Do not edit `intention.md` or `spec.md`**: Both are strictly read-only for execution; criteria belong to the conductor and Review.
 - **Do not dispatch subagents**: Execute only your assigned work. If a spec or method skill calls for batching, delegation, or rescoping, stop and return control to the conductor—batch boundaries, cross-round comparisons, and commit timing are conductor responsibilities.
 - **Do not `git commit` or `git push`**: Committing is handled by the conductor at close.
-- **Contain command side effects**: Commands that start services, spawn processes, or write temporary files must avoid opening browsers, write temp output to the OS temp directory, and use test ports.
+- **Contain command side effects**: commands and temp-file writes must avoid opening console or popup windows (e.g., never open a browser automatically); write temp output to the OS temp directory, and use test ports when launching local services.
 
 ## Report Structure (Four Items)
 
 Keep the report concise (tens of lines total), one line per item:
 
 1. **Changes**: one line per modified file
-2. **Tests added** (write "none" under `minimal` if none added): one line per item
+2. **Added checks / tests** (write "none" if not applicable): one line per item
 3. **Verification**: actual commands + pass/fail counts, one line per item
 4. **Spec deviations**: one line per item, or "no deviations"
 

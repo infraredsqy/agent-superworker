@@ -13,11 +13,12 @@ reads.
 Not every knob takes every layer: a core setting is how this project or this machine behaves (the
 project and global layers), while a knob a plugin declares walks the whole chain. A write into a
 layer the knob does not take is refused here, naming the layers it does take. The line's own knobs
-are the mirror image in two grades: a folded knob (`when_shelved` / `spawner`) takes the cycle layer
-only, and this command is its one door -- a wide write of one of them is refused, because a value in
-a project or a global file would be a setting nothing reads. `parallel` and `model` are chain knobs
-(the line, then the project -- and for the width, the machine and the factory 1): a line that states
-none inherits, and `config set parallel <n> --cycle <line>` is still how its own slot is written.
+are the mirror image in two grades: a folded knob (`spawner`) takes the cycle layer only, and this
+command is its one door -- a wide write of it is refused, because a value in a project or a global
+file would be a setting nothing reads. `when_shelved`, `parallel` and `model` are chain knobs (the
+line, then the project -- and for `when_shelved` and the width, the machine too): a line that
+states none inherits, and `config set <key> <value> --cycle <line>` is still how its own slot is
+written.
 
 The two *file* override layers are written here: the project layer (`<project>/.superworker/config.json`,
 written by `init` as an empty object) and the global layer (`~/.superworker/config.json`, which nobody

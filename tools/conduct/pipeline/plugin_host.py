@@ -43,9 +43,9 @@ the node, the ticket and the graph the caller already read -- never a path to th
 `load_dag`, so a plugin cannot read the project behind the pipeline's back. The doors it is given are
 the ones a judgement needs: a knob's effective value (`knob`), a number one of its declared readings
 answers (`reading`: the ticket's, or the one a source it claimed computes for it -- a key a
-declaration names but nobody serves reads `None`, the claim `sw doctor` reports), the still-open
-nodes one identity inserted (`nodes_inserted_by`, the dedupe judgement over the node record's
-`inserted_by` cell), and the two ways to a child process (`capture` / `run`).
+declaration names but nobody serves reads `None`, the claim `sw doctor` reports), the unresolved
+nodes (`todo` or `shelved`) one identity inserted (`nodes_inserted_by`, the dedupe judgement over
+the node record's `inserted_by` cell), and the two ways to a child process (`capture` / `run`).
 `spec_path` is the sixth, and it is the tree's own layout (which only `nodes.py` spells), handed over
 so a plugin's generated text can name where it will land.
 
@@ -320,19 +320,19 @@ class Context:
         return value
 
     def nodes_inserted_by(self, identity: str) -> list:
-        """The ids of the still-open (`todo`) nodes one identity inserted, sorted.
+        """The ids of the unresolved nodes (`todo` or `shelved`) one identity inserted, sorted.
 
         The `inserted_by` cell on a node record is the one landing place of a plugin's identity
         (who asked for this node), and it is what dedupe reads: one identity has one live node at a
-        time, so "is there already one of mine open" is this question. "Not settled yet" is `todo`:
-        `completed` means the pass is delivered, and `shelved` is out of play waiting for a human --
-        neither may block the next insertion, or a human who never revives one would leave the
-        plugin mute forever.
+        time, so "is there already one of mine open" is this question. "Not settled yet" is
+        `todo` **or `shelved`** -- a shelved node of this metric is still an open obligation (it
+        waits for a human to revive it), and a second insertion would park a duplicate beside it
+        while the first debt stays out in the open. Only `completed` frees the metric.
         """
         nodes = (self.dag or {}).get('nodes') or {}
         out = []
         for uid, node in nodes.items():
-            if not isinstance(node, dict) or node.get('status') != 'todo':
+            if not isinstance(node, dict) or node.get('status') not in ('todo', 'shelved'):
                 continue
             if node.get('inserted_by') == identity:
                 out.append(uid)

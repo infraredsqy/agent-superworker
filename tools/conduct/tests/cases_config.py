@@ -15,12 +15,12 @@ What is worth a case here, because each fails silently otherwise:
   * which layers a knob takes is its own business: a core setting takes the project and global layers
     only, while a declared knob takes all four unless its own `layers` cell names a narrower set -- a
     write anywhere else is refused, naming the layers it does take
-  * the line's own knobs are two grades: a folded knob (`when_shelved` / `spawner`) takes
-    the cycle layer only -- `set` / `unset` name the line with `--cycle <id>` and land on the line
-    record's `policies` cell, a wide write of one is refused, a wide `list` leaves it out, and a
-    wide `get` refuses naming the flag that is missing -- while `parallel` and `model` take the
-    project layer too: a wide read answers what a line inherits and `--cycle <id>` carries the
-    line's own on top
+  * the line's own knobs are two grades: a folded knob (`spawner`) takes the cycle layer only --
+    `set` / `unset` name the line with `--cycle <id>` and land on the line record's `policies`
+    cell, a wide write of one is refused, a wide `list` leaves it out, and a wide `get` refuses
+    naming the flag that is missing -- while `when_shelved`, `parallel` and `model` take the
+    project layer too (`when_shelved` and the width the global layer as well): a wide read answers
+    what a line inherits and `--cycle <id>` carries the line's own on top
   * `list` prints `key = value (layer)`; `get` prints the value alone (that one line is what a skill
     reads), and `-` when no layer states it and there is no factory value
   * `--global` reads the machine layer alone: the person's own default, before any project states
@@ -172,15 +172,14 @@ class TestConfig(unittest.TestCase):
                          'with no file anywhere, every value must be reported as the factory one')
 
     def test_a_folded_knob_is_written_through_the_cycle_layer_only(self):
-        """A folded knob takes the cycle layer only: `config set when_shelved continue --cycle c1`
-        lands on the line record's `policies` cell (whose one writer takes it), a wide write of the
-        same name is refused, a wide `list` leaves it out, and a wide `get` refuses naming the
-        flag."""
+        """A folded knob takes the cycle layer only: `config set spawner dsh --cycle c1` lands on
+        the line record's `policies` cell (whose one writer takes it), a wide write of the same
+        name is refused, a wide `list` leaves it out, and a wide `get` refuses naming the flag."""
         self.assertEqual(0, self.state('cycle', 'create', 'c1').returncode)
 
-        wide = self.set_('when_shelved', 'continue')
+        wide = self.set_('spawner', 'dsh')
         self.assertNotEqual(0, wide.returncode, 'a wide write of a folded knob is refused')
-        self.assertIn('when_shelved', wide.stderr)
+        self.assertIn('spawner', wide.stderr)
         self.assertIn('does not take the', wide.stderr)
         self.assertIn('it takes: cycle', wide.stderr,
                       'the refusal names the one layer the knob takes')
@@ -189,26 +188,66 @@ class TestConfig(unittest.TestCase):
 
         # The wide reading does not answer for it either: `list` leaves it out, and `get` says
         # what is missing instead of printing a dash that would read as "unset".
-        self.assertNotIn('when_shelved', self.effective())
-        refused = self.state('config', 'get', 'when_shelved')
+        self.assertNotIn('spawner', self.effective())
+        refused = self.state('config', 'get', 'spawner')
         self.assertNotEqual(0, refused.returncode)
         self.assertIn('takes the cycle layer only', refused.stderr)
         self.assertIn('--cycle', refused.stderr)
 
-        accepted = self.set_('when_shelved', 'continue', '--cycle', 'c1')
+        accepted = self.set_('spawner', 'dsh', '--cycle', 'c1')
         self.assertEqual(0, accepted.returncode, accepted.stderr)
-        self.assertEqual({'when_shelved': 'continue'},
+        self.assertEqual({'spawner': 'dsh'},
                          self.read_state()['cycles'][0]['policies'],
                          'the cycle layer rides on the record, whose one writer takes the value')
-        self.assertEqual(('continue', 'cycle c1'), self.effective('--cycle', 'c1')['when_shelved'])
-        self.assertNotIn('when_shelved', self.effective(),
+        self.assertEqual(('dsh', 'cycle c1'), self.effective('--cycle', 'c1')['spawner'])
+        self.assertNotIn('spawner', self.effective(),
                          'a reading that names no line still does not answer for the folded knob')
-        self.assertEqual('continue\n',
-                         self.state('config', 'get', 'when_shelved', '--cycle', 'c1').stdout)
+        self.assertEqual('dsh\n',
+                         self.state('config', 'get', 'spawner', '--cycle', 'c1').stdout)
 
-        self.assertEqual(0, self.unset('when_shelved', '--cycle', 'c1').returncode)
+        self.assertEqual(0, self.unset('spawner', '--cycle', 'c1').returncode)
         self.assertEqual({}, self.read_state()['cycles'][0].get('policies') or {},
                          'unset drops the entry, it does not write the default down')
+
+    def test_when_shelved_reads_the_whole_chain(self):
+        """`when_shelved` is a chain knob, in the same grades as the width: a line that states no
+        answer inherits the project layer, then the machine layer, then the factory `stop` -- and
+        the line's own slot still rides on the record, written through `--cycle`."""
+        self.assertEqual(0, self.state('cycle', 'create', 'c1').returncode)
+
+        # The factory `stop` underneath, in every reading that names no narrower layer.
+        self.assertEqual(('stop', 'factory default'), self.effective()['when_shelved'])
+        self.assertEqual(('stop', 'factory default'),
+                         self.effective('--cycle', 'c1')['when_shelved'])
+
+        self.assertEqual(0, self.set_('when_shelved', 'continue', '--global').returncode)
+        self.assertEqual(('continue', 'global ~/.superworker/config.json'),
+                         self.effective()['when_shelved'])
+        self.assertEqual(('continue', 'global ~/.superworker/config.json'),
+                         self.effective('--cycle', 'c1')['when_shelved'],
+                         'a line that states no answer inherits the machine layer')
+
+        self.assertEqual(0, self.set_('when_shelved', 'stop').returncode)
+        self.assertEqual(('stop', 'project .superworker/config.json'),
+                         self.effective()['when_shelved'])
+        self.assertEqual(('stop', 'project .superworker/config.json'),
+                         self.effective('--cycle', 'c1')['when_shelved'],
+                         'the project layer covers the machine one')
+
+        self.assertEqual(0, self.set_('when_shelved', 'continue', '--cycle', 'c1').returncode)
+        self.assertEqual(('continue', 'cycle c1'),
+                         self.effective('--cycle', 'c1')['when_shelved'],
+                         'the line\'s own slot is the narrowest layer, so it wins')
+        self.assertEqual({'when_shelved': 'continue'},
+                         self.read_state()['cycles'][0]['policies'])
+        self.assertEqual(('stop', 'project .superworker/config.json'),
+                         self.effective()['when_shelved'],
+                         'a wide reading carries no line slot')
+
+        self.assertEqual(0, self.unset('when_shelved', '--cycle', 'c1').returncode)
+        self.assertEqual(('stop', 'project .superworker/config.json'),
+                         self.effective('--cycle', 'c1')['when_shelved'],
+                         'unset steps back to the fall-through, it does not pin the factory value')
 
     def test_parallel_reads_the_whole_chain(self):
         """`parallel` is a chain knob: a line that states no width inherits the project layer, then
@@ -372,7 +411,9 @@ class TestConfig(unittest.TestCase):
         self.assertEqual('2\n', self.state('config', 'get', 'parallel', '--cycle', 'c1').stdout,
                          'the same knob still answers on the layer that carries it')
 
-        refused = self.state('config', 'get', 'when_shelved', '--global')
+        self.assertEqual('stop\n', self.state('config', 'get', 'when_shelved', '--global').stdout,
+                         'a chain knob answers on the machine layer: the factory stop shows')
+        refused = self.state('config', 'get', 'spawner', '--global')
         self.assertNotEqual(0, refused.returncode,
                             'a folded knob takes the cycle layer only: the machine layer has '
                             'no answer for it')
@@ -396,8 +437,10 @@ class TestConfig(unittest.TestCase):
                          'a knob the layer takes but does not state rests on the factory value')
         self.assertEqual(('-', 'factory default'), values['sandbox_number'],
                          'a knob with no factory value reads as not configured here')
-        self.assertNotIn('when_shelved', values,
-                         'the line\'s own knobs take the cycle layer, not the machine one')
+        self.assertEqual(('stop', 'factory default'), values['when_shelved'],
+                         'a chain knob the layer takes but does not state rests on the factory')
+        self.assertNotIn('spawner', values,
+                         'the folded knob takes the cycle layer, not the machine one')
 
     def test_a_write_lands_on_exactly_one_layer(self):
         """`set` names one layer and writes it; everything else stays as it was."""

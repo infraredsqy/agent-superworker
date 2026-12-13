@@ -184,7 +184,8 @@ class Debt:
 
 
 class TicketDebt(Debt):
-    """`plugins/test-audit/`: the project test suite's full wall clock, measured by a session.
+    """`plugins/test-audit/`: the default single-round verification's wall clock, measured by a
+    session.
 
     The number is the worker's own: it runs the verification, writes the seconds into its ticket's
     `reading` slot, and the close reads them back. `where` in the generated spec says exactly that,
@@ -201,7 +202,7 @@ class TicketDebt(Debt):
     method = 'sw-test-audit'
     source = 'ticket'
     when_knob = line                       # the form asks once this line is in force
-    subject = "the project test suite's full wall clock (seconds)"
+    subject = "the default single-round verification wall clock (seconds)"
     unit = 's'
     shows = ("the note's `outputs.reading.", '**measure**')
     at = 120
@@ -1159,9 +1160,11 @@ class DedupCases:
         self.assertEqual(sb.node(NODE)['status'], 'completed')
         self.assertEqual(sb.path_nodes(), [NODE])
 
-    def test_only_a_todo_node_holds_the_metric(self):
-        """The dedup read is "still open", and `shelved` is not: a human who never revives one would
-        leave the plugin mute forever if it counted."""
+    def test_a_shelved_node_still_holds_the_metric(self):
+        """The dedup read is "unresolved": `todo` **or `shelved`** -- a shelved node of this metric
+        is still an open obligation (it waits for a human to revive it), and a second insertion
+        would park a duplicate beside the debt that is still out in the open. Only a completed pass
+        frees the metric."""
         sb = self.make()
         sb.add_node(NODE, 'Write code A', mode='auto')
         sb.add_node(NODE2, 'Write code B', mode='auto', deps=[NODE])
@@ -1175,9 +1178,23 @@ class DedupCases:
         action = sb.settle(NODE)
 
         self.assertEqual(action['action'], 'settle')
+        self.assertFalse(action.get('insertions'),
+                         'a shelved debt node still holds the metric')
+        self.assertEqual(len(sb.dag()['nodes']), 3)
+
+        # The human's revive-and-repay is what frees the metric: with the old pass completed, a
+        # fresh crossing inserts a node of its own again.
+        sb.hold(NODE2)
+        sb.write_signal('cyc', NODE2, 'failed', 'still over the line')
+        sb.add_node('dddddddd-4444-4444-8444-dddddddddddd', 'an old debt pass',
+                    status='completed', inserted_by=self.DEBT.method)
+        self.DEBT.report(sb, NODE2, self.DEBT.over)
+
+        action = sb.settle(NODE2)
+
+        self.assertEqual(action['action'], 'settle')
         self.assertTrue(action.get('insertions'),
-                        'a shelved debt node must not hold the metric')
-        self.assertEqual(len(sb.dag()['nodes']), 4)
+                        'a completed pass freed the metric: the new crossing inserts')
 
     def test_the_switch_has_no_second_table_of_its_own(self):
         """The writing side keeps no copy of this plugin's switch: the name reaches every door through
@@ -1202,6 +1219,38 @@ class TestTicketDedup(DedupCases, Base):
 class TestPoolDedup(DedupCases, Base):
     """`plugins/issue`: one live node per metric."""
     DEBT = POOL
+
+
+@requires_plugin(TICKET.plugin)
+class TestThePolicyKnobsAreDeclared(Base):
+    """`test_audit_delete` / `test_audit_split`: the two policy knobs the declaration carries --
+    cells of the merged table, resolved down the chain like any knob the engine reads."""
+
+    def test_the_two_policy_knobs_declare_their_kinds_and_defaults(self):
+        specs = pipeline.knob_specs()
+        self.assertEqual('word', specs['test_audit_delete']['kind'])
+        self.assertEqual(('conservative', 'strict'), tuple(specs['test_audit_delete']['values']))
+        self.assertEqual('conservative', specs['test_audit_delete']['default'],
+                         'gray-area tests are preserved unless a line says otherwise')
+        self.assertEqual('switch', specs['test_audit_split']['kind'])
+        self.assertEqual('on', specs['test_audit_split']['default'])
+
+    def test_the_knobs_resolve_down_the_chain(self):
+        sb = self.make()
+        sb.add_node(NODE, 'Write code A', mode='auto')
+        sb.start_cycle()
+        self.assertEqual('conservative',
+                         pipeline.resolve_knob(sb.root, 'test_audit_delete', cycle=sb.cycle()))
+        self.assertEqual('on',
+                         pipeline.resolve_knob(sb.root, 'test_audit_split', cycle=sb.cycle()))
+
+        self.assertEqual(0, set_config(sb, 'test_audit_delete', 'strict').returncode)
+        self.assertEqual(0, set_config(sb, 'test_audit_split', 'off').returncode)
+
+        self.assertEqual('strict',
+                         pipeline.resolve_knob(sb.root, 'test_audit_delete', cycle=sb.cycle()))
+        self.assertEqual('off',
+                         pipeline.resolve_knob(sb.root, 'test_audit_split', cycle=sb.cycle()))
 
 
 # ═══════════════════════════════════════════════════════════════════════════════

@@ -31,6 +31,7 @@ Actions follow from both verdicts:
 | **Does not slow fast lane** | Keep | Delete |
 
 - **Deletion requires the coverage gate**: a test may be deleted only if it matches a garbage pattern **and** the business behavior it touches is covered elsewhere. Deleting purely for speed drops coverage.
+- **Gray-area tests follow `test_audit_delete`**: `strict` deletes them; `conservative` preserves them and lists them under "suspected low-value tests" in the report.
 
 ## Entry points and scope
 
@@ -47,7 +48,7 @@ Run `sw config --help` (and `sw --help`) for exact CLI flags.
 
 ### 1. Understand the test setup
 
-Before dispatching scans, establish the project's test layout, framework (Catch2 / Jest / pytest / node:test, etc.), build and verification commands, and fast/slow lane setup (`slow` markers, separate entry points, or parallelism flags). If details are unclear, dispatch a subagent to inspect—do not read test source files yourself.
+Before dispatching scans, read the active policy knobs and the line (`sw config get test_audit_delete`, `sw config get test_audit_split`, `sw config get test_seconds_limit` — pass `--node <id>` / `--cycle <id>` in pipeline context), and establish the project's test layout, framework (Catch2 / Jest / pytest / node:test, etc.), build and verification commands, and fast/slow lane setup (`slow` markers, separate entry points, or parallelism flags). If details are unclear, dispatch a subagent to inspect—do not read test source files yourself.
 
 ### 2. Dispatch scans
 
@@ -71,10 +72,10 @@ Group findings by file, record both verdicts (quality and compression), and assi
 Dispatch a removal subagent (default 1; split only for very large change surfaces):
 
 - **Delete**: remove targeted test cases or garbage assertion lines; remove emptied files from the build system.
-- **Move**: move slow tests out of the fast lane per the criteria; if no fast/slow split exists and heavy tests cannot be sped up, create a slow lane.
+- **Move**: move slow tests out of the fast lane per the criteria; if no fast/slow split exists and heavy tests cannot be sped up, create a slow lane only while `test_audit_split` is `on`.
 - **Split**: extract pure-logic fast assertions into the fast lane and keep environment-dependent parts in the slow lane.
 
-**Verification required**: compilation passes and remaining tests pass (or at least no new failures). Follow `sw-conduct/SKILL.md` ("Test tier and verification") for commands and tier; when `test-audit` is installed standalone, read the tier via `sw config get test_tier` and run the project's verification commands. **Measured timings are mandatory**: always report the fast-lane duration (acceptance for compression); in pipeline-node mode, also report the full-suite duration (read by the maintenance-channel completion check). Missing timings means incomplete work.
+**Verification required**: compilation passes and remaining tests pass (or at least no new failures). Follow `sw-conduct/SKILL.md` ("Test tier and verification") for commands and tier; when `test-audit` is installed standalone, read the tier via `sw config get test_tier` and run the project's verification commands. **Measured timings are mandatory**: always report the fast-lane duration (acceptance for compression); in pipeline-node mode, also report the full-suite duration (read by the maintenance-channel completion check). Missing timings means incomplete work. When the active knobs (`conservative` deletion, `test_audit_split = off`, or irreducible core tests) leave the measured time above the line, do not delete valid tests or bypass a switch: report the measured seconds honestly (in a pipeline node, report `failed` as the spec requires) so the debt stays out in the open.
 
 ### 5. Close out
 

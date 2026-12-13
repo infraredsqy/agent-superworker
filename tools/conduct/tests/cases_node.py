@@ -643,9 +643,10 @@ class TestShelvedPolicy(Base):
     """`when_shelved`: when a node closes out without delivering (so it becomes shelved), does this
     line stop or carry on.
 
-    The policy is a property of **this line** (the same kind of thing as `tags`): written in the
-    cycle record, travelling with it, defaulting to `stop` -- when a reading is uncertain, stopping
-    for a human beats a line running on by itself.
+    The policy is a property of **this line** (the same kind of thing as `tags`): its own slot sits
+    on the cycle record, a line that states none inherits the project layer and then the machine
+    layer, and the factory underneath is `stop` -- when a reading is uncertain, stopping for a
+    human beats a line running on by itself.
     """
 
     def pair(self):
@@ -710,6 +711,29 @@ class TestShelvedPolicy(Base):
 
         self.assertEqual(receipt['pinned'], [NODE2])
         self.assertEqual(sb.current_node(), NODE2)
+
+    def test_the_project_layer_states_it_too(self):
+        """`when_shelved` is a chain knob: a line that states no answer inherits the project layer,
+        and the close's carry-on decision reads it there -- the non-delivery carries on, and the
+        next advance pins the reachable work (the record itself carries no `policies` cell)."""
+        sb = self.make()
+        sb.add_node(NODE, 'UI design', mode='auto')
+        sb.add_node(NODE2, 'another line', mode='auto')
+        sb.start_cycle()
+        proc = sb.config('set', 'when_shelved', 'continue')
+        self.assertEqual(0, proc.returncode, proc.stderr)
+        self.assertNotIn('policies', sb.cycle(), 'the line states no slot of its own')
+
+        sb.write_signal('cyc', NODE, 'failed', 'this one produced nothing')
+        action = sb.settle(NODE)
+
+        self.assertEqual(action['action'], 'settle')
+        self.assertIn('settled', action['note'],
+                      f'the project layer carried the line on: {action["note"]}')
+
+        receipt = sb.advance('cyc')
+
+        self.assertEqual(receipt['pinned'], [NODE2])
 
     def test_the_stop_rule_still_wins_under_continue(self):
         """The policy only answers "does a non-delivery carry on"; it cannot move the node's own

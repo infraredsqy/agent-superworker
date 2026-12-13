@@ -32,14 +32,14 @@
 |---|---|---|
 | `holding` | 持有 | 这条线认领了谁。一条线可以同时持有几个节点（宽度是 `parallel`） |
 | `nodes` | 子图 | 这条线拥有的活的名单：只有名单里的节点会被排到。染色（把节点写进名单）与认领一次写入，判据见 [`./conduct-node-tags.md`](./conduct-node-tags.md) |
-| `policies.when_shelved` | 搁置时怎么办 | 自己的节点没交付（于是被搁置）时：`stop`（缺省，停下等人）还是 `continue`（接着挑下一个）。**两种取值下节点都标 `shelved`** |
+| `policies.when_shelved` | 搁置时怎么办 | 自己的节点没交付（于是被搁置）时：`stop`（缺省，停下等人）还是 `continue`（接着挑下一个）。**两种取值下节点都标 `shelved`**；线不写就沿链继承（项目层 → 全局层 → 出厂 `stop`） |
 | `policies.parallel` | 同时持有几个节点 | 正整数；线不写就沿链继承（项目层 → 机器层 → 出厂 1） |
 | `policies.model` | 会话用什么模型 | `provider/model`，收线层与项目层：宽读回答该线继承的 route，`--cycle <线>` 才带线自己的；派发链不读它 —— 会话的模型归 spawner 一侧当场定 |
 | `policies.spawner` | 会话由谁开 | `dsh` / `zcode` |
 
-这些名字收 `cycle` 层（`parallel` / `model` 连项目层一起收）：`policies.` 是策略的落点，
+这些名字收 `cycle` 层（`when_shelved` / `parallel` 连项目层、全局层一起收，`model` 连项目层一起收）：`policies.` 是策略的落点，
 写它们的门是 `sw config set <键> <值> --cycle <线>`（数值/词条用 `off`
-取消）。`when_shelved` / `spawner` 这几个宽层写它们会被当场拒绝，`config get` 不点名线也拒读
+取消）。`spawner` 宽层写它会被当场拒绝，`config get` 不点名线也拒读
 —— 宽层里的一个值没有读者，这正是这张表不许出现的东西。
 （链本身、以及哪些旋钮落在哪些层，见 [`./conduct-state.md`](./conduct-state.md) 的「设置」一节。）
 

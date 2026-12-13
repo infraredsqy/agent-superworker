@@ -56,21 +56,22 @@ __all__ = ['TestKnobKinds', 'TestKnobTable', 'TestKnobChain', 'TestKnobTicketRea
 
 STATE_DIR = CONDUCT_DIR / 'state'
 #: The settings the core itself reads, stated here as the expectation and never asked of the tool.
-#: They come in three groups, and the line between them is the LAYERS cell: the three **wide**
+#: They come in groups, and the line between them is the LAYERS cell: the two **wide**
 #: settings (`max_agents` / `worktree_mode`) take the project and global layers; the **convergence**
 #: knobs (`node_review_rounds` / `on_review_limit`) take all four; the
 #: **machine** knob (`starter_preset`) takes the global layer only -- what a *new* workspace starts
 #: with is this machine's own choice, and no narrower layer has anything to say about it; the
-#: **folded** knobs (`when_shelved` / `spawner`) take the cycle layer only -- a knob no
+#: **folded** knob (`spawner`) takes the cycle layer only -- a knob no
 #: wide layer can carry, which is why `sw config set --cycle` is the one door that writes it; and
-#: **parallel / model** are chain knobs: they take the cycle layer and the project layer (the width
-#: goes on to the machine and the factory 1), so a line that states none inherits. `cases_config`
+#: **when_shelved / parallel / model** are chain knobs: they take the cycle layer and the project
+#: layer (`when_shelved` and the width go on to the machine, the width on to the factory 1, the
+#: shelved answer to the factory `stop`), so a line that states none inherits. `cases_config`
 #: pins the word face; `cases_node` / `cases_parallel_slots` pin the readers.
 SETTING_NAMES = {'max_agents', 'worktree_mode'}
 MACHINE_NAMES = {'starter_preset'}
 CONVERGENCE_NAMES = {'node_review_rounds', 'on_review_limit'}
-FOLDED_KNOB_NAMES = {'when_shelved', 'spawner'}
-LINE_KNOB_NAMES = FOLDED_KNOB_NAMES | {'parallel', 'model'}
+FOLDED_KNOB_NAMES = {'spawner'}
+LINE_KNOB_NAMES = FOLDED_KNOB_NAMES | {'when_shelved', 'parallel', 'model'}
 #: A node id the graph knows nothing about: the node layer is one run's own file, not a DAG lookup.
 NODE = 'deadbeef-0000-1111-2222-333344445555'
 
@@ -364,12 +365,14 @@ class TestKnobChain(_Sandbox):
     def test_every_carried_knob_is_in_the_reading_even_with_no_value(self):
         """A reading answers for every knob its layers can carry, and for no other: a folded knob is
         left out of a wide reading (the wide `list` is the project's vocabulary) rather than printed
-        at a factory value no reader of that reading uses -- while a chain knob (`parallel` /
-        `model`) is in every reading, because the wide layers carry it."""
+        at a factory value no reader of that reading uses -- while a chain knob (`when_shelved` /
+        `parallel` / `model`) is in every reading, because the wide layers carry it."""
         effective = knobs().resolve(str(self.root))
         self.assertEqual(SETTING_NAMES, set(effective) & SETTING_NAMES)
-        self.assertNotIn('when_shelved', effective,
+        self.assertNotIn('spawner', effective,
                          'a folded knob has no wide reading, so a wide reading does not answer for it')
+        self.assertEqual(('stop', 'builtin'), effective['when_shelved'],
+                         'the shelved answer is a chain knob, at the factory stop underneath')
         self.assertEqual((1, 'builtin'), effective['parallel'],
                          'the chain knob is answered everywhere, at the factory 1 underneath')
         self.assertEqual((None, 'builtin'), effective['model'],
@@ -429,14 +432,18 @@ class TestKnobChain(_Sandbox):
     def test_a_line_knob_is_answered_by_the_record_the_reading_names(self):
         """The line's own knobs read off the cycle record when -- and only when -- that line is in
         the reading: a folded knob stated on `c1` is in force for `c1`, invisible to a wide
-        reading; `parallel` or `model` stated on `c1` is in force for `c1` too, but the wide layers
-        still answer it (the chain knob's fall-through)."""
+        reading; `when_shelved`, `parallel` or `model` stated on `c1` is in force for `c1` too,
+        but the wide layers still answer it (the chain knob's fall-through)."""
         knobs_mod = knobs()
         record = {'id': 'c1', 'policies': {'parallel': 2, 'model': 'prov/route',
                                            'when_shelved': 'continue'},
                   'kind': 'art'}
 
-        self.assertNotIn('when_shelved', knobs_mod.resolve(str(self.root)))
+        self.assertNotIn('spawner', knobs_mod.resolve(str(self.root)),
+                         'the folded knob has no wide reading')
+        self.assertEqual(('stop', 'builtin'), knobs_mod.resolve(str(self.root))['when_shelved'],
+                         'the shelved answer is a chain knob: the wide read answers it, at the '
+                         'factory stop')
         carried = knobs_mod.resolve(str(self.root), cycle=record)
         self.assertEqual((2, 'cycle'), carried['parallel'])
         self.assertEqual(('prov/route', 'cycle'), carried['model'])

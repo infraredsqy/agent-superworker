@@ -14,14 +14,25 @@
     "test_seconds_limit": {
       "kind": "number",
       "default": 60,
-      "summary": "the project test suite's full wall clock (seconds) the next close must read below"
+      "summary": "the default single-round verification wall clock (seconds) the next close must read below"
+    },
+    "test_audit_delete": {
+      "kind": "word",
+      "values": ["conservative", "strict"],
+      "default": "conservative",
+      "summary": "how test-audit handles gray-area tests (brittle UI/layout/snapshot or redundant cases): conservative preserves and reports them, strict deletes them"
+    },
+    "test_audit_split": {
+      "kind": "switch",
+      "default": "on",
+      "summary": "whether test-audit may split or demote slow valid tests into a slow lane when deletion and speedup cannot bring the default round-trip under the line"
     }
   },
   "readings": {
     "test_seconds": {
       "source": "ticket",
       "when_knob": "test_seconds_limit",
-      "ask": "the measured wall-clock seconds of a full verification (run the command set the project docs recognize; estimating is not allowed)"
+      "ask": "the measured wall-clock seconds of the project's default single-round verification command (fast lane if split, otherwise full suite; estimating is not allowed)"
     }
   },
   "metrics": {

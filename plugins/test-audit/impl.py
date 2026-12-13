@@ -6,8 +6,9 @@ may touch arrives in the `ctx` it is handed (`plugin_host.Context`) --
 
     ctx.knob(name)            the effective value of one knob, from the whole resolution chain
     ctx.reading(key)          the number one declared reading answers: the ticket's
-    ctx.nodes_inserted_by(id) the ids of the still-open nodes one identity inserted (the dedupe
-                              question, read off the node record's `inserted_by` cell)
+    ctx.nodes_inserted_by(id) the ids of the unresolved nodes (`todo` or `shelved`) one identity
+                              inserted (the dedupe question, read off the node record's
+                              `inserted_by` cell)
     ctx.declaration(__file__) this folder's own declaration, parsed by the engine
     ctx.spec_path(node_id)    where a node's own `spec.md` lands (this tree's layout, not ours)
     ctx.project / ctx.cycle / ctx.node_id / ctx.sig / ctx.dag / ctx.target
@@ -58,12 +59,13 @@ from __future__ import annotations
 PROSE = {
     'test_seconds': {
         'unit': 's',
-        'subject': 'the project test suite\'s full wall clock (seconds)',
+        'subject': 'the default single-round verification wall clock (seconds)',
         'where': 'the note\'s `outputs.reading.test_seconds` (measured by the session that ran the '
-                 'full verification)',
+                 'default verification command: fast lane if split, otherwise full suite)',
         'criterion': 'the next closing note\'s `reading.test_seconds` must be **below**',
-        'remedy': 'run the full verification command the project docs settle on and **measure** it '
-                  '(never estimate), then report the measured seconds in the note',
+        'remedy': 'run the default verification command the project docs settle on (fast lane if '
+                  'split, otherwise full suite) and **measure** it (never estimate), then report '
+                  'the measured seconds in the note',
     },
 }
 
@@ -272,6 +274,10 @@ def spec(hit: dict, spec_path: str) -> str:
         '\n'
         f'- `method: {hit["method"]}` (how to run it: `~/.zcode/skills/{hit["method"]}/SKILL.md`; '
         'that skill declares who runs it, and this spec only points at it)\n'
+        '- respect the active `test_audit_delete` (`conservative` / `strict`) and '
+        '`test_audit_split` (`on` / `off`) knobs; if those constraints prevent pulling the reading '
+        'under the line, report `failed` with the measured seconds and leave this debt out in the '
+        'open.\n'
         '\n'
         '## Completion rule (mechanically judgeable)\n'
         '\n'

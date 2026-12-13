@@ -490,7 +490,7 @@ def cmd_cycle_list() -> None:
         node = holding[0][:8] if holding else '-'
         if len(holding) > 1:
             node += f'+{len(holding) - 1}'
-        word = pipeline.cycle_derived_state(c, nodes)
+        word = pipeline.cycle_derived_state(c, nodes, pipeline.cycle_when_shelved(None, c))
         print(f'{c["id"]:<22} {c.get("title","?"):<34} '
               f'{word:<12} {len(c.get("path") or []):<6} {node:<10}')
 
@@ -509,7 +509,8 @@ def cmd_cycle_current() -> None:
     state = _read_state()
     pipeline = _load_pipeline()
     nodes = _read_dag() or {}
-    words = {c['id']: pipeline.cycle_derived_state(c, nodes) for c in state.get('cycles', [])}
+    words = {c['id']: pipeline.cycle_derived_state(c, nodes, pipeline.cycle_when_shelved(None, c))
+             for c in state.get('cycles', [])}
     lines = [c for c in state.get('cycles', []) if words[c['id']] not in ('idle', 'archived')]
     if not lines:
         print('No running cycles.')
@@ -697,10 +698,10 @@ def cmd_cycle_rename(cycle_id: str, title: str) -> None:
 # ── the policies: the knobs a line states itself ─────────────────────────────
 # `cycle.policies` is this line's own layer of the knob chain, and it holds the **folded** set: the
 # knobs the table declares for the cycle layer and for no wide layer. A knob that also takes a wide
-# layer (`parallel`) is a chain knob -- the chain reads it with its own fall-through to the project
-# layer, so folding it here would read as "one line can override the machine" where the chain says
-# otherwise. The tables below are derived from `knobs.specs()` -- no plugin's name is spelled in
-# this file.
+# layer (`when_shelved`, `parallel`) is a chain knob -- the chain reads it with its own fall-through
+# to the project layer (and, for those two, the global layer), so folding it here would read as
+# "one line can override the machine" where the chain says otherwise. The tables below are derived
+# from `knobs.specs()` -- no plugin's name is spelled in this file.
 
 #: The folded table: every knob that takes the cycle layer and no wide layer. What `cycle_policy`
 #: reads, and what the record side answers for.
@@ -763,15 +764,16 @@ def cycle_policy(cycle: dict) -> dict:
 
 
 def _policy_line(cycle: dict) -> str:
-    """The set the `Policy:` row prints: the folded policies, then the two chain knobs laid on top --
-    the width and the route take the wide layers too, so neither is folded and both are answered by
-    the chain. The route is laid on only when somebody states one: an unset route everywhere is the
-    absence of the key, which is exactly how a reader reads it."""
+    """The set the `Policy:` row prints: the folded policies, then the chain knobs laid on top --
+    the shelved answer, the width and the route take the wide layers too, so none of them is folded
+    and all are answered by the chain. The route is laid on only when somebody states one: an unset
+    route everywhere is the absence of the key, which is exactly how a reader reads it."""
     pipeline = _load_pipeline()
     parallel = pipeline.cycle_parallel(None, cycle)
+    when_shelved = pipeline.cycle_when_shelved(None, cycle)
     route = {key: (value, _source) for key, (value, _source)
              in knobs.resolve(None, cycle=cycle).items()}.get('model', (None, None))[0]
-    chain = {'parallel': parallel}
+    chain = {'when_shelved': when_shelved, 'parallel': parallel}
     if isinstance(route, str) and route:
         chain['model'] = route
     merged = {**cycle_policy(cycle), **chain}

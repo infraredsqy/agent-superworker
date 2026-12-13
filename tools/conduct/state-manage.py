@@ -406,9 +406,10 @@ def main(argv=None) -> None:
     p_cfg = sub.add_parser(
         'config',
         help="One knob on one chain: factory default, then global, project, this line and this "
-             "node -- the narrowest layer that states it wins. The line's policy `when_shelved` "
-             "takes the line layer only (`config set <key> <value> --cycle <id>` is its door), "
-             "while `parallel` and `model` take the project layer too",
+             "node -- the narrowest layer that states it wins. The line's `when_shelved` and "
+             "`parallel` take the line layer and the two wide ones (`config set <key> <value> "
+             "--cycle <id>` writes a line's own), while `model` takes the line layer and the "
+             "project layer",
         description="Every setting is a knob with a kind, and one chain: this node -> this line -> "
                     'this project -> this machine -> factory default. Narrower layers cover wider '
                     'ones, and the same name may be stated on several layers at once: the '
@@ -416,14 +417,12 @@ def main(argv=None) -> None:
                     'value in force came from. The table is the built-in settings plus every knob the '
                     'installed plugins declare -- `list` prints it, and a name nobody declares is '
                     'refused. Not every knob takes every layer: the engine\'s cells take the layers '
-                    'they declare -- the line\'s own policy `when_shelved` takes the line layer '
-                    'only, so naming `--cycle <id>` is how it is read and written, and `key` widens '
-                    'to it exactly then; the line\'s `model` route takes the line layer and the '
-                    'project layer, so a wide read answers the route this line inherits and '
-                    '`--cycle <id>` carries the line\'s own on top; `parallel` takes the line '
-                    'layer and the two wide ones too, so a plain wide read answers it and a line '
-                    'naming `--cycle <id>` carries its own width on top -- and a plugin\'s knob '
-                    'takes all four by default. The two file '
+                    'they declare -- `when_shelved` and `parallel` both take the line layer and the '
+                    'two wide ones (`--cycle <id>`, project, global), so a wide read answers what a '
+                    'line inherits and `--cycle <id>` carries the line\'s own on top; the line\'s '
+                    '`model` route takes the line layer and the project layer, so a wide read '
+                    'answers the route this line inherits and `--cycle <id>` carries the line\'s '
+                    'own on top -- and a plugin\'s knob takes all four by default. The two file '
                     'layers are `~/.superworker/config.json` (global: travels with the person and '
                     'the machine, never generated for you) and `<project>/.superworker/'
                     'config.json` (travels with the project; `init` puts an empty `{}` there); the '

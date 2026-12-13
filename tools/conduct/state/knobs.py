@@ -26,11 +26,12 @@ pair, and the labels the command line prints come from `source_label`.
 built-in *setting* is how this project and this machine behave -- `max_agents` is not a property of
 one line or of one node's run, and neither reader asks those layers -- so it takes the two wide ones
 only (`SETTING_LAYERS`). The line's own knobs are the mirror image in two grades: a **folded** knob
-(`when_shelved` / `spawner`) takes the line layer only, and every reader of one truncates the chain
-to the line record; a **chain** knob takes the wide layers too (`parallel`: the line, then the
-project, then the machine, then the factory 1; `model`: the line, then the project -- the spawner
-side answers what is left) -- the line's slot sits on top of the fall-through, and the plan's slot
-count and a line's opening pin read the whole chain. The convergence knobs
+(`spawner`) takes the line layer only, and every reader of one truncates the chain to the line
+record; a **chain** knob takes the wide layers too (`when_shelved` and `parallel`: the line, then
+the project, then the machine -- the width goes on to the factory 1, the shelved answer to the
+factory `stop`; `model`: the line, then the project -- the spawner side answers what is left) --
+the line's slot sits on top of the fall-through, and the plan's slot count, a line's opening pin and
+the shelved stop gate read the whole chain. The convergence knobs
 (`node_review_rounds` / `on_review_limit`) take all four: one node, one line, one project or the
 machine can carry its own ceiling. A knob a plugin declares is read through the whole chain by the
 plugin host, so it takes all four unless its own declaration narrows the set (`layers`, copied in by
@@ -154,15 +155,16 @@ BUILTIN = {
     },
     # The line's own knobs: a knob that takes the line layer rides on the line record, so
     # `sw config set <key> <value> --cycle <id>` is the one door that writes it there. A knob that
-    # takes a wide layer too (`parallel`, `model`) is a chain knob: the chain reads it with its own
-    # fall-through, and the line's slot sits on top.
+    # takes a wide layer too (`when_shelved`, `parallel`, `model`) is a chain knob: the chain reads
+    # it with its own fall-through, and the line's slot sits on top.
     'when_shelved': {
         'kind': 'word',
         'values': ('stop', 'continue'),
         'default': 'stop',
-        'layers': ('cycle',),
+        'layers': ('cycle', 'project', 'global'),
         'summary': 'what this line does when a node comes back not delivered: stop and wait for a '
-                   'human, or mark it shelved and carry on',
+                   'person, or mark it shelved and carry on; a line that states none inherits the '
+                   'project layer, then the machine layer',
     },
     'parallel': {
         'kind': 'integer',

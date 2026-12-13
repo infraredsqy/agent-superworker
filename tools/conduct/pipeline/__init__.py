@@ -64,7 +64,7 @@ __all__ = [
     'cycle_nodes_of', 'cycle_unfinished', 'cycle_archived', 'cycle_drain_ready', 'cycle_paused',
     'cycle_sink_ids', 'cycle_empty_subgraph_reason', 'drop_node_from_cycles',
     'cycle_schedule_block', 'default_cycle_id', 'resolve_default_cycle', 'cycle_parallel',
-    '_holding_of', '_holding_ids',
+    'cycle_when_shelved', '_holding_of', '_holding_ids',
     'session_note', 'session_notes', 'note_session', 'SESSION_NOTE_PY',
 
     # store: the settings -- one knob read through the whole chain, and the readings a ticket's

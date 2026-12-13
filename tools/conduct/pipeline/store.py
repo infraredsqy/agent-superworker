@@ -375,6 +375,18 @@ def cycle_parallel(project, cycle=None) -> int:
     return value if isinstance(value, int) and value >= 1 else 1
 
 
+def cycle_when_shelved(project, cycle=None) -> str:
+    """What one line does when a node comes back not delivered, read off the chain's one reading
+    (`knobs.resolve`): the line's own slot when the record states one, then the project layer, the
+    machine layer, and `stop` underneath. The knob's own gate has already judged every value the
+    chain lays on, so the answer is always one of the two words -- the callers read it and none of
+    them guards the kind a second time. The readings that judge a non-delivery (the stop gate, the
+    close's carry-on decision, the policy sets the cycle group prints) read it here, and nowhere
+    else."""
+    value = resolve_knob(project, 'when_shelved', cycle=cycle)
+    return 'continue' if value == 'continue' else 'stop'
+
+
 def load_signal(project: Path, cycle_id: str, node_id: str) -> dict | None:
     return _jsonio().read_json_strict(ledger_dir(project) / 'signals' / cycle_id / f'{node_id}.json',
                                       f'signals/{cycle_id}/{node_id}.json')

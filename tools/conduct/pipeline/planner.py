@@ -10,8 +10,8 @@ from pathlib import Path
 
 from . import plugin_host, seam
 from .store import (_holding_ids, cycle_drain_ready, cycle_empty_subgraph_reason, cycle_nodes_of,
-                    cycle_parallel, cycle_policy, cycle_schedule_block, cycle_sink_ids,
-                    cycle_unfinished, cycle_paused, cycle_archived,
+                    cycle_parallel, cycle_schedule_block, cycle_sink_ids, cycle_unfinished,
+                    cycle_when_shelved, cycle_paused, cycle_archived,
                     find_cycle, load_dag, load_signal, load_state, normalize_mode, running_cycles)
 from .nodes import holding_ready_nodes, mode_for, node_holders, node_row, ranked_ready_nodes
 from .prompts import started_marker
@@ -63,7 +63,7 @@ def _dag_module():
     return _DAG_MODULE
 
 
-def line_stop_gate(cycle: dict, nodes: dict) -> dict | None:
+def line_stop_gate(cycle: dict, nodes: dict, when_shelved: str | None = None) -> dict | None:
     """A derived stop gate read off the line's path, its policies and the graph: whether this line is
     blocked from picking any new node right now without human action.
 
@@ -72,7 +72,7 @@ def line_stop_gate(cycle: dict, nodes: dict) -> dict | None:
       1. Unapproved checkpoint: the most recent step on the path delivered a `mode=checkpoint` node
          whose current graph status is still `completed` and whose approval does not cover that
          delivery (`sw dag approve <node>` clears it).
-      2. Shelved stop: the most recent step did not deliver, the line's `when_shelved` is not
+      2. Shelved stop: the most recent step did not deliver, `when_shelved` in force is not
          `continue`, and that node is still `shelved` on the graph (`sw dag revive <node>` clears it).
 
     A gate is a reading, never a record: nothing on disk says "stopped", and the gate re-derives
@@ -81,7 +81,14 @@ def line_stop_gate(cycle: dict, nodes: dict) -> dict | None:
     """
     path = cycle.get('path') or []
     last = path[-1] if path else None
-    policy = cycle_policy(cycle)
+    # `when_shelved` in force, read off the chain (the line's own slot, then the project layer, the
+    # machine layer, `stop` underneath). The caller in hand hands it down (`plan` reads the chain
+    # once); without one, the record's own slot answers -- the fallback the readings that hold only
+    # the record take.
+    effective_when_shelved = (when_shelved if when_shelved is not None
+                              else ('continue'
+                                    if (cycle.get('policies') or {}).get('when_shelved') == 'continue'
+                                    else 'stop'))
 
     if last and last.get('node'):
         node = nodes.get(last['node']) or {}
@@ -94,7 +101,7 @@ def line_stop_gate(cycle: dict, nodes: dict) -> dict | None:
                                f'sw dag approve {last["node"]}, then '
                                f'sw advance --cycle {cycle["id"]} --json')}
         if (last.get('result') != 'completed'
-                and policy.get('when_shelved') != 'continue'
+                and effective_when_shelved != 'continue'
                 and node.get('status') == 'shelved'):
             return {'kind': 'shelved', 'node_id': last['node'],
                     'reason': (f'node {last["node"][:8]} did not deliver ({last.get("result")}) and '
@@ -104,7 +111,7 @@ def line_stop_gate(cycle: dict, nodes: dict) -> dict | None:
     return None
 
 
-def cycle_derived_state(cycle: dict, nodes: dict) -> str:
+def cycle_derived_state(cycle: dict, nodes: dict, when_shelved: str | None = None) -> str:
     """The five-state view of a line, derived and stored nowhere -- checked in this order, and the
     order is the meaning: the explicit pause bit dominates (a paused line claims nothing new,
     whatever else is true), then the derived archive (its subgraph is fully delivered and nothing
@@ -116,7 +123,7 @@ def cycle_derived_state(cycle: dict, nodes: dict) -> str:
         return 'archived'
     if _holding_ids(cycle):
         return 'running'
-    if line_stop_gate(cycle, nodes) is not None:
+    if line_stop_gate(cycle, nodes, when_shelved) is not None:
         return 'waiting'
     return 'idle'
 
@@ -165,6 +172,10 @@ def plan(project, cycle_id: str | None = None, after: str | None = None,
 
     scope = cycle_nodes_of(cycle)
     holding = _holding_ids(cycle)
+    # `when_shelved` in force, read off the chain once: every branch below that judges a
+    # non-delivery (the stop gate in the pick and the free-slot fill, the close's carry-on
+    # decision) reads it from here.
+    when_shelved = cycle_when_shelved(project, cycle)
 
     if after is not None:
         # The worker's own closing call: settle the node whose signal it already wrote. The other
@@ -187,7 +198,8 @@ def plan(project, cycle_id: str | None = None, after: str | None = None,
                     'note': f'{closing[:8]} has not handed in a note yet '
                             f'(signals/{cycle["id"]}/{closing[:8]}….json is absent, or still '
                             f'pending) -- there is nothing to settle.'}
-        return _settle_plan(project, cycle, closing, sig, preview=preview)
+        return _settle_plan(project, cycle, closing, sig, preview=preview,
+                            when_shelved=when_shelved)
 
     dag = load_dag(project)
     nodes = dag.get('nodes') or {}
@@ -204,7 +216,7 @@ def plan(project, cycle_id: str | None = None, after: str | None = None,
     # the only question is what the line's own subgraph has -- the schedule block and the stop gate
     # are `_pick_next`'s own doors, so the reading stays in one place.
     if not holding:
-        return _pick_next(project, cycle, scope, nodes, dag)
+        return _pick_next(project, cycle, scope, nodes, dag, when_shelved)
 
     # Every node in hand has a terminal ticket: the batch is over, and the close is what consumes
     # them -- one per call, the same stable state there has always been. A node whose ticket has
@@ -228,14 +240,15 @@ def plan(project, cycle_id: str | None = None, after: str | None = None,
         # ranking a first pick uses. Nothing ready means the running cells are all there is.
         slots = max(cycle_parallel(project, cycle) - len(holding), 0)
         if slots:
-            filled = _fill_slots(project, cycle, scope, slots, dag)
+            filled = _fill_slots(project, cycle, scope, slots, dag, when_shelved)
             if filled is not None:
                 return filled
         return _sessions_wait(cycle, fresh, holding)
     return _retry_wait(cycle, holding[0], holding)
 
 
-def _fill_slots(project: Path, cycle: dict, scope: list, slots: int, dag: dict) -> dict | None:
+def _fill_slots(project: Path, cycle: dict, scope: list, slots: int, dag: dict,
+                when_shelved: str) -> dict | None:
     """Pin the cells this line has room for -- or `None` when the ranking has nothing to add.
 
     The one reading behind the fill: the ready set in the graph's order, **this line's own subgraph
@@ -250,7 +263,7 @@ def _fill_slots(project: Path, cycle: dict, scope: list, slots: int, dag: dict) 
     answered, and `None` lets the caller fall through to the plain wait for the sessions in hand.
     """
     nodes = dag.get('nodes') or {}
-    if (line_stop_gate(cycle, nodes) is not None
+    if (line_stop_gate(cycle, nodes, when_shelved) is not None
             or cycle_schedule_block(cycle, nodes) is not None):
         return None
     ready = ranked_ready_nodes(project, limit=slots, exclude_many=_holding_ids(cycle),
@@ -305,7 +318,8 @@ def _held_elsewhere_reason(project: Path, holding: list) -> str:
               'busy is not a fault of this line).')
 
 
-def _pick_next(project: Path, cycle: dict, scope: list, nodes: dict, dag: dict) -> dict:
+def _pick_next(project: Path, cycle: dict, scope: list, nodes: dict, dag: dict,
+               when_shelved: str) -> dict:
     """The line has no node in hand: name the next one(s), or stop for a reason a human can act on.
 
     The reading answers only within the line's own subgraph: the pause bit and the derived archive
@@ -324,7 +338,7 @@ def _pick_next(project: Path, cycle: dict, scope: list, nodes: dict, dag: dict) 
     blocked = cycle_schedule_block(cycle, nodes)
     if blocked is not None:
         return _stop_action(project, cycle, blocked, [], dag=dag)
-    gate = line_stop_gate(cycle, nodes)
+    gate = line_stop_gate(cycle, nodes, when_shelved)
     if gate is not None:
         return _stop_action(project, cycle, gate['reason'], [], node_id=gate['node_id'], dag=dag)
     if not scope:
@@ -370,7 +384,7 @@ def _open(project: Path, cycle: dict, nodes: list) -> dict:
 
 
 def _settle_plan(project: Path, cycle: dict, node_id: str, sig: dict,
-                 preview: bool = False) -> dict:
+                 preview: bool = False, when_shelved: str | None = None) -> dict:
     """Record one node's end: the step, the graph mark, the close-time seam. Nothing else.
 
     **A settle records; it does not advance.** It pins no node, lands no prompt, opens no session
@@ -380,7 +394,8 @@ def _settle_plan(project: Path, cycle: dict, node_id: str, sig: dict,
     a graph with nothing ready ends it. The decision is spoken in `note` -- naming, at a gate, the
     one move that clears it -- and the stop itself is written nowhere: it is the gate the line now
     stands behind (`line_stop_gate`), a reading the next `advance` names again. The criterion is
-    the node's own `mode` and the line's own policies; there is no `--continue` / `--stop` for a
+    the node's own `mode` and `when_shelved` in force (read off the chain); there is no
+    `--continue` / `--stop` for a
     caller to contradict it with (why the gate sits here, see `docs/conduct-state.md` "the two
     ways in").
 
@@ -394,14 +409,17 @@ def _settle_plan(project: Path, cycle: dict, node_id: str, sig: dict,
     decision ("is there something to carry on to") and the close seam's target.
 
     This closing pass **reads the graph once** (the `dag` below) and hands it down as an argument:
-    the stop rule (the node's own mode and the line's own policies), the list the decision reads,
+    the stop rule (the node's own mode and `when_shelved` in force), the list the decision reads,
     the blocked reason, the plugins' insertion judgement and the attention list all read it that
     one time.
     """
     dag = load_dag(project)
     delivered = sig.get('status') == 'completed'
-    policy = cycle_policy(cycle)
-    policy_carries = policy.get('when_shelved') == 'continue'
+    # A non-delivered node is always shelved; whether the line goes on is decided separately by
+    # `when_shelved` (resolved down the chain: cycle -> project -> global -> stop). The caller in
+    # hand hands it down (`plan` reads the chain once); a direct close reads it here.
+    policy_carries = ((when_shelved if when_shelved is not None
+                       else cycle_when_shelved(project, cycle)) == 'continue')
     carry_on = delivered or policy_carries
     decision = 'continue' if carry_on else 'stop'
     others = [x for x in _holding_ids(cycle) if x != node_id]

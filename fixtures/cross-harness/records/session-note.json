@@ -1,0 +1,9 @@
+{
+  "v": 1,
+  "discussion": [
+    { "session": "session-demo-discussion", "host": "dsh", "at": "2026-01-01T00:00:00Z" }
+  ],
+  "run": [
+    { "session": "session-demo-run", "host": "dsh", "at": "2026-01-01T00:01:00Z", "source": "carried-forward" }
+  ]
+}

@@ -1,0 +1,19 @@
+{
+  "$id": "node-record",
+  "description": "One node record: the value stored under ideas.json -> nodes.<id>. The id is the table key, not a field of the record. Timestamps use the microsecond shape.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["title", "status", "mode", "dependencies", "created_at", "updated_at"],
+  "properties": {
+    "title": { "type": "string" },
+    "status": { "enum": ["todo", "shelved", "completed"] },
+    "mode": { "enum": ["manual", "checkpoint", "auto"] },
+    "dependencies": { "type": "array", "items": { "type": "string" } },
+    "created_at": { "type": "string", "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}\\.\\d{6}Z$" },
+    "updated_at": { "type": "string", "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}\\.\\d{6}Z$" },
+    "inserted_by": { "type": "string" },
+    "weight": { "enum": ["light", "standard"] },
+    "completed_at": { "type": "string", "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}\\.\\d{6}Z$" },
+    "approved_at": { "type": "string", "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}\\.\\d{6}Z$" }
+  }
+}

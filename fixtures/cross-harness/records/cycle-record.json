@@ -1,0 +1,31 @@
+{
+  "id": "demo-line",
+  "title": "The demo work line",
+  "holding": [
+    { "id": "n0bbbbbbb", "since": "2026-01-01T00:05:00Z" },
+    { "id": "n0ccccccc", "since": null }
+  ],
+  "path": [
+    {
+      "node": "n0aaaaaaa",
+      "started_at": "2026-01-01T00:01:00Z",
+      "ended_at": "2026-01-01T00:04:00Z",
+      "result": "completed"
+    },
+    {
+      "node": "n0ddddddd",
+      "started_at": null,
+      "ended_at": null,
+      "result": "stopped"
+    }
+  ],
+  "created_at": "2026-01-01T00:00:00Z",
+  "updated_at": "2026-01-01T00:05:00Z",
+  "nodes": ["n0aaaaaaa", "n0bbbbbbb", "n0ccccccc"],
+  "paused": true,
+  "policies": {
+    "when_shelved": "continue",
+    "parallel": 2,
+    "model": "provider/model"
+  }
+}

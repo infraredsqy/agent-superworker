@@ -7,6 +7,9 @@ development discipline (the dispatch path is live ammunition).
 
 - docs/ — the contracts' one source: state and advancing, dispatch and authentication, how a line
   owns its work (explicit subgraph coloring; read before changing conduct's behaviour)
+- fixtures/ — the cross-harness contract for the `.superworker/` records and the public word list
+  (`cross-harness/`: self-contained, read-only, vendored as-is from dsh-superworker; read when
+  aligning the disk format with another implementation)
 - skills/ — one skill tree per language, `skills/<lang>/`: the `sw-*` skills plus one copy of the
   `shared/superworker/` common cards each; `install.ps1 -SkillsFor zcode` picks a tree and links it
   into `~/.zcode/skills` by junction (a run without `-SkillsFor` links nothing). A skill bound to a

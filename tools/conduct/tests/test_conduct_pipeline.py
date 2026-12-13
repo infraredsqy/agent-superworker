@@ -96,6 +96,7 @@ from cases_plugin import *       # noqa: F401,F403
 from cases_plugin_kinds import *  # noqa: F401,F403
 from cases_plugin_count import *  # noqa: F401,F403
 from cases_checks import *        # noqa: F401,F403
+from cases_cross_harness import *  # noqa: F401,F403
 from cases_guards import *        # noqa: F401,F403
 from cases_session import *       # noqa: F401,F403
 from cases_shared import *        # noqa: F401,F403

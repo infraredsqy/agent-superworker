@@ -1,0 +1,18 @@
+{
+  "id": "probe-1",
+  "severity": "P3",
+  "module": "probe",
+  "title": "Sample issue",
+  "decision": "unknown",
+  "source": "manual",
+  "status": "open",
+  "discovered": "2026-01-01T00:00:00.000001Z",
+  "updated_at": "2026-01-01T00:00:00.000001Z",
+  "check_count": 1,
+  "files": [],
+  "functions": [],
+  "description": "A synthetic issue record standing in for one row of the pool.",
+  "suggestion": "None yet.",
+  "reason": null,
+  "plan_path": null
+}

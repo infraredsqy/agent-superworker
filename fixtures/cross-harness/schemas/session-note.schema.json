@@ -1,0 +1,12 @@
+{
+  "$id": "session-note",
+  "description": "One session file: the whole file at meta/sessions/<node>.json. Writers state the host they open sessions with; today's engine writes \"dsh\" and readers treat any other spelled word as legacy data, never an error. The `at` moment uses the seconds shape, or null when unknown (none is made up).",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["v", "discussion", "run"],
+  "properties": {
+    "v": { "const": 1 },
+    "discussion": { "type": "array", "items": { "$comment": "entry", "type": "object", "additionalProperties": false, "required": ["session", "host", "at"], "properties": { "session": { "type": "string", "minLength": 1 }, "host": { "type": "string" }, "at": { "type": ["string", "null"], "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}Z$" }, "source": { "type": "string" } } } },
+    "run": { "type": "array", "items": { "$comment": "entry", "type": "object", "additionalProperties": false, "required": ["session", "host", "at"], "properties": { "session": { "type": "string", "minLength": 1 }, "host": { "type": "string" }, "at": { "type": ["string", "null"], "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}Z$" }, "source": { "type": "string" } } } }
+  }
+}

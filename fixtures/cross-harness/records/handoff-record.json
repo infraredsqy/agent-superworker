@@ -1,0 +1,11 @@
+{
+  "cycle": "demo-line",
+  "node": "n0bbbbbbb",
+  "status": "completed",
+  "summary": "The fixture sample landed and its contract test went green.",
+  "outputs": {
+    "report_path": ".superworker/nodes/n0bbbbbbb/report.md",
+    "elapsed_seconds": 12
+  },
+  "timestamp": "2026-01-01T00:05:00Z"
+}

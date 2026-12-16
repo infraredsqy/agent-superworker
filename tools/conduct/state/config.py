@@ -7,8 +7,9 @@ A setting lives on one chain and nowhere else (`state/knobs.py` owns the table a
 Narrow beats wide, and the same name may be stated on several layers at once: which one is in force
 is determined, not guessed. What every reading carries is therefore a pair -- **the effective value
 and the layer it came from** -- because "I set it, why is it not in force" is the one question this
-chain owes an answer to. `list` prints the pair; `get` prints the value alone, which is what a skill
-reads.
+chain owes an answer to. `list` prints the pair as one JSON document (one key per line, the layer
+as the layer's own word); `get` prints the value alone, and `describe <key>` says the same for one
+knob -- the two doors a skill reads.
 
 Not every knob takes every layer: a core setting is how this project or this machine behaves (the
 project and global layers), while a knob a plugin declares walks the whole chain. A write into a
@@ -34,6 +35,7 @@ through again. The two are different moves and are spelled differently on purpos
 
 from __future__ import annotations
 
+import json
 import sys
 from pathlib import Path
 
@@ -206,7 +208,14 @@ def write_value(key: str, value, layer: str = 'project', project: str | None = N
 
 def cmd_config_list(project: str | None = None, cycle=None, node: str | None = None,
                     global_: bool = False) -> None:
-    """Every knob's effective value and the layer it came from -- the whole chain, one line each.
+    """Every knob's effective value and its source, as one JSON document.
+
+    One key per line, `{"value": ..., "source": ...}` under its name -- the pair the chain
+    resolves to, in the one shape a parser reads whole (a person reads it too: JSON allows the
+    newlines, a parser does not care). `source` is the layer's own word (`project` / `cycle` /
+    `global` / `node` / `builtin`), never a path or a sentence: this output has readers that
+    parse it, and a layer word a reader has to un-spell is a second vocabulary between the two
+    halves of the product.
 
     `--global` names the machine layer alone (`knobs.resolve_machine`): the person's own default,
     before any project states anything -- the project file and the records are not part of that
@@ -218,10 +227,10 @@ def cmd_config_list(project: str | None = None, cycle=None, node: str | None = N
     else:
         record = _cycle_of(project, cycle)
         effective = knobs.resolve(project, cycle=record, node=node)
-    width = max(len(key) for key in effective)
-    for key, (value, source) in effective.items():
-        print(f'{key.ljust(width)} = {_shown(value)} '
-              f'({knobs.source_label(source, cycle=record, node=node)})')
+    cells = [f'  {json.dumps(key, ensure_ascii=False)}: '
+             f'{json.dumps({"value": value, "source": source}, ensure_ascii=False)}'
+             for key, (value, source) in effective.items()]
+    print('{}' if not cells else '{\n' + ',\n'.join(cells) + '\n}')
 
 
 def cmd_config_get(key: str, project: str | None = None, cycle=None, node: str | None = None,

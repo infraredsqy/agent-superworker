@@ -427,10 +427,12 @@ def main(argv=None) -> None:
         description="Every setting is a knob with a kind, and one chain: this node -> this line -> "
                     'this project -> this machine -> factory default. Narrower layers cover wider '
                     'ones, and the same name may be stated on several layers at once: the '
-                    'resolution is deterministic, and `list` / `get` always say which layer the '
-                    'value in force came from. The table is the built-in settings plus every knob the '
-                    'installed plugins declare -- `list` prints it, and a name nobody declares is '
-                    'refused. Not every knob takes every layer: the engine\'s cells take the layers '
+                    'resolution is deterministic, and `list` says which layer each value in force '
+                    'came from; `describe <key>` says the same for one knob, and `get` prints the '
+                    'value alone. The table is the built-in settings plus every knob the '
+                    'installed plugins declare -- `list` prints it as one JSON document, and a '
+                    'name nobody declares is refused. Not every knob takes every layer: the '
+                    'engine\'s cells take the layers '
                     'they declare -- `when_shelved` and `parallel` both take the line layer and the '
                     'two wide ones (`--cycle <id>`, project, global), so a wide read answers what a '
                     'line inherits and `--cycle <id>` carries the line\'s own on top; the line\'s '
@@ -451,7 +453,8 @@ def main(argv=None) -> None:
     cfg_sub = p_cfg.add_subparsers(dest='config_command')
     knob_choices = sorted(knobs.specs())
     p_cfg_list = cfg_sub.add_parser('list',
-                                    help='Every knob\'s effective value, and the layer it came from')
+                                    help='Every knob\'s effective value and its source, as one '
+                                         'JSON document')
     p_cfg_list.add_argument('--project', default=None, help='Project root (default: current directory)')
     p_cfg_list.add_argument('--cycle', default=None,
                             help='Read this line\'s layer too (a cycle id): what that line sees, '

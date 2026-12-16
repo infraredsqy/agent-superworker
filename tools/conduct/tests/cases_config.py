@@ -21,8 +21,9 @@ What is worth a case here, because each fails silently otherwise:
     naming the flag that is missing -- while `when_shelved`, `parallel` and `model` take the
     project layer too (`when_shelved` and the width the global layer as well): a wide read answers
     what a line inherits and `--cycle <id>` carries the line's own on top
-  * `list` prints `key = value (layer)`; `get` prints the value alone (that one line is what a skill
-    reads), and `-` when no layer states it and there is no factory value
+  * `list` prints one JSON document (one key per line, `{"value": ..., "source": ...}` under it,
+    the layer as the layer's own word); `get` prints the value alone (that one line is what a
+    skill reads), and `-` when no layer states it and there is no factory value
   * `--global` reads the machine layer alone: the person's own default, before any project states
     anything -- the chain stops there, and a knob the layer cannot carry is refused
   * a kind's boundary is refused loudly -- on the command line and off disk -- so a broken setting
@@ -65,9 +66,6 @@ from harness import STATE_MANAGE, TOOLS_DIR, init_markers, run_argv  # noqa: E40
 __all__ = ['TestConfig', 'TestDescribe']
 
 SW = TOOLS_DIR / 'bin' / 'sw.py'
-
-#: `list` prints `key<pad> = value (layer)`; the layer is the human label, not the key.
-LINE = re.compile(r'^(?P<key>[a-z_]+)\s+=\s+(?P<value>.+?)\s*\((?P<layer>.+?)\)$')
 
 #: A node id the graph knows nothing about: the node layer is one run's own file, not a DAG lookup.
 NODE = 'deadbeef-0000-1111-2222-333344445555'
@@ -168,16 +166,15 @@ class TestConfig(unittest.TestCase):
         """`list`, read back as {key: (value, layer)} -- the tool's own answer, parsed.
 
         `context` is the read context a `list` may carry (`--cycle <id>` / `--node <id>`): the narrow
-        layers only join the resolution when they are named.
+        layers only join the resolution when they are named. The answer is one JSON document, one
+        key per line, so the whole stdout parses in one `json.loads`; the layer is the layer's own
+        word (`project` / `cycle` / `global` / `node` / `builtin`), and the value arrives typed --
+        a count is a number, a switch is a word.
         """
         proc = self.state('config', 'list', *context, cwd=cwd)
         self.assertEqual(0, proc.returncode, proc.stderr)
-        out = {}
-        for line in proc.stdout.splitlines():
-            m = LINE.match(line.strip())
-            self.assertIsNotNone(m, f'`config list` printed a line this case cannot read: {line!r}')
-            out[m.group('key')] = (m.group('value'), m.group('layer'))
-        return out
+        doc = json.loads(proc.stdout)
+        return {key: (cell['value'], cell['source']) for key, cell in doc.items()}
 
     def set_(self, key, value, *extra, cwd=None):
         return self.state('config', 'set', key, value, *extra, cwd=cwd)
@@ -201,15 +198,19 @@ class TestConfig(unittest.TestCase):
     # ── the chain ────────────────────────────────────────────────────────────
     def test_no_file_anywhere_reads_as_the_factory_defaults(self):
         values = self.effective()
-        self.assertEqual('3', values['max_agents'][0])
+        self.assertEqual(3, values['max_agents'][0])
         self.assertEqual('full', values['test_tier'][0])
         # The sandbox is not a git checkout, so the conditional default lands on `off`.
         self.assertEqual('off', values['worktree_mode'][0])
         # The declared pair: the switch's own default is a value, the number's is "not configured".
         self.assertEqual('on', values['sandbox_on'][0])
-        self.assertEqual('-', values['sandbox_number'][0])
-        self.assertEqual({'factory default'}, {layer for _, layer in values.values()},
+        self.assertIsNone(values['sandbox_number'][0])
+        self.assertEqual({'builtin'}, {layer for _, layer in values.values()},
                          'with no file anywhere, every value must be reported as the factory one')
+        # The document's own shape: one key per line, the cell spelled under its name, the layer
+        # as the layer's own word -- a parser reads the whole stdout as one JSON value.
+        proc = self.state('config', 'list')
+        self.assertIn('  "max_agents": {"value": 3, "source": "builtin"}', proc.stdout)
 
     def test_a_folded_knob_is_written_through_the_cycle_layer_only(self):
         """A folded knob takes the cycle layer only: `config set spawner dsh --cycle c1` lands on
@@ -239,7 +240,7 @@ class TestConfig(unittest.TestCase):
         self.assertEqual({'spawner': 'dsh'},
                          self.read_state()['cycles'][0]['policies'],
                          'the cycle layer rides on the record, whose one writer takes the value')
-        self.assertEqual(('dsh', 'cycle c1'), self.effective('--cycle', 'c1')['spawner'])
+        self.assertEqual(('dsh', 'cycle'), self.effective('--cycle', 'c1')['spawner'])
         self.assertNotIn('spawner', self.effective(),
                          'a reading that names no line still does not answer for the folded knob')
         self.assertEqual('dsh\n',
@@ -256,36 +257,36 @@ class TestConfig(unittest.TestCase):
         self.assertEqual(0, self.state('cycle', 'create', 'c1').returncode)
 
         # The factory `stop` underneath, in every reading that names no narrower layer.
-        self.assertEqual(('stop', 'factory default'), self.effective()['when_shelved'])
-        self.assertEqual(('stop', 'factory default'),
+        self.assertEqual(('stop', 'builtin'), self.effective()['when_shelved'])
+        self.assertEqual(('stop', 'builtin'),
                          self.effective('--cycle', 'c1')['when_shelved'])
 
         self.assertEqual(0, self.set_('when_shelved', 'continue', '--global').returncode)
-        self.assertEqual(('continue', 'global ~/.superworker/config.json'),
+        self.assertEqual(('continue', 'global'),
                          self.effective()['when_shelved'])
-        self.assertEqual(('continue', 'global ~/.superworker/config.json'),
+        self.assertEqual(('continue', 'global'),
                          self.effective('--cycle', 'c1')['when_shelved'],
                          'a line that states no answer inherits the machine layer')
 
         self.assertEqual(0, self.set_('when_shelved', 'stop').returncode)
-        self.assertEqual(('stop', 'project .superworker/config.json'),
+        self.assertEqual(('stop', 'project'),
                          self.effective()['when_shelved'])
-        self.assertEqual(('stop', 'project .superworker/config.json'),
+        self.assertEqual(('stop', 'project'),
                          self.effective('--cycle', 'c1')['when_shelved'],
                          'the project layer covers the machine one')
 
         self.assertEqual(0, self.set_('when_shelved', 'continue', '--cycle', 'c1').returncode)
-        self.assertEqual(('continue', 'cycle c1'),
+        self.assertEqual(('continue', 'cycle'),
                          self.effective('--cycle', 'c1')['when_shelved'],
                          'the line\'s own slot is the narrowest layer, so it wins')
         self.assertEqual({'when_shelved': 'continue'},
                          self.read_state()['cycles'][0]['policies'])
-        self.assertEqual(('stop', 'project .superworker/config.json'),
+        self.assertEqual(('stop', 'project'),
                          self.effective()['when_shelved'],
                          'a wide reading carries no line slot')
 
         self.assertEqual(0, self.unset('when_shelved', '--cycle', 'c1').returncode)
-        self.assertEqual(('stop', 'project .superworker/config.json'),
+        self.assertEqual(('stop', 'project'),
                          self.effective('--cycle', 'c1')['when_shelved'],
                          'unset steps back to the fall-through, it does not pin the factory value')
 
@@ -296,30 +297,30 @@ class TestConfig(unittest.TestCase):
         self.assertEqual(0, self.state('cycle', 'create', 'c1').returncode)
 
         # The factory 1 underneath, in every reading that names no narrower layer.
-        self.assertEqual(('1', 'factory default'), self.effective()['parallel'])
-        self.assertEqual(('1', 'factory default'), self.effective('--cycle', 'c1')['parallel'])
+        self.assertEqual((1, 'builtin'), self.effective()['parallel'])
+        self.assertEqual((1, 'builtin'), self.effective('--cycle', 'c1')['parallel'])
 
         self.assertEqual(0, self.set_('parallel', '4', '--global').returncode)
-        self.assertEqual(('4', 'global ~/.superworker/config.json'), self.effective()['parallel'])
-        self.assertEqual(('4', 'global ~/.superworker/config.json'),
+        self.assertEqual((4, 'global'), self.effective()['parallel'])
+        self.assertEqual((4, 'global'),
                          self.effective('--cycle', 'c1')['parallel'],
                          'a line that states no width inherits the machine layer')
 
         self.assertEqual(0, self.set_('parallel', '3').returncode)
-        self.assertEqual(('3', 'project .superworker/config.json'), self.effective()['parallel'])
-        self.assertEqual(('3', 'project .superworker/config.json'),
+        self.assertEqual((3, 'project'), self.effective()['parallel'])
+        self.assertEqual((3, 'project'),
                          self.effective('--cycle', 'c1')['parallel'],
                          'the project layer covers the machine one')
 
         self.assertEqual(0, self.set_('parallel', '2', '--cycle', 'c1').returncode)
-        self.assertEqual(('2', 'cycle c1'), self.effective('--cycle', 'c1')['parallel'],
+        self.assertEqual((2, 'cycle'), self.effective('--cycle', 'c1')['parallel'],
                          'the line\'s own slot is the narrowest layer, so it wins')
         self.assertEqual({'parallel': 2}, self.read_state()['cycles'][0]['policies'])
-        self.assertEqual(('3', 'project .superworker/config.json'), self.effective()['parallel'],
+        self.assertEqual((3, 'project'), self.effective()['parallel'],
                          'a wide reading carries no line slot')
 
         self.assertEqual(0, self.unset('parallel', '--cycle', 'c1').returncode)
-        self.assertEqual(('3', 'project .superworker/config.json'),
+        self.assertEqual((3, 'project'),
                          self.effective('--cycle', 'c1')['parallel'],
                          'unset steps back to the fall-through, it does not pin the factory value')
 
@@ -350,17 +351,17 @@ class TestConfig(unittest.TestCase):
         self.assertEqual(0, self.state('cycle', 'create', 'c1').returncode)
         self.assertEqual(0, self.set_('model', 'prov/line', '--cycle', 'c1').returncode)
         self.assertEqual({'model': 'prov/line'}, self.read_state()['cycles'][0]['policies'])
-        self.assertEqual(('prov/line', 'cycle c1'), self.effective('--cycle', 'c1')['model'])
+        self.assertEqual(('prov/line', 'cycle'), self.effective('--cycle', 'c1')['model'])
 
         self.assertEqual(0, self.set_('model', 'prov/project').returncode)
-        self.assertEqual(('prov/project', 'project .superworker/config.json'),
+        self.assertEqual(('prov/project', 'project'),
                          self.effective()['model'],
                          'the project layer answers the route every line inherits')
-        self.assertEqual(('prov/line', 'cycle c1'), self.effective('--cycle', 'c1')['model'],
+        self.assertEqual(('prov/line', 'cycle'), self.effective('--cycle', 'c1')['model'],
                          "the line's own slot sits on top of the project's fall-through")
 
         self.assertEqual(0, self.unset('model', '--cycle', 'c1').returncode)
-        self.assertEqual(('prov/project', 'project .superworker/config.json'),
+        self.assertEqual(('prov/project', 'project'),
                          self.effective('--cycle', 'c1')['model'],
                          'unset steps back to the fall-through, it does not pin anything')
 
@@ -402,7 +403,7 @@ class TestConfig(unittest.TestCase):
 
         accepted = self.set_('narrow_limit', '5')
         self.assertEqual(0, accepted.returncode, accepted.stderr)
-        self.assertEqual(('5', 'project .superworker/config.json'), self.effective()['narrow_limit'])
+        self.assertEqual((5, 'project'), self.effective()['narrow_limit'])
 
     def test_the_whole_chain_resolves_narrowest_first(self):
         """Four layers, one key: each write covers the wider ones, and each `unset` steps back.
@@ -414,24 +415,24 @@ class TestConfig(unittest.TestCase):
         self.assertEqual(0, self.set_('sandbox_number', '5', '--global').returncode)
 
         self.assertEqual(0, self.set_('sandbox_number', '4').returncode)
-        self.assertEqual(('4', 'project .superworker/config.json'), self.effective()['sandbox_number'])
+        self.assertEqual((4, 'project'), self.effective()['sandbox_number'])
 
         self.assertEqual(0, self.state('cycle', 'create', 'c1').returncode)
         self.assertEqual(0, self.set_('sandbox_number', '2', '--cycle', 'c1').returncode)
-        self.assertEqual(('2', 'cycle c1'), self.effective('--cycle', 'c1')['sandbox_number'])
+        self.assertEqual((2, 'cycle'), self.effective('--cycle', 'c1')['sandbox_number'])
 
         self.assertEqual(0, self.set_('sandbox_number', '7', '--node', NODE).returncode)
-        self.assertEqual(('7', f'node {NODE[:8]}'),
+        self.assertEqual((7, 'node'),
                          self.effective('--node', NODE)['sandbox_number'])
 
         self.assertEqual(0, self.unset('sandbox_number', '--node', NODE).returncode)
-        self.assertEqual(('2', 'cycle c1'), self.effective('--cycle', 'c1')['sandbox_number'])
+        self.assertEqual((2, 'cycle'), self.effective('--cycle', 'c1')['sandbox_number'])
         self.assertEqual(0, self.unset('sandbox_number', '--cycle', 'c1').returncode)
-        self.assertEqual(('4', 'project .superworker/config.json'), self.effective()['sandbox_number'])
+        self.assertEqual((4, 'project'), self.effective()['sandbox_number'])
         self.assertEqual(0, self.unset('sandbox_number').returncode)
-        self.assertEqual(('5', 'global ~/.superworker/config.json'), self.effective()['sandbox_number'])
+        self.assertEqual((5, 'global'), self.effective()['sandbox_number'])
         self.assertEqual(0, self.unset('sandbox_number', '--global').returncode)
-        self.assertEqual(('-', 'factory default'), self.effective()['sandbox_number'],
+        self.assertEqual((None, 'builtin'), self.effective()['sandbox_number'],
                          'a knob with no factory value steps back to "not configured"')
 
     def test_a_global_get_answers_the_machine_layer_alone(self):
@@ -471,13 +472,13 @@ class TestConfig(unittest.TestCase):
         self.assertEqual(0, self.set_('sandbox_number', '7', '--node', NODE).returncode)
 
         values = self.effective('--global')
-        self.assertEqual(('minimal', 'global ~/.superworker/config.json'), values['test_tier'],
+        self.assertEqual(('minimal', 'global'), values['test_tier'],
                          'the machine layer\'s word, though the project one states it too')
-        self.assertEqual(('3', 'factory default'), values['max_agents'],
+        self.assertEqual((3, 'builtin'), values['max_agents'],
                          'a knob the layer takes but does not state rests on the factory value')
-        self.assertEqual(('-', 'factory default'), values['sandbox_number'],
+        self.assertEqual((None, 'builtin'), values['sandbox_number'],
                          'a knob with no factory value reads as not configured here')
-        self.assertEqual(('stop', 'factory default'), values['when_shelved'],
+        self.assertEqual(('stop', 'builtin'), values['when_shelved'],
                          'a chain knob the layer takes but does not state rests on the factory')
         self.assertNotIn('spawner', values,
                          'the folded knob takes the cycle layer, not the machine one')
@@ -546,16 +547,16 @@ class TestConfig(unittest.TestCase):
 
     def test_the_four_kinds_are_settable_and_readable(self):
         """One knob per kind, one write each, and one reading that gives every value with its layer."""
-        cases = (('max_agents', '4', 'integer'), ('test_tier', 'minimal', 'word'),
-                 ('sandbox_number', '12.5', 'number'), ('sandbox_on', 'off', 'switch'))
-        for key, value, kind in cases:
+        cases = (('max_agents', '4', 4, 'integer'), ('test_tier', 'minimal', 'minimal', 'word'),
+                 ('sandbox_number', '12.5', 12.5, 'number'), ('sandbox_on', 'off', 'off', 'switch'))
+        for key, value, _read_back, kind in cases:
             with self.subTest(kind=kind, key=key):
                 proc = self.set_(key, value)
                 self.assertEqual(0, proc.returncode, proc.stderr)
         values = self.effective()
-        for key, value, kind in cases:
+        for key, _value, read_back, kind in cases:
             with self.subTest(read_back=kind):
-                self.assertEqual((value, 'project .superworker/config.json'), values[key])
+                self.assertEqual((read_back, 'project'), values[key])
         self.assertEqual({'max_agents': 4, 'test_tier': 'minimal',
                           'sandbox_number': 12.5, 'sandbox_on': 'off'}, self.read_project(),
                          'each kind is written as its own JSON shape, not as the string typed')

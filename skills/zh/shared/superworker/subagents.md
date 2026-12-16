@@ -1,6 +1,6 @@
 # 子 agent 并发控制
 
-> 本文件不记录具体上限值。派发任务前运行 `sw config get max_agents` 读取当前生效值（配置按出厂默认 → 全局 `~/.superworker/config.json` → 项目 `<项目>/.superworker/config.json` 覆盖；`sw config list` 会同时显示来源层级）。本文件只说明如何使用这个上限。
+> 本文件不记录具体上限值。派发任务前运行 `sw config get max_agents` 读取当前生效值（配置按出厂默认 → 全局 `~/.superworker/config.json` → 项目 `<项目>/.superworker/config.json` 覆盖；`sw config get <键>` 只答这一个值，`sw config describe <键>` 连它来自的层一起答）。本文件只说明如何使用这个上限。
 
 **这是一个会话内的保守估算值**：它不依赖特定宿主环境，也不在多个会话之间通过共享文件实时同步并发计数。每个会话各自按该上限约束自己的派发规模。
 

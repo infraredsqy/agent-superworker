@@ -17,6 +17,8 @@ A 类测试只锁住语言保证、字面常量或内部实现胶水，一旦业
 | A5 | `container-op` | 测试标准库容器的基本增删查改行为 | `arr.push(x); expect(arr.length).toBe(1)`、`map.erase(k); REQUIRE(map.empty())` |
 | A6 | `pure-mock-wiring` | 仅断言内部私有依赖被 mock 调用了几次或传参顺序，未验证任何可观测输出或状态变化 | `expect(spy).toHaveBeenCalledTimes(2)` 且无任何业务结果断言 |
 | A7 | `trivial-error` | 仅对明显非法/空入参断言固定错误码，未覆盖业务状态恢复或边界契约 | `REQUIRE(func(bad) == -1)` |
+| A8 | `artifact-or-dir-hash-lock` | 对目录树、文档快照或构建产物整体做无语义哈希/整包逐字节锁死（非持久化格式的 roundtrip） | 把 `.superworker/` 目录树的哈希写死在测试里，合法改文档或重新构建即红 |
+| A9 | `external-checkout-coupling` | 硬编码依赖相邻仓库路径或兄弟仓易变构建产物的同步校验 | 直接比对兄弟仓 `dist/` 的文件字节或 sha256——兄弟仓重新构建一步即碎（应删，或改为自身 manifest 自洽校验） |
 
 ## B 类：灰区（受 `test_audit_delete` 旋钮控制）
 

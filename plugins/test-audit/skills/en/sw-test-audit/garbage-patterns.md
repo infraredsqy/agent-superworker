@@ -17,6 +17,8 @@ Class A tests lock language guarantees, literal constants, or internal mock wiri
 | A5 | `container-op` | Tests basic add/remove/size behavior of standard library containers | `arr.push(x); expect(arr.length).toBe(1)`, `map.erase(k); REQUIRE(map.empty())` |
 | A6 | `pure-mock-wiring` | Asserts only mock call counts or invocation order without verifying any observable output or state | `expect(spy).toHaveBeenCalledTimes(2)` with no behavioral assertion |
 | A7 | `trivial-error` | Asserts only a fixed error code for obviously invalid/empty input with no state-recovery or boundary check | `REQUIRE(func(bad) == -1)` |
+| A8 | `artifact-or-dir-hash-lock` | Locks a directory tree, doc snapshot, or build artifact to a semantic-free hash or whole-body byte comparison (not a persistence roundtrip) | Hardcoding a hash of the `.superworker/` tree, so any legitimate doc edit or rebuild turns the test red |
+| A9 | `external-checkout-coupling` | Hardcodes a dependency on a sibling checkout's path or another local repo's mutable build output | Byte- or sha256-comparing against a sibling repo's `dist/` — one rebuild over there breaks this test (delete it, or replace it with a self-contained manifest check) |
 
 ## Class B: Gray Area (governed by `test_audit_delete`)
 

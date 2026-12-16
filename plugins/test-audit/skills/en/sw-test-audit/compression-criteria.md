@@ -18,15 +18,19 @@ Before splitting or moving any valid test, **prioritize these runtime optimizati
 2. **Hoist heavy fixtures**: move read-only or safely resettable setup (schema creation, read-only config loading, shared local/mock servers) from `beforeEach` to `beforeAll` or suite-level fixtures.
 3. **Replace blind `sleep` calls**: replace fixed `setTimeout` / `sleep` delays with event listeners, bounded condition/readiness polling, or injected fake timers.
 4. **Consolidate redundant subprocess spawns**: share a single process invocation across assertions checking the same CLI output or build artifact.
+5. **Eliminate heavyweight comparisons and repeated heavy rendering**: replace `deepEqual`-grade comparisons over large buffers, strings, or whole documents with digest or shallow equality checks (a failed deep comparison builds a full diff and can OOM), and stop re-rendering whole pages or reloading the full build bundle in unit tests.
 
-> If **Tier 1 (Deletion) + Tier 2 (Optimization)** already bring the default single-round verification below `test_seconds_limit`, **stop there—do not create or alter fast/slow lanes**.
+> If **Tier 1 (Deletion) + Tier 2 (Optimization)** already bring the default single-round verification below `test_seconds_limit`, **do not create new fast/slow lanes**; in a repo that already has lanes, only home tests that match that project's own slow-lane criteria.
 
 ## Last resort: split or demote (gated by `test_audit_split`)
 
-Only when `test_audit_split = on` and the default round-trip still exceeds `test_seconds_limit` after deletion and optimization:
+Only when `test_audit_split = on`, and either of the following holds:
+
+- The default round-trip still exceeds `test_seconds_limit` after deletion and optimization; or
+- The project **already has explicit fast/slow lanes** and heavy tests matching that project's own slow-lane criteria (real subprocesses, full bundle loads, heavyweight rendering) are sitting in the fast lane.
 
 - **Prefer splitting over moving whole cases**: heavy tests often mix millisecond pure-logic assertions with real-environment/wait assertions. Extract self-contained pure-logic assertions (with zero dependency on slow-lane side effects) into the default fast lane and keep the heavy portion in the slow lane.
-- **Lane demotion**: use the project's existing mechanism (`slow` tags, separate slow-lane script/directory) to move irreducible heavy tests out of the default round-trip command, updating both lane manifests. If no split exists and `test_audit_split = on`, establish a minimal fast/slow split and measure both.
+- **Lane demotion**: use the project's existing mechanism (`slow` tags, separate slow-lane script/directory) to move irreducible heavy tests out of the default round-trip command, updating both lane manifests. If no split exists yet, establish a minimal fast/slow split only when runtime remains over the line under `test_audit_split = on`, and measure both.
 - **When `test_audit_split = off`**: creating or modifying fast/slow lanes is forbidden; `compression.action` must not be `move` or `split` (use `optimize` or `none` only).
 
 ## Prohibitions

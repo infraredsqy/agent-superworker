@@ -23,9 +23,9 @@ Execute reductions in strict order so the suite is simplified at its root before
 1. **Tier 1: Delete** — remove tests that verify no real business invariant (see [`./garbage-patterns.md`](./garbage-patterns.md)).
    - **Class A (Hard Garbage)**: delete unconditionally—**no "covered elsewhere" gate**.
    - **Class B (Gray Area)**: governed by the active `test_audit_delete` knob—`strict` deletes them; `conservative` preserves them, lists them under "suspected low-value tests" in the wrap-up report, and allows Tiers 2–3 to optimize or demote them.
-2. **Tier 2: Optimize** — eliminate unnecessary runtime overhead in kept tests without losing coverage (runner parallelism, fixture hoisting, condition-based waits instead of fixed sleeps, fewer cold subprocess spawns; see [`./compression-criteria.md`](./compression-criteria.md)).
-   - **If Tiers 1 and 2 already bring the default round-trip verification below `test_seconds_limit`, do not create or modify fast/slow lanes.**
-3. **Tier 3: Split or Demote** — **last resort**, enabled only when `test_audit_split = on` and Tiers 1–2 still leave the default round-trip above the threshold: extract millisecond pure-logic assertions into the default fast lane and move genuinely heavy environment/wait tests into a slow lane. When `test_audit_split = off`, introducing or modifying fast/slow lanes is forbidden.
+2. **Tier 2: Optimize** — eliminate unnecessary runtime overhead in kept tests without losing coverage (runner parallelism, fixture hoisting, condition-based waits instead of fixed sleeps, fewer cold subprocess spawns, removing heavyweight `deepEqual`-grade comparisons and repeated whole-page rendering; see [`./compression-criteria.md`](./compression-criteria.md)).
+   - **If Tiers 1 and 2 already bring the default round-trip verification below `test_seconds_limit`, do not create new fast/slow lanes** (a repo with existing lanes may still home tests that match the project's own slow-lane criteria).
+3. **Tier 3: Split or Demote** — **last resort**, enabled only when `test_audit_split = on` and either Tiers 1–2 still leave the default round-trip above the threshold or pre-existing lanes hold heavy tests matching the project's slow-lane criteria: extract millisecond pure-logic assertions into the default fast lane and move genuinely heavy environment/wait tests into a slow lane. When `test_audit_split = off`, introducing or modifying fast/slow lanes is forbidden.
 
 Quality and compression verdicts are collected in a single scan pass:
 
@@ -48,9 +48,9 @@ Pipeline pause/continue policies are managed by `sw-conduct`.
 
 Run `sw config --help` (and `sw --help`) for exact CLI flags.
 
-### 1. Inspect test structure and active policy
+### 1. Inspect test structure, runtime hotspots, and active policy
 
-Before dispatching scans, read the effective policy knobs and threshold (`sw config get test_audit_delete`, `sw config get test_audit_split`, `sw config get test_seconds_limit`—pass `--node <id>` or `--cycle <id>` in pipeline context), and identify the test framework, build/test commands, default single-round verification entry point (fast lane if split, otherwise full suite), and concurrency cap (`sw config get max_agents`). Dispatch a discovery subagent if needed; the conductor never reads test source directly.
+Before dispatching scans, read the effective policy knobs and threshold (`sw config get test_audit_delete`, `sw config get test_audit_split`, `sw config get test_seconds_limit`—pass `--node <id>` or `--cycle <id>` in pipeline context), identify the test framework, build/test commands, default single-round verification entry point (fast lane if split, otherwise full suite), and concurrency cap (`sw config get max_agents`), and **run one per-file timing/memory profile** to pinpoint the slowest or OOM-prone Top N files for prioritized scanning. Dispatch a discovery subagent if needed; the conductor never reads test source directly.
 
 ### 2. Dispatch scans
 
@@ -59,7 +59,7 @@ Size scan subagents to the file count: default to 1 covering the full list, spli
 - **Absolute paths** to [`./garbage-patterns.md`](./garbage-patterns.md) and [`./compression-criteria.md`](./compression-criteria.md)
 - Pattern examples translated to the project's test framework
 - Active `test_audit_delete` and `test_audit_split` values
-- Target file list and the unified dual-verdict JSON schema
+- Target file list (marking the measured hotspot files) and the unified dual-verdict JSON schema (Class B and mixed findings must carry a one-line objective "alternative coverage / retention value" evidence note so the conductor can decide decisively)
 
 Dispatch all scan subagents in parallel and wait for reactive wakeup—never poll.
 
@@ -73,9 +73,9 @@ Dispatch an apply subagent (default 1; split only for sweeping edits):
 
 - **Delete**: remove specified test cases or garbage assertions; remove emptied files from the build/test configuration.
 - **Optimize**: enable runner parallelism, hoist heavy fixtures (`beforeEach` → `beforeAll`), replace blind sleeps with condition/readiness polling, and consolidate redundant process launches.
-- **Split / Demote** (only when `test_audit_split = on` and Tiers 1–2 still exceed the threshold): extract self-contained fast assertions into the default lane and move heavy cases to the slow lane, updating both lane entry points.
+- **Split / Demote** (only when `test_audit_split = on` and Tiers 1–2 still exceed the threshold, or existing lanes hold heavy tests matching the project's slow-lane criteria): extract self-contained fast assertions into the default lane and move heavy cases to the slow lane, updating both lane entry points.
 
-**Post-deletion diff check**: Whenever full cases or large assertion blocks are removed, review `git diff` before finalizing to confirm three things—no exported function or public behavior lost its sole coverage, no `describe`/`it` title or comment still describes removed assertions, and no unused imports or helper variables remain.
+**Post-deletion diff check**: Whenever full cases or large assertion blocks are removed, review `git diff` before finalizing to confirm three things—no exported function or public behavior with real business value lost its sole coverage (**Class A hard garbage such as constant locks, directory hash locks, or cross-repo coupling leaves no remaining coverage by design and is exempt**), no `describe`/`it` title or comment still describes removed assertions, and no unused imports or helper variables remain.
 
 **Verification requirement**: verify build success and that all remaining tests pass across every active lane. Run the project's default single-round verification command (per the `code` kit guide or `sw config get test_tier`) and **measure actual wall-clock seconds**—estimating is never allowed.
 

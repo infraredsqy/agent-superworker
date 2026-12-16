@@ -328,7 +328,7 @@ class TestSubgraphScope(Base):
         dag = sb.dag()
         dag['nodes'][plain]['tags'] = ['coding']
         sb.write_dag(dag['nodes'])
-        listed = json.loads(run_dag(sb.root, 'list').stdout)
+        listed = json.loads(run_dag(sb.root, 'list', '--verbose').stdout)
         self.assertEqual({n['id'] for n in listed}, {code, plain})
         self.assertNotIn('tags', [n for n in listed if n['id'] == plain][0],
                          'the retired cell is echoed by nothing')
@@ -505,7 +505,7 @@ class TestNodeWeight(Base):
         light = added(run_dag(sb.root, 'add', 'light work', '--weight', 'light'))
         plain = added(run_dag(sb.root, 'add', 'standard work'))
 
-        listed = {n['id']: n for n in json.loads(run_dag(sb.root, 'list').stdout)}
+        listed = {n['id']: n for n in json.loads(run_dag(sb.root, 'list', '--verbose').stdout)}
         self.assertEqual(listed[light]['weight'], 'light')
         self.assertNotIn('weight', listed[plain])
 

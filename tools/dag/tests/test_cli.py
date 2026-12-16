@@ -18,6 +18,7 @@ import importlib.util
 import io
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -466,22 +467,29 @@ class TestTheNodeTimestamp(ProjectCase):
 
 
 class TestTheDefaultListing(ProjectCase):
-    """`list` opens on the unfinished graph: `completed` nodes are history, the count the default
-    keeps back rides on stderr, and `--all` or an explicit `--status` puts the history back.
+    """`list` opens on the unfinished graph, as thin lines under a status heading: `completed`
+    nodes are history, the count the default keeps back rides on stderr, and `--all` or an
+    explicit `--status` puts the history back.
 
-    stdout stays the one-line JSON array every caller parses -- a note printed there would stop it
-    being that array, so the count goes out on the other stream.
+    A thin row is the short id and the title, then only what changes what a reader would do with
+    it (`unassigned`, `in flight`, `light`, a non-auto mode). `--verbose` is the other answer,
+    the one-line JSON array the computing callers parse.
     """
 
+    OPEN = '11111111-1111-4111-8111-111111111111'
+    OPEN_TAGGED = '22222222-2222-4222-8222-222222222222'
+    HELD = '33333333-3333-4333-8333-333333333333'
+    LIGHT = '44444444-4444-4444-8444-444444444444'
+    MANUAL = '55555555-5555-4555-8555-555555555555'
     DELIVERED = 'dddddddd-4444-4444-8444-444444444444'
     DELIVERED_OTHER = 'eeeeeeee-5555-4555-8555-555555555555'
 
     def setUp(self):
         super().setUp()
         self.write_graph({
-            A: {'title': 'an open node', 'status': 'todo', 'dependencies': []},
-            B: {'title': 'an open node with a past', 'status': 'todo', 'dependencies': [],
-                'tags': ['coding']},
+            self.OPEN: {'title': 'an open node', 'status': 'todo', 'dependencies': []},
+            self.OPEN_TAGGED: {'title': 'an open node with a past', 'status': 'todo',
+                               'dependencies': [], 'tags': ['coding']},
             OTHER: {'title': 'a parked node', 'status': 'shelved', 'dependencies': []},
             self.DELIVERED: {'title': 'a delivered node', 'status': 'completed',
                              'dependencies': []},
@@ -489,60 +497,152 @@ class TestTheDefaultListing(ProjectCase):
                                    'dependencies': []},
         })
 
+    def write_state(self, cycles: list):
+        (self.root / '.superworker' / 'state.json').write_text(
+            json.dumps({'cycles': cycles}, ensure_ascii=False), encoding='utf-8')
+
+    def thin(self, stdout: str) -> list:
+        """The thin listing read back off stdout: one `(status, id, cells)` per row.
+
+        A heading is a bare status word with its count; a row is indented two spaces and its
+        cells stand two spaces apart. Reading it back this way keeps the assertions about the
+        answer, not about a parser this file would otherwise be writing.
+        """
+        rows = []
+        status = ''
+        for line in stdout.splitlines():
+            if not line:
+                continue
+            heading = re.fullmatch(r'([a-z]+) \(\d+\)', line)
+            if heading:
+                status = heading.group(1)
+                continue
+            self.assertTrue(line.startswith('  '), f'a row sits under its heading: {line!r}')
+            cells = line[2:].split('  ')
+            rows.append((status, cells[0], cells[1:]))
+        return rows
+
     def listed(self, *argv):
-        """The rows one `list` line answers (as ids), and its stderr."""
+        """The rows one `list` line answers (ids as the fixture spells them), and its stderr."""
         code, out, err = run(self.root, 'list', *argv)
         self.assertEqual(0, code, err or out)
-        return {e['id'] for e in json.loads(out)}, err
+        rows = self.thin(out)
+        return rows, err
 
     def test_the_default_lists_the_unfinished_graph_and_names_the_count_on_stderr(self):
-        ids, err = self.listed()
+        rows, err = self.listed()
 
-        self.assertEqual({A, B, OTHER}, ids)
+        self.assertEqual({self.OPEN[:8], self.OPEN_TAGGED[:8], OTHER[:8]},
+                         {r[1] for r in rows})
+        self.assertNotIn('completed', {r[0] for r in rows})
         self.assertIn('2 completed node(s) hidden', err)
         self.assertNotIn('hidden', run(self.root, 'list')[1], 'the note belongs on the other stream')
+
+    def test_the_rows_are_grouped_under_their_status(self):
+        """One heading per status present, in the order a reader acts on them (`todo` before
+        `shelved` before `completed`); the status is said once per group, never on a row."""
+        rows, err = self.listed('--all')
+
+        self.assertEqual('', err)
+        headings = [line for line in run(self.root, 'list', '--all')[1].splitlines()
+                    if re.fullmatch(r'[a-z]+ \(\d+\)', line)]
+        self.assertEqual(['todo (2)', 'shelved (1)', 'completed (2)'], headings)
+        for status, _uid, _cells in rows:
+            self.assertIn(status, ('todo', 'shelved', 'completed'))
+        for status, _uid, cells in rows:
+            self.assertNotIn(status, cells, 'the status lives in the heading, not on the row')
+
+    def test_an_empty_answer_says_which_view_came_back_empty(self):
+        """A caller that asked what is on the graph must not be left with an empty answer it
+        cannot tell from a command that said nothing at all: the default view on a graph whose
+        work is all delivered, and `--all` on a graph with nothing on it, are two facts."""
+        self.write_graph({
+            self.DELIVERED: {'title': 'a delivered node', 'status': 'completed',
+                             'dependencies': []},
+            self.DELIVERED_OTHER: {'title': 'another delivered node', 'status': 'completed',
+                                   'dependencies': []},
+        })
+        code, out, err = run(self.root, 'list')
+        self.assertEqual(0, code, err or out)
+        self.assertEqual('No unfinished nodes.', out)
+
+        empty = Path(tempfile.mkdtemp(prefix='dag-cli-bare-'))
+        self.addCleanup(shutil.rmtree, empty, ignore_errors=True)
+        (empty / '.superworker').mkdir(parents=True)
+        (empty / '.superworker' / '.gitignore').write_text('meta/\n', encoding='utf-8')
+        (empty / '.superworker' / '.gitattributes').write_text('** -text\n', encoding='utf-8')
+        code, out, err = run(empty, 'list', '--all')
+        self.assertEqual(0, code, err or out)
+        self.assertEqual('No nodes.', out)
 
     def test_all_and_a_put_the_history_back_without_a_note(self):
         for flag in ('--all', '-a'):
             with self.subTest(flag=flag):
-                ids, err = self.listed(flag)
-                self.assertEqual({A, B, OTHER, self.DELIVERED, self.DELIVERED_OTHER}, ids)
+                rows, err = self.listed(flag)
+                self.assertEqual({self.OPEN[:8], self.OPEN_TAGGED[:8], OTHER[:8],
+                                  self.DELIVERED[:8], self.DELIVERED_OTHER[:8]},
+                                 {r[1] for r in rows})
                 self.assertEqual('', err)
 
     def test_an_explicit_status_names_its_own_answer_and_outranks_both(self):
-        ids, err = self.listed('--status', 'completed')
-        self.assertEqual({self.DELIVERED, self.DELIVERED_OTHER}, ids)
+        rows, err = self.listed('--status', 'completed')
+        self.assertEqual({self.DELIVERED[:8], self.DELIVERED_OTHER[:8]}, {r[1] for r in rows})
         self.assertEqual('', err)
 
-        ids, err = self.listed('--status', 'todo', 'shelved', 'completed')
-        self.assertEqual({A, B, OTHER, self.DELIVERED, self.DELIVERED_OTHER}, ids)
+        rows, err = self.listed('--status', 'todo', 'shelved', 'completed')
+        self.assertEqual({self.OPEN[:8], self.OPEN_TAGGED[:8], OTHER[:8],
+                          self.DELIVERED[:8], self.DELIVERED_OTHER[:8]}, {r[1] for r in rows})
         self.assertEqual('', err)
 
         # Standing --all aside too: the named statuses are what is listed.
-        ids, _ = self.listed('--all', '--status', 'shelved')
-        self.assertEqual({OTHER}, ids)
+        rows, _ = self.listed('--all', '--status', 'shelved')
+        self.assertEqual({OTHER[:8]}, {r[1] for r in rows})
 
     def test_a_limit_counts_the_rows_this_line_shows_not_the_history_behind_them(self):
         """The stored rows are three unfinished and two delivered: a limit of four fits the whole
         unfinished set, so a delivered row never takes a slot."""
-        ids, err = self.listed('--limit', '4')
+        rows, err = self.listed('--limit', '4')
 
-        self.assertEqual({A, B, OTHER}, ids)
+        self.assertEqual({self.OPEN[:8], self.OPEN_TAGGED[:8], OTHER[:8]}, {r[1] for r in rows})
         self.assertIn('2 completed node(s) hidden', err)
 
     def test_a_ready_scan_carries_no_note(self):
         """Nothing ready can be completed, so a `--ready` line has nothing to keep back."""
-        ids, err = self.listed('--ready')
+        rows, err = self.listed('--ready')
 
-        self.assertEqual({A, B}, ids)
+        self.assertEqual({self.OPEN[:8], self.OPEN_TAGGED[:8]}, {r[1] for r in rows})
         self.assertEqual('', err)
+
+    def test_a_row_carries_its_marks_in_one_fixed_order(self):
+        """`unassigned` (no line owns this work), `in flight` (a line holds it -- a claim is not a
+        status: the node is still `todo` on the graph), `light`, a non-auto mode -- each its own
+        cell, in that order; the common row is the id and the title alone."""
+        self.write_graph({
+            self.OPEN: {'title': 'an open node', 'status': 'todo', 'dependencies': []},
+            self.HELD: {'title': 'a held node', 'status': 'todo', 'dependencies': []},
+            self.LIGHT: {'title': 'a light node', 'status': 'todo', 'dependencies': [],
+                         'weight': 'light'},
+            self.MANUAL: {'title': 'a discussion node', 'status': 'todo', 'dependencies': [],
+                          'mode': 'manual'},
+        })
+        self.write_state([{'id': 'web', 'nodes': [],
+                           'holding': [{'id': self.HELD, 'since': None}], 'path': []}])
+
+        code, out, err = run(self.root, 'list')
+
+        self.assertEqual(0, code, err or out)
+        rows = {r[1]: r for r in self.thin(out)}
+        self.assertEqual(['an open node', 'unassigned'], rows[self.OPEN[:8]][2])
+        self.assertEqual(['a held node', 'in flight'], rows[self.HELD[:8]][2])
+        self.assertEqual(['a light node', 'unassigned', 'light'], rows[self.LIGHT[:8]][2])
+        self.assertEqual(['a discussion node', 'unassigned', 'manual'], rows[self.MANUAL[:8]][2])
 
     def test_verbose_rows_grow_their_edges_and_hide_the_same_way(self):
         code, out, err = run(self.root, 'list', '--verbose')
         self.assertEqual(0, code, err or out)
         rows = json.loads(out)
 
-        self.assertEqual({A, B, OTHER}, {r['id'] for r in rows})
+        self.assertEqual({self.OPEN, self.OPEN_TAGGED, OTHER}, {r['id'] for r in rows})
         for row in rows:
             self.assertIn('deps', row)
             self.assertIn('dependents', row)
@@ -560,14 +660,14 @@ class TestTheDefaultListing(ProjectCase):
         self.assertIn('unrecognized arguments', err)
 
         # the old cell: visible to no reader, preserved by a rewrite
-        code, out, err = run(self.root, 'list', '--all')
+        code, out, err = run(self.root, 'list', '--all', '--verbose')
         self.assertEqual(0, code, err or out)
-        row_b = [r for r in json.loads(out) if r['id'] == B][0]
+        row_b = [r for r in json.loads(out) if r['id'] == self.OPEN_TAGGED][0]
         self.assertNotIn('tags', row_b, 'the retired cell is echoed by nothing')
 
-        code, out, err = run(self.root, 'update', B, '--title', 'renamed')
+        code, out, err = run(self.root, 'update', self.OPEN_TAGGED, '--title', 'renamed')
         self.assertEqual(0, code, err or out)
-        self.assertEqual(['coding'], self.graph()['nodes'][B]['tags'],
+        self.assertEqual(['coding'], self.graph()['nodes'][self.OPEN_TAGGED]['tags'],
                          'an update must not strip the unknown cell it does not know')
 
     def test_the_page_reads_the_default_out(self):
@@ -615,7 +715,7 @@ class TestTheModuleBindsNothingAtImport(ProjectCase):
         out = io.StringIO()
         with contextlib.redirect_stdout(out):
             mod.cmd_list(mod.argparse.Namespace(status=None, ready=False, all=False,
-                                                verbose=False, limit=0))
+                                                verbose=True, limit=0))
 
         listed = json.loads(out.getvalue())
         self.assertEqual([A], [e['id'] for e in listed])

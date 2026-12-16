@@ -63,7 +63,7 @@ class BatchCase(unittest.TestCase):
         return self.cli('add', '--from-file', str(batch))
 
     def pool(self):
-        code, out, err = self.cli('list')
+        code, out, err = self.cli('list', '--verbose')
         self.assertEqual(code, 0, err or out)
         return {i['id']: i for i in json.loads(out)}
 

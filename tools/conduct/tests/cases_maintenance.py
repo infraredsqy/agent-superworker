@@ -91,8 +91,9 @@ def seed_pool(sb, *issues) -> None:
 
 def pool_ids(sb) -> list:
     """The ids the pool holds right now, read off the tool's own listing (`--all`: the whole
-    account, settled rows included -- this is a store inventory, not the debt view)."""
-    out = _run_proc(sb.root, [ISSUE_MANAGE, 'list', '--brief', '--all']).stdout
+    account, settled rows included -- this is a store inventory, not the debt view; `--verbose`
+    is the structured face the case parses)."""
+    out = _run_proc(sb.root, [ISSUE_MANAGE, 'list', '--verbose', '--all']).stdout
     return [item['id'] for item in json.loads(out or '[]')]
 
 

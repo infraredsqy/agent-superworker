@@ -58,6 +58,19 @@ class LineAccountCase(ProjectCase):
         """The one spelling a `Node dir:` receipt line carries: forward slashes, no file named."""
         return (self.root / '.superworker' / 'nodes' / uid).as_posix()
 
+    def thin(self, stdout: str) -> list:
+        """The thin listing read back off stdout: one `(status, id, cells)` per row."""
+        rows, status = [], ''
+        for line in stdout.splitlines():
+            if not line:
+                continue
+            if not line.startswith('  '):
+                status = line.split(' (')[0]
+                continue
+            cells = line[2:].split('  ')
+            rows.append((status, cells[0], cells[1:]))
+        return rows
+
 
 class TestTheSplit(LineAccountCase):
     """`split --from-file`: one not-yet-started node becomes a whole subgraph, or nothing moves.
@@ -206,8 +219,8 @@ class TestTheBirthColoring(LineAccountCase):
         self.assertEqual(1, len(self.graph()['nodes']))
         stray = next(iter(self.graph()['nodes']))
         code, out, _ = run(self.root, 'list')
-        entry = next(e for e in json.loads(out) if e['id'] == stray)
-        self.assertTrue(entry.get('unassigned'), 'the refused node must read unassigned')
+        row = next(r for r in self.thin(out) if r[1] == stray.split('-')[0])
+        self.assertIn('unassigned', row[2], 'the refused node must read unassigned')
 
 
 class TestTheUnassignedMark(LineAccountCase):
@@ -228,8 +241,9 @@ class TestTheUnassignedMark(LineAccountCase):
         code, out, err = run(self.root, 'list', '--all')
 
         self.assertEqual(0, code, err or out)
-        marked = {e['id'] for e in json.loads(out) if e.get('unassigned')}
-        self.assertEqual({U}, marked, 'colored, held and delivered are all assigned or history')
+        marked = {r[1] for r in self.thin(out) if 'unassigned' in r[2]}
+        self.assertEqual({U.split('-')[0]}, marked,
+                         'colored, held and delivered are all assigned or history')
         info = json.loads(run(self.root, 'info', U)[1])
         self.assertTrue(info.get('unassigned'))
         info = json.loads(run(self.root, 'info', M)[1])
@@ -242,7 +256,9 @@ class TestTheUnassignedMark(LineAccountCase):
         code, out, err = run(self.root, 'list')
 
         self.assertEqual(0, code, err or out)
-        self.assertTrue(json.loads(out)[0].get('unassigned'))
+        rows = self.thin(out)
+        self.assertEqual(1, len(rows))
+        self.assertIn('unassigned', rows[0][2])
 
 
 class TestTheReceipts(LineAccountCase):

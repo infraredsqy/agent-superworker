@@ -41,6 +41,7 @@ SEVERITY_WEIGHTS = _storage.SEVERITY_WEIGHTS
 VALID_DECISIONS = _storage.VALID_DECISIONS
 VALID_SEVERITIES = _storage.VALID_SEVERITIES
 VALID_SOURCES = _storage.VALID_SOURCES
+VALID_STATUSES = _storage.VALID_STATUSES
 _auto_id = _storage._auto_id
 _ensure_plan_dir = _storage._ensure_plan_dir
 _get = _storage._get
@@ -307,22 +308,14 @@ def cmd_add_from_file(args):
     print(f'Batch import: {created} created, {skipped} skipped')
 
 
-def _brief_issue(issue: dict) -> dict:
-    """Compact projection used by --brief output."""
-    return {
-        'id': issue.get('id'),
-        'severity': issue.get('severity', '?'),
-        'status': issue.get('status', '?'),
-        'title': issue.get('title', ''),
-    }
-
-
 def cmd_list(args):
     """List issues, optionally filtered.
 
     The default view is the pool's debt: the entries the pool still owes (`OWED` -- `resolving`
     counts, someone is on it, but it is not closed). `--all` is the whole account, settled rows
     included; `--status` names one status, which is its own view of it and needs no `--all`.
+    The answer is thin lines: one line per row under a status heading; `--verbose` is the other
+    answer, the whole records as JSON.
     """
     data = _read()
     issues = list(data['issues'].values())
@@ -341,10 +334,16 @@ def cmd_list(args):
     if args.limit > 0:
         issues = issues[:args.limit]
 
-    if args.brief:
-        print(json.dumps([_brief_issue(i) for i in issues], ensure_ascii=False))
-    else:
+    if args.verbose:
         print(json.dumps(issues, indent=2, ensure_ascii=False))
+        return
+    # One row per record: the id a verb takes, the severity (a P0 and a P3 are not the same work,
+    # and the default read is the one place a reader picks by it), the title. The status lives in
+    # the heading, so printing it on every row would say the same word once per line.
+    groups = [(_status, [[i.get('id'), _cell_of(i, 'severity'), i.get('title') or '']
+                         for i in issues if _cell_of(i, 'status') == _status])
+              for _status in _LISTING_STATUS_ORDER]
+    print(_listing(groups))
 
 
 def cmd_update(args):
@@ -455,6 +454,30 @@ OWED = frozenset({'open', 'acknowledged', 'resolving'})
 #: counts in `OWED`, until it closes or falls back to `open`.
 PICKABLE = frozenset({'open', 'acknowledged'})
 
+#: The statuses a listing groups under, in the order a reader acts on them: what is still owed
+#: first, then the settled rows `--all` put back. Sorted within each tier so the answer never
+#: depends on a set's walk order.
+_LISTING_STATUS_ORDER = tuple(sorted(OWED)) + tuple(sorted(set(VALID_STATUSES) - OWED))
+
+
+def _listing(groups) -> str:
+    """One listing as text: each non-empty group's heading with its row count, then the rows
+    under it, a few cells joined by two spaces, empty cells dropped, each row indented two
+    spaces. The one shape `dag list` answers with too, so a reader learns one listing; this file
+    holds its own copy because the plugin stands alone (no shared home across plugins to put it
+    in)."""
+    lines = []
+    for header, rows in groups:
+        if not rows:
+            continue
+        if header:
+            lines.append(f'{header} ({len(rows)})')
+        for row in rows:
+            cells = [c for c in row if c]
+            if cells:
+                lines.append('  ' + '  '.join(str(c) for c in cells))
+    return '\n'.join(lines)
+
 
 def _owed_and_payable(data: dict) -> tuple:
     """The two halves `weight` reads, in one place: the rows still owed, and the ones this side can
@@ -552,7 +575,13 @@ def cmd_weight(args):
 
 
 def cmd_top(args):
-    """Show the top N issues that are still pickable."""
+    """Show the top N issues that are still pickable.
+
+    A ranked shortlist: the same thin row `list` answers with, without the status headings --
+    this read already answers "what to pick up next" in rank order, and a heading over a
+    five-row answer would break the ranking it is meant to show. `--verbose` answers the whole
+    records as JSON.
+    """
     data = _read()
     issues = [
         i for i in data['issues'].values()
@@ -570,10 +599,12 @@ def cmd_top(args):
     if args.limit > 0:
         issues = issues[:args.limit]
 
-    if args.brief:
-        print(json.dumps([_brief_issue(i) for i in issues], ensure_ascii=False))
-    else:
+    if args.verbose:
         print(json.dumps(issues, indent=2, ensure_ascii=False))
+        return
+    rows = [[i.get('id'), _cell_of(i, 'status'), _cell_of(i, 'severity'), i.get('title') or '']
+            for i in issues]
+    print(_listing([('', rows)]))
 
 
 def cmd_by_module(args):

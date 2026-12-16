@@ -84,7 +84,9 @@ def _build_parser() -> argparse.ArgumentParser:
     p.set_defaults(func=_COMMANDS.cmd_add)
 
     # list
-    p = subs.add_parser('list', help='List issues (the pool still owes, by default)')
+    p = subs.add_parser('list',
+                        help='List issues one line per row under a status heading (the pool '
+                             'still owes, by default)')
     p.add_argument('--all', action='store_true',
                    help='The whole account: settled rows included (the default view is the debt '
                         'the pool still owes)')
@@ -95,8 +97,8 @@ def _build_parser() -> argparse.ArgumentParser:
                    help='Filter by source')
     p.add_argument('--module', default=None, help='Filter by module (substring)')
     p.add_argument('--limit', '-n', type=int, default=0, help='Max results')
-    p.add_argument('--brief', action='store_true',
-                   help='Compact output: id / severity / status / title only')
+    p.add_argument('--verbose', '-v', action='store_true',
+                   help='The whole records as JSON, instead of the thin lines')
     p.set_defaults(func=_COMMANDS.cmd_list)
 
     # update
@@ -162,10 +164,12 @@ def _build_parser() -> argparse.ArgumentParser:
     p.set_defaults(func=_COMMANDS.cmd_weight)
 
     # top
-    p = subs.add_parser('top', help='Show top priority issues')
+    p = subs.add_parser('top',
+                        help='Show the top priority issues as thin lines (rank order, no '
+                             'headings)')
     p.add_argument('--limit', '-n', type=int, default=5)
-    p.add_argument('--brief', action='store_true',
-                   help='Compact output: id / severity / status / title only')
+    p.add_argument('--verbose', '-v', action='store_true',
+                   help='The whole records as JSON, instead of the thin lines')
     p.set_defaults(func=_COMMANDS.cmd_top)
 
     # by_module

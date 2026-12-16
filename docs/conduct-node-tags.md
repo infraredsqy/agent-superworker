@@ -60,7 +60,8 @@
 ## 4. `unassigned`
 
 一个节点在**未完成、且没有任何线的子图染着它、也没有任何线握着它**时读作 `unassigned`。这是
-纯推导，盘上没有这个字；`dag list` 与 `dag info` 把它点名出来，让图自己说清哪格还没有主人。
+纯推导，盘上没有这个字；`dag list` 在行尾以 `unassigned` 一词作标记，`dag info` 仍带
+`unassigned: true` 格，让图自己说清哪格还没有主人。
 引擎从不自动给它排活——没有一条背景收集线；收编它是人的决定，路只有 `cycle add` 一条
 （出生时入图是 `dag add --cycle` 那扇门）。
 

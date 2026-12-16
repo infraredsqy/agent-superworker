@@ -9,7 +9,7 @@ The issue pool lives in `.superworker/issues/` as a unified quality-debt backlog
 Check `sw issue --help` (and `sw issue <verb> --help`) before operating on the pool.
 
 - **All reads and writes must go through the `sw issue` command**. **Never read `.superworker/issues/issues.json` directly**—it is large, wastes context, and bypasses the tool's counting conventions.
-- **Ask the verb that answers the question**: `sw issue status` for counts (it prints no rows), `sw issue by_module` for `{module: {count, weight}}` sorted heaviest first, `sw issue top` for what to pick up next, `sw issue open-plan <id>` for a linked spec path, and `sw issue export_plan <id1> <id2> ...` to assemble a plan. `sw issue list` is the row-by-row read—it defaults to unsettled (actionable) entries, settled ones stay in the pool as dedup memory, and `--all` includes settled rows too.
+- **Ask the verb that answers the question**: `sw issue status` for counts (it prints no rows), `sw issue by_module` for `{module: {count, weight}}` sorted heaviest first, `sw issue top` for what to pick up next, `sw issue open-plan <id>` for a linked spec path, and `sw issue export_plan <id1> <id2> ...` to assemble a plan. `sw issue list` is the row-by-row read—one line per row under a status heading, opening on unsettled entries; settled ones stay in the pool as dedup memory, and `--all` prints them all under their own headings. `--verbose` answers the whole records as JSON.
 
 ## Batching
 

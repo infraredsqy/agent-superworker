@@ -95,7 +95,9 @@ def _rank_ready_nodes(project: Path, exclude=None, exclude_many=(), assume_compl
         # patching the entry's `_capture` / `_run` as documented stops it. It sits after the ready
         # set: first work it out, then ask for the ranking. The listing opens on the unfinished
         # graph, and every node the ready set can hold is in it, so no row the pick ranks is missing.
-        out = seam.capture(seam.dag('list', '-n', '0'), project)
+        # `--verbose` is the structured face of the word (the whole row per node) -- the thin
+        # lines are the face a person looks at, and this caller parses ids.
+        out = seam.capture(seam.dag('list', '-n', '0', '--verbose'), project)
     except RuntimeError:
         # The ranking is a bonus: when dag-manage cannot answer (timeout, non-zero exit, will not
         # start), the ready set is handed over in the DAG record's own order -- "no ranking read"

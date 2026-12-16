@@ -106,7 +106,7 @@ class BatchCase(unittest.TestCase):
         return self.cli('add', '--from-file', str(batch), '--auto-id')
 
     def ids(self):
-        code, out, err = self.cli('list', '--brief')
+        code, out, err = self.cli('list', '--verbose')
         self.assertEqual(code, 0, err or out)
         return sorted(i['id'] for i in json.loads(out))
 

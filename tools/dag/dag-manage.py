@@ -272,6 +272,18 @@ def _assigned_ids(state: dict) -> set:
     return cycles.assigned_node_ids(state.get('cycles', []))
 
 
+def _held_ids(state: dict) -> set:
+    """Every node id some line holds right now -- the claim, read through the state side's own
+    reader (`cycles._holding_ids`). The listing prints it because a node's persisted status cannot
+    say it: a claimed node is still `todo` on the graph, and "is somebody already on this" is the
+    one thing a reader must not get wrong."""
+    _store, cycles = _state_side()
+    held = set()
+    for record in state.get('cycles', []):
+        held.update(cycles._holding_ids(record))
+    return held
+
+
 def _split_coloring_of(state: dict, node_id: str) -> tuple:
     """One node's standing in the line account, as a replacement reads it before changing anything:
     the lines holding it right now, and the lines whose `path` already walked it. The two readings
@@ -1423,9 +1435,19 @@ def cmd_revive(args):
 
 
 def cmd_list(args):
+    """What is on the graph: thin lines under a status heading by default, the whole structured
+    rows with `--verbose`.
+
+    The default listing is one line per node under its status heading -- the id a verb takes, the
+    title, and the marks that change what a reader would do with it. `--verbose` is the other
+    answer entirely: the structured row per node, dependencies and dependents included, for a
+    caller that means to compute rather than look.
+    """
     graph = _graph()
     data = _read()
-    assigned = _assigned_ids(_read_state())
+    state = _read_state()
+    assigned = _assigned_ids(state)
+    held = _held_ids(state)
 
     # The listing opens on the unfinished graph: `completed` nodes are history, they only pile up,
     # and a bare listing of a graph holding hundreds of them pours all of it into the caller's
@@ -1509,11 +1531,54 @@ def cmd_list(args):
     if args.limit > 0:
         result = result[:args.limit]
 
-    print(json.dumps(result, ensure_ascii=False))
+    if args.verbose:
+        print(json.dumps(result, ensure_ascii=False))
+    else:
+        print(_thin_listing(result, held, unfinished_only))
     if hidden:
-        # One line on the other stream: stdout stays the array every caller parses.
+        # One line on the other stream: stdout is the answer a caller reads or parses, and the
+        # count of what the default kept back belongs beside it, never inside it.
         print(f'({hidden} completed node(s) hidden; pass --all or --status completed, or run '
               f'search, to see them)', file=sys.stderr)
+
+
+def _thin_listing(entries: list, held: set, unfinished_only: bool) -> str:
+    """The graph as thin lines: one block per status the rows carry, `todo` first (the state a
+    reader acts on), then `shelved`, then `completed` when `--all` put the history back -- each
+    non-empty block a `status (count)` heading, its rows indented two spaces, cells two spaces
+    apart, empty cells dropped. The order inside a block is the one the sort above answered
+    (urgency × importance, or whatever filter the caller named), so the grouping never reorders
+    the ranking, it only puts a heading over rows that already stood together.
+
+    A row is the short id a verb takes, the title, and whatever changes what a reader would do
+    with it -- `unassigned` (no line owns this work), `in flight` (a line holds it), `light`,
+    a non-auto `mode` -- in that fixed order, each its own cell: a mark is one word a reader
+    scans for, so the common row stays two cells. Nothing to show answers the sentence that
+    names which view came back empty, because `--all` on a graph with nothing on it and the
+    default view on a graph whose work is all delivered are two different facts.
+    """
+    lines = []
+    for status in ('todo', 'shelved', 'completed'):
+        rows = [e for e in entries if e['status'] == status]
+        if not rows:
+            continue
+        lines.append(f'{status} ({len(rows)})')
+        for e in rows:
+            marks = []
+            if e.get('unassigned'):
+                marks.append('unassigned')
+            if e['id'] in held:
+                marks.append('in flight')
+            if e.get('weight') == 'light':
+                marks.append('light')
+            if e['mode'] != 'auto':
+                marks.append(e['mode'])
+            cells = [c for c in [_short(e['id']), e['title'], *marks] if c]
+            if cells:
+                lines.append('  ' + '  '.join(str(c) for c in cells))
+    if not lines:
+        return 'No unfinished nodes.' if unfinished_only else 'No nodes.'
+    return '\n'.join(lines)
 
 
 def cmd_info(args):
@@ -1927,7 +1992,7 @@ def _build_parser() -> argparse.ArgumentParser:
     p.set_defaults(func=cmd_revive)
 
     # list
-    p = subs.add_parser('list', help='List nodes sorted by urgency × importance')
+    p = subs.add_parser('list', help='List the graph as thin lines under status headings')
     p.add_argument('--ready', action='store_true',
                    help='Only show ready nodes (todo, with every dependency completed)')
     p.add_argument('--status', nargs='+', metavar='{todo,shelved,completed}',
@@ -1938,7 +2003,8 @@ def _build_parser() -> argparse.ArgumentParser:
                         '(todo, shelved). An explicit --status names its own answer and outranks '
                         'both')
     p.add_argument('--verbose', '-v', action='store_true',
-                   help='Show dependencies and dependents')
+                   help='The whole structured row per node, dependencies and dependents '
+                        'included, instead of the thin lines')
     p.add_argument('--limit', '-n', type=int, default=0,
                    help='Max items to output (0 = unlimited)')
     p.set_defaults(func=cmd_list)

@@ -9,7 +9,7 @@ issue 池存放在项目的 `.superworker/issues/`，是统一的质量债清单
 操作前先通过 `sw issue --help` 与 `sw issue <verb> --help` 查看命令与参数。
 
 - **所有读写必须走 `sw issue` 命令**。**严禁直接读取 `.superworker/issues/issues.json`**：文件体量大、浪费上下文，且会绕过工具自身的统计口径。
-- **问什么用对动词**：要数量用 `sw issue status`（出计数、不出行）；要看按模块的分布用 `sw issue by_module`（返回 `{module: {count, weight}}`，按权重降序）；挑下一个动手用 `sw issue top`。`sw issue list` 是逐行读——默认只列未结的条目（`open` / `acknowledged` / `resolving`），已结的留在池里当去重记忆，`--all` 才把已结的（`resolved` / `rejected`）也一起打出来。
+- **问什么用对动词**：要数量用 `sw issue status`（出计数、不出行）；要看按模块的分布用 `sw issue by_module`（返回 `{module: {count, weight}}`，按权重降序）；挑下一个动手用 `sw issue top`。`sw issue list` 是逐行读——一行一条、按状态组头排，默认只列未结的条目（`open` / `acknowledged` / `resolving`）；已结的留在池里当去重记忆，`--all` 才把已结的（`resolved` / `rejected`）连同各自的组头一起打出来。`--verbose` 给出整条记录的 JSON。
 
 ## 批量操作
 

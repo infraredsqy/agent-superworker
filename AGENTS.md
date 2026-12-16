@@ -44,6 +44,8 @@ development discipline (the dispatch path is live ammunition).
   commit.
 - No history, no "this used to be called X"; counts, timings and other readings are run and filled
   in on the spot, never copied into prose.
+- At the 100-line cap, abstract or prune — never cram several clauses onto one line to game the
+  limit.
 - **Docs do not copy code**: field names, commands and flags, constants, file lists, word lists
   live in exactly one place, the code (or `--help`); a doc carries the design intent, the criteria
   and the "why it is set this way". The same thing is not stated twice in one doc either.

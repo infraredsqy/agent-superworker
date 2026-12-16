@@ -74,7 +74,7 @@ Check four things while splitting:
 | Path | Criteria |
 |---|---|
 | **Do it now** (dispatch subagent, no graph entry) | Nothing waits on it, verifiable at a glance, no cross-session needed — all three hold |
-| **`light` node** (graph entry, `weight: light`) | Must queue or has dependencies, but small (one file, ~dozens of lines) and lightly verified; executed directly by the conductor |
+| **`light` node** (graph entry, `weight: light`) | Must queue or has dependencies, but at the `light` bar defined by the sizing criterion; executed directly by the conductor |
 | **`standard` node** (graph entry, omit `weight`) | Must queue and requires an independent executor or may span sessions |
 
 - **All changes that affect final deliverables or runtime behavior must enter the graph.** Only zero-impact edits (comments, docstrings, formatting, pure doc tidy-ups) qualify for "do it now."
@@ -85,7 +85,7 @@ Check four things while splitting:
 #### Pre-Write Compression
 
 1. **Merge**: combine items touching the same files with the same completion rule and verification round (if still one-session sized).
-2. **Downgrade**: drop `standard` nodes that are actually one file / a few dozen lines / 1–2 commands to `light`.
+2. **Downgrade**: drop `standard` nodes already at the `light` bar defined by the sizing criterion to `light`.
 3. **Skip discussion nodes**: this session is already the discussion. Exception: standalone design topics requiring a dedicated write-up (e.g., story architecture, gameplay trade-offs) may be added as `manual` nodes whose deliverable is that document.
 4. **Skip human-only final-acceptance nodes**: subjective feel/experience checks after all work completes yield no automated reading and belong to the user. Automated integration checks that yield pass/fail readings are added normally.
 

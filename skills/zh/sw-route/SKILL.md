@@ -42,7 +42,7 @@ disable-model-invocation: true
    - 运行 `sw config describe --verbose`（需要一并查看未激活旋钮时加 `--all`），一次读齐当前工作区所有生效旋钮的合法取值、当前值、来源层、含义与 `guides:` 绝对路径——建图要判断这套配置配不配得上这份工作，含义属于答案的一半；只要个别值时，直接点名 `sw config get <键…>`。
    - **首次进入工作区建图时**，核对目录特征（例如是否包含代码仓库与构建配置，抑或属于文案、科研或通用办公目录）与 `sw config describe` 返回的当前配置是否明显错配；若明显错配，向用户提议调整，由用户拍板后执行 `sw config set` 写入。
    - 若项目需要调整某个未在工作区层显式落盘的旋钮（例如在 demo/快速原型场景下需要切换验证档位），先参考 `sw config describe` 给出的可选取值与 `guides:` 指南路径，只问一次并给出建议，由用户拍板后执行 `sw config set` 写入 `.superworker/config.json`。**禁止把配置写入项目根的 `AGENTS.md` / `CLAUDE.md`**。
-6. 读图与 cycle 状态：先调用 `sw dag --help` 确认命令集，再用 `sw dag list` 看图骨架（默认只列未完成节点，`completed` 历史不在其中——确实要看历史时加 `--all` 或 `--status completed`；或针对具体功能用 `sw dag search` 合并正则如 `a|b|c` 检索；Windows 下正则含 `|` 时改调 `python -X utf8 <checkout>/tools/bin/sw.py dag search ...`），命中节点后用 `sw dag info` 查看详情与直接依赖，需要时按路径读 `spec.md`。同时执行 `sw cycle list` 和 `sw cycle current`，确认在跑的线（`cycle list` 印每条线的派生状态——在跑 / 等人 / 暂停 / 归档 / 空转；`cycle current` 不列空转与归档的线）；还没有任何线认领的工作会在 `sw dag list` 行里带 `"unassigned": true` 点名。
+6. 读图与 cycle 状态：先调用 `sw dag --help` 确认命令集，再用 `sw dag list` 看图骨架（默认只列未完成节点，`completed` 历史不在其中——确实要看历史时加 `--all` 或 `--status completed`；或针对具体功能用 `sw dag search` 合并正则如 `a|b|c` 检索），命中节点后用 `sw dag info` 查看详情与直接依赖，需要时按路径读 `spec.md`。同时执行 `sw cycle list` 和 `sw cycle current`，确认在跑的线（`cycle list` 印每条线的派生状态——在跑 / 等人 / 暂停 / 归档 / 空转；`cycle current` 不列空转与归档的线）；还没有任何线认领的工作会在 `sw dag list` 行里带 `"unassigned": true` 点名。
 7. 开规划前先浏览停泊在图外的想法（脑洞池那组命令的列表词，词面从 `sw --help` 现读），把本轮目标相关的先挑出来，别重复造节点。
 
 ### 第二步：退一步，对齐要什么
@@ -74,7 +74,7 @@ disable-model-invocation: true
 | 路径 | 适用条件 |
 |---|---|
 | **现在就做**（派 subagent，不进图） | 无人等待它、做完一眼可判、无需跨会话——三条同时满足 |
-| **`light` 节点**（进图，标 `light`） | 需要排队或有依赖，但改动小（单文件、几十行）、验证轻，由 conductor 亲自执行 |
+| **`light` 节点**（进图，标 `light`） | 需要排队或有依赖，但尺寸在「尺寸贴合完整交付单元」给出的 `light` 档内，由 conductor 亲自执行 |
 | **`standard` 节点**（进图，不写 `weight`） | 需要排队、需派独立执行者完成或可能跨会话 |
 
 - **凡影响最终交付物或运行时行为的改动一律进图**；仅注释、docstring、格式、纯文档整理等**零行为影响**的小改可走「现在就做」。
@@ -85,7 +85,7 @@ disable-model-invocation: true
 #### 落笔前压缩
 
 1. **能并则并**：改同一批文件、共用同一完成判定与验证轮次的任务合为一个节点（合完仍需满足一轮尺寸）。
-2. **能降则降**：实际只有单文件、几十行、一两条命令可判的 `standard` 节点降为 `light`。
+2. **能降则降**：尺寸已在「尺寸贴合完整交付单元」的 `light` 档内的 `standard` 节点降为 `light`。
 3. **不建讨论节点**：当前会话就在讨论，无需排进图；唯独需要独立专题讨论并产出正式稿件的议题（如故事架构、玩法取舍）可建 `manual` 节点。
 4. **不建纯人工总验收节点**：手感、观感类整体验收由用户在全部完成后自行判断，跑不出客观读数；能跑出明确读数的自动化联调照常建节点。
 

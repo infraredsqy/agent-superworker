@@ -10,12 +10,12 @@ disable-model-invocation: true
 > 职责：把单个 DAG 节点从准备带到收尾（准备 → 执行 → 按激活指南执行附加阶段 → 收尾），再决定派发下一棒或停手
 > Subagent 权限：派一层（Execute，以及已加载指南或复审修复循环要求的角色或阶段）；被派来的执行者读到本文件时应停手回报
 
-你是当前节点的**指挥者**：具体修改与核验由 subagent 完成（`light` 节点除外），你负责统筹、记录与决策。一条 cycle 可按 `parallel` 策略同时运行多个节点，每个节点拥有独立会话与独立收尾。
+你是当前节点的**指挥者**：具体修改与核验由 subagent 完成（`light` 节点除外），你负责统筹、记录与决策。
 
 ### 四条红线
 
 1. **不造节点、不动图**：需要拆节点或改图时停手，回到 `sw-route`。
-2. **不改 `intention.md`，不篡改 `spec.md` 范围**：`intention.md` 严格只读（仅用户可改）；`spec.md` 作为契约不改目标与范围，仅当工作区演进导致其中现状数字/清单过期时刷新现值（老节点无 `intention.md` 时，`spec.md` 视同 `intention.md` 严格只读）。若发现需求本身站不住，停手交用户。
+2. **不改 `intention.md`，不篡改 `spec.md` 范围**：`intention.md` 严格只读（仅用户可改）；`spec.md` 作为契约不改目标与范围，仅随工作区演进刷新过期的现状数字/清单。若发现需求本身站不住，停手交用户。
 3. **不亲自读/改工作区产物**：了解细节时派 subagent 并写清路径和问题。**`light` 节点例外**（见「重量」）。
 4. **只派一层 subagent**：你派出的 subagent 严禁继续往下派。管线接力通过 `sw advance` 开启新会话完成——计划返回派发时你交票即止，下一棒由 `sw advance` 拉起。
 
@@ -27,7 +27,7 @@ disable-model-invocation: true
 | `checkpoint` | 跑 | 跑完循环与收尾后停下，等用户一句「继续」（见 [`docs/close-and-handoff.md`](docs/close-and-handoff.md)） |
 | `auto` | 跑 | 收尾提交推送后跑 `sw advance --cycle <cycle> --json` 自动拉起下一棒并立即结束；仅卡死或需求冲突时上报用户 |
 
-- **`checkpoint` / `auto` 节点全程禁止调用 `ask_user_question`**：遇拿不准处按最贴近意图的选项自主决策，并将选择与理由记入 `run.md` 的「自主决策清单」。`manual` 不受此限。
+- **`checkpoint` / `auto` 节点全程禁止调用交互式向用户提问的工具（不要挂起等用户输入）**：遇拿不准处按最贴近意图的选项自主决策，并将选择与理由记入 `run.md` 的「自主决策清单」。`manual` 不受此限。
 - 三档确认点与推导停闸的机制详见 [`docs/conduct-state.md`](docs/conduct-state.md)。
 
 ### 重量（`weight`）
@@ -43,7 +43,7 @@ disable-model-invocation: true
 - **优先级：`method` 压过 `weight`**。清债/维护节点通常无 `weight`，不走「`standard` 派 Execute」路径。
 - **层级自声明**：方法技能开头写明会派 subagent 的，由**你亲自按该技能执行**，不要塞给 Execute；写明不派的，按 `weight` 规则执行。方法技能派出的 subagent 仍不得再往下派。
 - **复审自声明与覆盖链**：`method` 技能可在 `SKILL.md` 开头声明自身的复审方式（例如跳过外层复审或指定内部复审流程）。复审收敛优先级从低到高为：**`项目 / cycle 继承默认 < method 技能自声明 < 节点显式覆写`**（以 `sw config describe --node <id>` 返回中的节点层来源为准）。
-- 由技能名推导路径的规则**仅适用于 `method:` 行**；工作区路径一律由 `sw` 返回，激活指南路径直接取 `sw config describe` 返回的 `guides:` 块，本技能自带的文档与角色卡以本 `SKILL.md` 所在目录为基准解析。
+- 由技能名推导路径的规则**仅适用于 `method:` 行**；工作区路径由 `sw` 返回，激活指南路径取 `sw config describe` 返回的 `guides:` 块，本技能自带的文档与角色卡以本 `SKILL.md` 所在目录为基准解析。
 
 ### 并发三层上限
 
@@ -77,7 +77,7 @@ disable-model-invocation: true
 sw instruction list --node <节点id> --project <项目根绝对路径>
 ```
 （当前工作目录确认为项目根时可省略 `--project`。）读出结果后全程遵守，不要猜测。
-- **`--node` 就是认领**：它锁定此刻握着该节点的那条线，`cycle` 指令只对该线生效；不点名读到的是空——始终带上派发给你的节点 id。只是创建过或讨论过该节点的会话没有派发认领，什么都不算。
+- **`--node` 就是认领**：它锁定此刻握着该节点的那条线，`cycle` 指令只对该线生效——始终带上派发给你的节点 id（不点名读到的是空；认领判据的全貌见 [`docs/conduct-state.md`](docs/conduct-state.md)）。
 - 新增指令只能走 `/sw-instruct`，归档/恢复只能由用户操作，`scope: global` 指令长期有效无需核销。
 - 本线策略（`when_shelved`、`parallel`、`model`、`spawner` 与维护阈值）在 `sw cycle current` 的 `Policy:` 行查看，用 `sw config set <键> <值> --cycle <cycle>` 修改（`sw config unset <键> --cycle <cycle>` 摘掉那一层的条目）。
 
@@ -88,21 +88,21 @@ sw instruction list --node <节点id> --project <项目根绝对路径>
 3. 读取同目录 `intention.md`（若存在，严格只读；不存在则把 `spec.md` 视同 `intention.md` 只读）。
 4. 若 `spec.md` 有 `method: <技能名>`，读取对应 `SKILL.md` 并按「方法」定执行方式与声明。
 5. 读 `spec.md` 引用的参考文件及项目说明文档。
-6. 若 `sw config describe` 返回了 `guides:` 块，按其中给出的绝对路径逐一读取并全程遵守；若未返回 `guides:`（或某份指南未列入），表示对应附加阶段未启用，直接按核心流程推进即可。将生效配置与已加载的指南路径记入 `run.md` 的「已核事实」。
+6. 若 `sw config describe` 返回了 `guides:` 块，按其中给出的绝对路径逐一读取并全程遵守；未列入的指南即对应附加阶段未启用，按核心流程推进。将生效配置与已加载的指南路径记入 `run.md` 的「已核事实」。
 
 ### 3. 核验 spec（未通过不开工）
 
-- **未决项**：对 spec 中真正的「或」「待确认」歧义逐条定归属（本节点做 / 不做 / 归别的节点），记入 `run.md` 的「自主决策清单」，不改 spec 原文（`manual` 节点当场问用户）。注意区分正常枚举或功能专名中的字眼。
+- **未决项**：对 spec 中真正的「或」「待确认」歧义逐条定归属（本节点做 / 不做 / 归别的节点），记入 `run.md` 的「自主决策清单」，不改 spec 原文（`manual` 节点当场问用户）；正常枚举与功能专名中的字眼不算歧义。
 - **硬约束标出处**：为「必须」「不许」「上限」类约束标明出处——用户原话 / 项目目标文档（`*goals*`）/ 前序推导值（预算、配额、并行数等）。只有前两类代表真实需求边界。
 - **核对现状快照**：若 `spec.md` 中的模块数、文件名单、枚举已因工作区演进过期，直接更新 `spec.md` 现值并在「自主决策清单」记一行（**不动 `intention.md`**，不写历史变更说明）。拿不准是否覆盖意图时，停手把 `intention.md` 与新现状摆给用户。
 - **确认可执行完成判定**：无可核验的完成判定（或全是「设计一下/调一调」）→ 停手请用户回 `sw-route` 补齐。
-- **核对意图、参照与判据对齐**：对照 `intention.md` 读 `spec.md`——若意图明确依赖某套只读参照物或上游共用契约，但 `spec.md` 漏写了参照路径，或完成判定全停在机械替代指标、覆盖不到意图核心，**不要靠「自主决策」硬脑补开工**。能从工作区或上游节点确认唯一参照的，补入派发补充说明并在 `run.md` 留痕；存在歧义或判据严重错配的，停手请用户回 `sw-route` 补齐。
+- **核对意图、参照与判据对齐**：对照 `intention.md` 读 `spec.md`——若意图依赖的只读参照物或上游共用契约被 `spec.md` 漏写，或完成判定全停在机械替代指标、覆盖不到意图核心，**不要靠「自主决策」硬脑补开工**。能从工作区或上游节点确认唯一参照的，补入派发补充说明并在 `run.md` 留痕；存在歧义或判据严重错配的，停手请用户回 `sw-route` 补齐。
 
 执行中撞见不属于本节点的既有问题，派一个 subagent 按已安装插件（`sw doctor` 查看）的口径记入对应记录即可，不扩大本节点范围。
 
 ### 4. 尺寸检查与前置准备
 
-- 仅当评估单次 Execute 明显装不下主体、会撑爆会话时，停手请用户回 `sw-route` 拆节点（做到一半发现撑不下同样停手）；不要因完整交付单元触及文件较多而过度拆分。
+- 仅当评估单次 Execute 明显装不下主体、会撑爆会话时，停手请用户回 `sw-route` 拆节点（做到一半发现撑不下同样停手）；完整交付单元触及文件较多时不要因此过度拆分。
 - 若 worktree 手册在生效（`sw config get worktree_mode` 读作 `fork` 或 `reuse`；`off` 档直接在主树执行）：**读 [`docs/git-and-worktree.md`](docs/git-and-worktree.md) 完成前置检查与 worktree 创建**。
 - 若已加载的指南包含执行前准备步骤，按指南完成前置检查与隔离准备；否则直接在当前工作区执行。
 - **绝不手动标 DAG 完成**——节点完成状态由收尾命令落笔。
@@ -124,7 +124,7 @@ sw instruction list --node <节点id> --project <项目根绝对路径>
 ### 附加阶段
 
 - 若 `sw config describe` 返回的激活指南要求在执行后运行附加阶段，按该指南的规则执行；若无此类激活指南或已被 `method` 跳过，直接进入收尾。
-- 与指南无关，复审修复循环在节点生效的 `node_review_rounds` 不为零、且 `method` 技能未声明跳过外层复审时运行：**读 [`docs/review-fix.md`](docs/review-fix.md) 并执行其循环**。`node_review_rounds = 0`（出厂缺省）或被 `method` 跳过时，没有复审修复轮——直接进入收尾。
+- 与指南无关，复审修复循环在节点生效的 `node_review_rounds` 不为零、且 `method` 技能未声明跳过外层复审时运行：**读 [`docs/review-fix.md`](docs/review-fix.md) 并执行其循环**；否则没有复审修复轮——直接进入收尾。
 
 ### 报告规范
 
@@ -141,21 +141,21 @@ sw instruction list --node <节点id> --project <项目根绝对路径>
 | 步骤 | 动作 |
 |---|---|
 | 1. 收尾前指南动作 | 若已加载的指南声明了收尾前动作，按指南执行；否则跳过 |
-| 2. 写 `run.md` | 写 `.superworker/nodes/<uuid>/run.md`（四节：做了什么、自主决策清单、已知未解决项、已核事实 + 改动清单与报告路径；若有第 1 步产物一并补入）。写回主树的 `.superworker/` 目录 |
+| 2. 写 `run.md` | 在主树写 `.superworker/nodes/<uuid>/run.md`（四节：做了什么、自主决策清单、已知未解决项、已核事实 + 改动清单与报告路径；若有第 1 步产物一并补入） |
 | 3. 提交 / 合回 | worktree 在生效时按 [`docs/git-and-worktree.md`](docs/git-and-worktree.md) 完成合回与提交；若无隔离分支且处于 git 仓库，直接提交（非 git 工作区跳过） |
-| 4. 最终核验 | 按已加载指南与 `spec.md` 完成判定逐条核验交付物、命令读数与格式标准，失败当场修；合回后若他线又合入新提交需重跑。`fork` 档全数通过后清理 worktree 与分支（见 [`docs/git-and-worktree.md`](docs/git-and-worktree.md)） |
+| 4. 最终核验 | 按已加载指南与 `spec.md` 完成判定逐条核验交付物、命令读数与格式标准，失败当场修；合回后他线又合入新提交时重跑。`fork` 档全数通过后清理 worktree 与分支（见 [`docs/git-and-worktree.md`](docs/git-and-worktree.md)） |
 | 5. 自查 | 核对指令清单无遗漏；交付物、报告集、`.superworker/nodes/<uuid>/temp/` 各归其位（`temp/` 永不进版本库） |
 | 6. 关节点 | 仅 `[pipeline]` 派发执行：`sw handoff --form` → `sw handoff` → `sw settle`（详规见 [`docs/close-and-handoff.md`](docs/close-and-handoff.md)） |
 | 7. 提交记录 | 若存在 `.superworker/.git`，提交关节点产生的图、cycle 与交接单（否则记录留在本机） |
 | 8. Push | 若处于 git 仓库且有远端，推送所有应推提交（遇拒先 `git pull --rebase` 再推，冲突交用户）；**全部推成功后才进入第 9 步** |
 | 9. 推进 | 执行 `sw advance --cycle <cycle> --json` 并按返回的 `action` 收手或提示（详规见 [`docs/close-and-handoff.md`](docs/close-and-handoff.md)） |
 
-- **进入第 6 步前，读 [`docs/close-and-handoff.md`](docs/close-and-handoff.md)**，获取 `sw handoff -o` 读数口径、`checkpoint` / 维护节点 / `failed` & `stopped` 及 `sw advance` 动作处理。
+- **进入第 6 步前，读 [`docs/close-and-handoff.md`](docs/close-and-handoff.md)**——第 6、9 步的读数与动作处理以它的章节为准。
 - **手动触发（无 `[pipeline]`）**：跳过第 6、9 步，完成提交推送并向用户汇报产物位置即可。
 
 ## 参照与反模式
 
-所有相对路径均以本 skill 目录为基准（可用 `cd ~/.zcode/skills/sw-conduct/ && pwd` 获取绝对路径；传给 subagent 必须用绝对路径）。随策略按需启用的附加指南，其绝对路径由 `sw config describe` 的 `guides:` 块给出：
+所有相对路径均以本 skill 目录为基准（可用 `cd ~/.zcode/skills/sw-conduct/ && pwd` 获取绝对路径；传给 subagent 必须用绝对路径）：
 
 - 契约、状态机与不变量：[`docs/conduct-state.md`](docs/conduct-state.md)
 - 手动开局与选线：[`docs/startup.md`](docs/startup.md)

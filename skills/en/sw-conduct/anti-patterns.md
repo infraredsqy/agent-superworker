@@ -10,7 +10,7 @@ Review this checklist before starting. This file covers only pitfalls that **no 
 
 ## `conduct-polls-for-subagent-completion` — Polling to wait for a subagent
 
-**Symptom**: After dispatching a subagent, you poll for its output using `Start-Sleep` + `Test-Path`, or repeatedly call `list_agents`. Arbitrary sleep durations (90s, 240s) waste wall-clock time and clutter logs with fake "progress."
+**Symptom**: After dispatching a subagent, you poll for its output using `Start-Sleep` + `Test-Path`, or repeatedly query the host's agent list. Arbitrary sleep durations (90s, 240s) waste wall-clock time and clutter logs with fake "progress."
 
 **Example**: A single node session accumulated 22 polling loops, each annotated `# wait-guard: necessary wait - waiting for subagent to write report.md`.
 

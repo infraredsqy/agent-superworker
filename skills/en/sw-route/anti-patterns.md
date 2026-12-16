@@ -28,13 +28,13 @@ Review this checklist before acting. The authoritative rules live in [`./SKILL.m
 
 ## `route-creates-orphan-node` — Creating an orphan node with no downstream dependency
 
-**Symptom**: A new node declares only upstream dependencies (what it depends on) and no downstream dependents (what depends on it). An orphan sits outside every recommended path; its importance is 0 (nothing downstream depends on it), and the ranking puts importance first and sinks it to the bottom—effectively excluded from the pipeline.
+**Symptom**: A new node declares only upstream dependencies (what it depends on) and no downstream dependents (what depends on it).
 
 **Correction signal**: Listing the graph shows the node missing from all recommended paths.
 
 ## `route-deletes-node-or-edge-without-impact-check` — Deleting a node or edge without an impact check
 
-**Symptom**: The agent force-deletes a node on request, or removes an edge without inspecting upstream and downstream neighbors. A prerequisite vanishes silently, causing downstream nodes to run on broken assumptions with no trace in the graph.
+**Symptom**: The agent force-deletes a node on request, or removes an edge without inspecting upstream and downstream neighbors.
 
 **Correction signal**: The user says "why did you cut that edge?" or "who told you to delete that?"
 
@@ -46,13 +46,13 @@ Review this checklist before acting. The authoritative rules live in [`./SKILL.m
 
 ## `route-spec-has-implementation-detail-or-no-done-check` — Implementation details in spec, or missing done criterion
 
-**Symptom**: The spec includes function names, line numbers, call sequences, or step-by-step implementation instructions (directory and file names as landing points or read-only references are allowed); or it consists only of vague goals like "design X" or "tune Y" with no runnable pass/fail acceptance check.
+**Symptom**: The spec includes function names, line numbers, call sequences, or step-by-step implementation instructions; or it consists only of vague goals like "design X" or "tune Y" with no runnable pass/fail acceptance check.
 
 **Correction signal**: `sw-conduct` aborts during preparation, reporting that the done criterion cannot be executed or that the spec's code assumptions do not hold.
 
 ## `route-spec-abstracts-reference-into-proxy-checks` — Dropping a reference baseline and substituting mechanical proxy checks
 
-**Symptom**: A mock, design, sample, or specification already exists in the repo, yet `spec.md` omits its read-only path, paraphrases its shape into a few abstract bullets, and fills completion criteria with mechanical probe assertions (font size, no overflow, element presence); or slices one cohesive artifact by mechanism so every node locks local legacy behavior and nobody owns the whole.
+**Symptom**: A mock, design, sample, or specification already exists in the repo, yet `spec.md` omits its read-only path, paraphrases its shape into a few abstract bullets, and fills completion criteria with mechanical probe assertions in place of comparing against the reference; or slices one cohesive artifact by mechanism so every node locks local legacy behavior and nobody owns the whole.
 
 **Correction signal**: Every probe and review check passes 100%, yet placing the deliverable side by side with `intention.md` or the reference shows they are obviously not the same thing.
 
@@ -92,12 +92,12 @@ This specifies neither the target location nor a verifiable outcome. Proper form
 
 ## `route-reads-a-landed-line-as-a-started-node` — Treating a landed cycle as an actively running node
 
-**Symptom**: After running `sw cycle start` or clearing a gate, the agent reports "the cycle is running" or "the first node is ready," misreading the `Node:` line in `sw cycle current` as active execution. No execution session was actually launched, leaving the user's request to start work half-done.
+**Symptom**: After running `sw cycle start` or clearing a gate, the agent reports "the cycle is running" or "the first node is ready," misreading the `Node:` line in `sw cycle current` as active execution. No execution session was actually launched.
 
 **Correction signal**: The user asks "is it actually running?" or "which session is running it?"
 
 ## `route-hands-over-a-command-without-pipeline` — Dropping `[pipeline]` from the handoff command
 
-**Symptom**: The handoff command is given as `/sw-conduct <node-id>` without `[pipeline]`. The user runs it, only that single node completes, and no close, commit/push, or next-node advancement occurs—leaving the cycle stalled.
+**Symptom**: The handoff command is given as `/sw-conduct <node-id>` without `[pipeline]`. The user runs it, only that single node completes, and no close, commit/push, or next-node advancement occurs.
 
 **Correction signal**: The session exits after one node while `sw cycle current` remains unchanged.

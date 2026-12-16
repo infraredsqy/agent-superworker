@@ -10,7 +10,7 @@
 
 ## `conduct-polls-for-subagent-completion` · 通过轮询等待 subagent 完成
 
-**症状**：派发 subagent 后，反复用 `Start-Sleep` 配合 `Test-Path` 检查产物，或循环调用 `list_agents`。等待时长全凭估算（如 90 秒、240 秒），白白消耗实测耗时，还把轮询日志当成「进度」。
+**症状**：派发 subagent 后，反复用 `Start-Sleep` 配合 `Test-Path` 检查产物，或循环查询宿主的 agent 清单。等待时长全凭估算（如 90 秒、240 秒），白白消耗实测耗时，还把轮询日志当成「进度」。
 
 **示例**：某节点会话中累计了 22 段同类等待，每段都标注 `# wait-guard: 必要等待 - 等某 subagent 写出 report.md`。
 

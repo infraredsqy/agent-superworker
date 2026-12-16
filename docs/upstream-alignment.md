@@ -37,7 +37,10 @@ JSON Schema 与逐份对应的合成样本、公共词表与一个零依赖校�
 - `advance` / `dispatch` 经 `spawn/conduct_spawn.py` 调 `dsh-spawn.ps1` / `zcode-spawn.ps1` 开会话，
   选路是「调用点名 `--spawner` > 线自己的 `spawner` 策略 > 机器环境变量 > 宿主自认」。不搬 A 的
   宿主开幕，因为本树跑在普通 shell 里，面前没有宿主进程可托付；`DSH_CONDUCT_SPAWN_DRY_RUN=1`
-  那把演练开关也是这条链自己的词，A 那边没有。
+  那把演练开关也是这条链自己的词，A 那边没有。并行的逐格失败隔离两边同判、各答各形：一格被拒只是
+  那一格的答案——收据带 `failures`、逐格印 `FAILED:` 行，同批就绪的兄弟照开；全败的退出档本树走 1
+  （「跑了但没过」），A 的 noSession=3 是它「无 opener 进程」语义的产物，本树的 spawner 链不存在
+  那个状态。spawn 的防双开 claim 闸是调用级判据：撞上即整笔拒绝，不做逐格隔离。
 - `dag add` 才带 `--inserted-by`（B 的超集旗标）：插件在本树插节点要过 CLI 进程边界，去重身份随
   那一次 `dag add` 交给图词；A 的插件与引擎同进程，走 API 把身份直接落格，用不上旗标。共享的是
   记录格本身——节点的 `inserted_by`（插件插进来的节点才带，落 dedupe 身份），两边一致。
@@ -112,11 +115,21 @@ JSON Schema 与逐份对应的合成样本、公共词表与一个零依赖校�
 
 **A 那边才有的（刻意不搬）：**
 
-- **`--model` 路由**：`model` 旋钮的写层与读层两边一致（线层 + 项目层；宽读回答该线继承的
-  route，`--cycle <id>` 才带线自己的），但**派发链的读者**两边不同：A 的派发按「调用点名 > 线
-  `model` > 项目层 > `DSH_CONDUCT_MODEL` > 宿主缺省」把 `provider/model` 整格交给执行者；本树的
-  会话模型归 spawner 一侧当场定，派发链不读 `model` 旋钮——会话由各自宿主的 spawner 脚本开，
-  模型是那个宿主自己的参数面。
+- **`--model` 路由**：层位两边一致（线层 + 项目层；宽读回答该线继承的 route，`--cycle <id>` 才带
+  线自己的），**格子的形状与派发链的读者**已分岔：A 自 bc2defd 起把 `model` 格写成按宿主键的 map
+  （如 `{"dsh": "provider/model"}`）——一条 route 只有服务它的那个宿主认得，链上逐宿主叠放、窄层
+  只压它点名的宿主，写与读走 `config set/get/unset model <值> --host <宿主>`，旧的单值文件仍读
+  （读作驱动宿主那一格）；A 的派发仍按「调用点名 > 线 `model` > 项目层 > `DSH_CONDUCT_MODEL` >
+  宿主缺省」把点名的 route 整格交给执行者。本树 `model` 仍是单词旋钮、派发链不读它——会话的模型
+  归 spawner 一侧当场定；A 的 map 形本树读不出：线记录层按宽容读当没写、回退下一层，项目/全局的
+  config 文件层照严读当场点名退出；本树的单值串在 A 读作驱动宿主的 route。共享 schema 两种形状
+  都收（夹具逐字节照收），换手时模型路由的丢失因此是两树认下的一面：缺的那格照各层的回退读，
+  记录照常成立。
+- **`hosts` 与 `cycle preflight` 两词**：A 的宿主发现词与按生效宿主分组的只读预检，答的都是「哪个
+  宿主来开这些节点」；本树没有宿主注册表可问，`spawner` 选路链自己就是答案。两词不搬，
+  `fixtures/cross-harness/words.json` 照收，本树词面的容差记在
+  `tools/conduct/tests/cases_cross_harness.py` 的 `SHARED_WORDS_NOT_SERVED_YET` /
+  `SHARED_GROUP_WORDS_NOT_SERVED_YET` 两个常量里。
 - **noOpener / `spawn_error` 的宿主语义**：A 的进程没有原生 opener 时，`advance` / `dispatch` 回
   `spawn_error` 且不认领任何节点；本树的会话一半背后永远站着一份 spawner 脚本，失败面是降级标记
   加非零退出——「无 opener 的进程」这个状态在本树不存在，搬来只会指一件不会发生的事。
@@ -253,6 +266,12 @@ JSON Schema 与逐份对应的合成样本、公共词表与一个零依赖校�
   没点名任何改动），跑过但答案是失败走 1。核心词两边同判——同一个词在两份实现里报同一种结果，
   脚本才能照码分流；插件的词遇读不出的记录是一处如实记下的差异：A 的插件词只有用法错答 2、其余
   折 1，B 的插件词跟着这条共享判据答 2
+
+本批同步进来的词面（记录，非差异）：`cycle rm <id…>` 一次摘掉一条未开跑的线，整批全落或全不落
+（三拒：在手、走过、已归档，各带自己的拒绝句）；落掉的染色未开跑节点回 `unassigned`，默认线指针
+指着被删的线则清掉，id 可重用。合并驱动随之让线的删除传播：一边删、另一边没动 → 落，删对改 →
+删改冲突。`dag list` / `issue list` / `issue top` 以细分组行作答——组头带条数、行两空格缩进，
+`--verbose` 才是全行 JSON。
 
 ## 4. 停止：一处
 

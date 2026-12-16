@@ -1,0 +1,10 @@
+{
+  "kind": "superworker-sidecar",
+  "plugin": "antigravity-superworker",
+  "protocolVersion": "1",
+  "pid": 4242,
+  "port": 39127,
+  "host": "127.0.0.1",
+  "token": "5f8a2c1e9b4d7f0a3c6e8d1b4a7f2c9e",
+  "startedAt": "2026-01-01T00:00:00Z"
+}

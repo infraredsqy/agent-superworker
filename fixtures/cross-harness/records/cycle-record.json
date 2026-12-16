@@ -26,6 +26,6 @@
   "policies": {
     "when_shelved": "continue",
     "parallel": 2,
-    "model": "provider/model"
+    "model": { "dsh": "provider/model", "antigravity": "hydrogen" }
   }
 }

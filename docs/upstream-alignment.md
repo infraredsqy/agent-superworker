@@ -24,8 +24,8 @@
 | 词面 | 命令组与它们的动词、参数、退出码、印出来的读数形状（`dag` / `cycle` / `instruction` / `config` 这几组是共享的；本树的词挂在 `sw` 下，A 的词挂在宿主里） | **必须一致**。技能与文档引用的调用行、脚本里的管道都在读它 |
 | agent 读的文本 | `skills/` 下的技能、角色卡、反模式、`shared/superworker/` 的公共卡、`docs/` 的契约 | **口径一致，措辞各自成文**。判据只有一份，笔法可以不同 |
 
-这套共享层的钉子住在仓根的 [`../fixtures/cross-harness/`](../fixtures/cross-harness/README.md)：六份记录的
-JSON Schema、逐份对应的合成样本、公共词表与一个零依赖校验器，自 dsh-superworker 逐字节收来，不是第二份权威
+这套共享层的钉子住在仓根的 [`../fixtures/cross-harness/`](../fixtures/cross-harness/AGENTS.md)：十三对记录的
+JSON Schema 与逐份对应的合成样本、公共词表与一个零依赖校验器，自 dsh-superworker 逐字节收来，不是第二份权威
 ——形状与词面的真身仍是两边的代码与解析器，改记录形状或公共词表时两边一起动，契约测试红就是没同步；
 当场重验用 `python fixtures/cross-harness/check.py <schema> <value>`（或跑 conduct 套件的
 `TestTheCrossHarnessContract`）。

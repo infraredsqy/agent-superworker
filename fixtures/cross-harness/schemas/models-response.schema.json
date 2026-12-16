@@ -1,0 +1,35 @@
+{
+  "$id": "models-response",
+  "description": "The answer of a host door's GET /models (queried by `hosts --models <host>`): the host name, its default model (id plus readable label, null when the host has none), the model routes it lists, and complete. id is an opaque route string a caller hands back verbatim. complete is false when any provider failed or the listing timed out; a provider with no credentials that answers an empty list is not a failure.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["ok", "protocolVersion", "host", "defaultModel", "models", "complete"],
+  "properties": {
+    "ok": { "const": true },
+    "protocolVersion": { "type": "string", "pattern": "^\\d+$" },
+    "host": { "type": "string", "minLength": 1 },
+    "defaultModel": {
+      "type": ["object", "null"],
+      "additionalProperties": false,
+      "required": ["id", "label"],
+      "properties": {
+        "id": { "type": "string", "minLength": 1 },
+        "label": { "type": "string", "minLength": 1 }
+      }
+    },
+    "models": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["id", "label"],
+        "properties": {
+          "id": { "type": "string", "minLength": 1 },
+          "label": { "type": "string", "minLength": 1 },
+          "group": { "type": "string", "minLength": 1 }
+        }
+      }
+    },
+    "complete": { "type": "boolean" }
+  }
+}

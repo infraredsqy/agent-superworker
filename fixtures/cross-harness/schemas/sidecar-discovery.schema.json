@@ -1,0 +1,17 @@
+{
+  "$id": "sidecar-discovery",
+  "description": "The Antigravity sidecar's machine-local discovery file: written atomically when the control plane starts listening, removed when it exits. One file per machine for the plugin; a reader takes the port and the bearer token from it and never guesses. The host is pinned to the loopback; pid and port are positive integers (the port stays inside the 1-65535 range by construction). startedAt uses the seconds shape.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["kind", "plugin", "protocolVersion", "pid", "port", "host", "token", "startedAt"],
+  "properties": {
+    "kind": { "const": "superworker-sidecar" },
+    "plugin": { "const": "antigravity-superworker" },
+    "protocolVersion": { "type": "string", "pattern": "^\\d+$" },
+    "pid": { "type": "integer", "minimum": 1 },
+    "port": { "type": "integer", "minimum": 1 },
+    "host": { "const": "127.0.0.1" },
+    "token": { "type": "string", "minLength": 16 },
+    "startedAt": { "type": "string", "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}Z$" }
+  }
+}

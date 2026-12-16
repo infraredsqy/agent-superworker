@@ -11,12 +11,13 @@
     "dispatch",
     "clean-temp",
     "handoff",
+    "hosts",
     "merge-ledger"
   ],
   "self_verbs": ["doctor", "version"],
   "help_words": ["-h", "--help", "help"],
   "groups": {
-    "cycle": ["create", "start", "add", "pause", "resume", "rename", "list", "current", "show", "close", "retry"],
+    "cycle": ["create", "start", "add", "pause", "resume", "rename", "list", "current", "show", "close", "retry", "rm", "preflight"],
     "dag": ["add", "split", "rm", "update", "depend", "undepend", "status", "approve", "revive", "list", "info", "context", "search", "open", "validate", "help"],
     "config": ["list", "get", "set", "describe", "unset"],
     "session": ["show", "list"]

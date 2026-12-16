@@ -1,0 +1,6 @@
+{
+  "ok": false,
+  "protocolVersion": "1",
+  "code": "model_required",
+  "detail": "POST /open named no model while requireExplicitModel is on"
+}

@@ -1,0 +1,13 @@
+{
+  "$id": "control-plane-request",
+  "description": "The body of one control-plane request over HTTP POST (project register, session create, wake, stop, shutdown). Every key is optional here and the set is closed; each endpoint names the keys it reads in the folder README, and an unknown key or a wrong type is refused with invalid_body. One key, one role: path registers a project directory, project names a registered project, sessionId names a session, prompt carries one instruction, model carries an executor hint.",
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "path": { "type": "string", "minLength": 1 },
+    "project": { "type": "string", "minLength": 1 },
+    "sessionId": { "type": "string", "minLength": 1 },
+    "prompt": { "type": "string", "minLength": 1 },
+    "model": { "type": "string", "minLength": 1 }
+  }
+}

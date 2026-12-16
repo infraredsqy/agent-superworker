@@ -1,0 +1,59 @@
+{
+  "$id": "control-plane-response",
+  "description": "The envelope every control-plane answer shares: ok carries the outcome, protocolVersion echoes the serving side's version, error lands only next to ok:false. The remaining keys are the per-endpoint payloads, drawn from one closed set. The session shape repeats sidecar-session here because the checker subset carries no $ref; sidecar-session.schema.json stays the named authority for it. usage is the reverse dispatch face's per-session reading (GET /dsh/usage on the Antigravity sidecar): the session it names and the token counts the serving harness's own journal carries, with the harness contract's field names (input / cacheRead / output); a count the harness cannot say is 0, never absent.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["ok"],
+  "properties": {
+    "ok": { "type": "boolean" },
+    "protocolVersion": { "type": "string", "pattern": "^\\d+$" },
+    "error": { "type": "string", "minLength": 1 },
+    "pid": { "type": "integer", "minimum": 1 },
+    "host": { "type": "string", "minLength": 1 },
+    "modelFormat": { "type": "string", "minLength": 1 },
+    "defaultModel": { "type": ["string", "null"] },
+    "uptimeMs": { "type": "integer", "minimum": 0 },
+    "sessions": { "type": "integer", "minimum": 0 },
+    "capabilities": {
+      "type": "array",
+      "items": { "type": "string", "minLength": 1 }
+    },
+    "requireExplicitModel": { "type": "boolean" },
+    "usage": {
+      "$comment": "entry",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["session", "input", "cacheRead", "output"],
+      "properties": {
+        "session": { "type": "string", "minLength": 1 },
+        "input": { "type": "integer", "minimum": 0 },
+        "cacheRead": { "type": "integer", "minimum": 0 },
+        "output": { "type": "integer", "minimum": 0 }
+      }
+    },
+    "project": {
+      "$comment": "entry",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["path", "registeredAt"],
+      "properties": {
+        "path": { "type": "string", "minLength": 1 },
+        "registeredAt": { "type": "string", "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}Z$" }
+      }
+    },
+    "session": {
+      "$comment": "entry",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "project", "state", "createdAt", "updatedAt"],
+      "properties": {
+        "id": { "type": "string", "minLength": 1 },
+        "project": { "type": "string", "minLength": 1 },
+        "state": { "enum": ["created", "running", "idle", "stopping", "stopped", "failed", "unknown"] },
+        "createdAt": { "type": "string", "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}Z$" },
+        "updatedAt": { "type": "string", "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}Z$" },
+        "lastPrompt": { "type": "string", "minLength": 1 }
+      }
+    }
+  }
+}

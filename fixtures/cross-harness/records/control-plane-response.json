@@ -1,0 +1,12 @@
+{
+  "ok": true,
+  "protocolVersion": "1",
+  "session": {
+    "id": "c900fdd8-8cb2-458e-93dd-409c209a3d6e",
+    "project": "C:/demo/project",
+    "state": "idle",
+    "createdAt": "2026-01-01T00:00:00Z",
+    "updatedAt": "2026-01-01T00:00:00Z",
+    "lastPrompt": "hold the next node"
+  }
+}

@@ -1,0 +1,15 @@
+{
+  "$id": "sidecar-session",
+  "description": "One sidecar-tracked session: the shape the session endpoints hand back and the shape persisted in the sidecar's registry. state is created | running | idle | stopping | stopped | failed | unknown; lastPrompt lands only after a prompt was last sent. The moments use the seconds shape.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["id", "project", "state", "createdAt", "updatedAt"],
+  "properties": {
+    "id": { "type": "string", "minLength": 1 },
+    "project": { "type": "string", "minLength": 1 },
+    "state": { "enum": ["created", "running", "idle", "stopping", "stopped", "failed", "unknown"] },
+    "createdAt": { "type": "string", "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}Z$" },
+    "updatedAt": { "type": "string", "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}Z$" },
+    "lastPrompt": { "type": "string", "minLength": 1 }
+  }
+}

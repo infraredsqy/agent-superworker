@@ -51,15 +51,14 @@ PLATFORM_VERBS = {'fork-worktree'}                    # the fork-worktree verb
 PLATFORM_GROUPS = {'instruction'}                     # the instruction group
 PLATFORM_GROUP_WORDS = {'session': {'import'}}        # the one-shot migration word
 
-#: One (sample, schema) pair per record: the fixture's own agreement.
-_SAMPLE_PAIRS = (
-    ('node-record', 'node-record'),
-    ('cycle-record', 'cycle-record'),
-    ('issue-record', 'issue-record'),
-    ('issue-ledger', 'issue-ledger'),
-    ('handoff-record', 'handoff-record'),
-    ('session-note', 'session-note'),
-)
+#: The shared list's own words this tree does not serve (yet) -- the mirror of the platform
+#: record above. `hosts` is A's host-discovery verb and `preflight` is A's host-layer door
+#: preflight: both live in A's host layer, which a plain-shell checkout has no host to serve
+#: and never will. `rm` is `cycle rm`, not ported yet -- when phase 2 lands that word, remove
+#: it from this record.
+SHARED_WORDS_NOT_SERVED_YET = {'hosts'}               # A's host-discovery verb
+SHARED_GROUP_WORDS_NOT_SERVED_YET = {'cycle': {'preflight',   # A's door preflight step
+                                               'rm'}}         # phase 2 ports it, then unrecord
 
 _CHECK = None
 
@@ -80,6 +79,16 @@ def _json_of(path):
     return json.loads(path.read_text(encoding='utf-8'))
 
 
+def _sample_pairs():
+    """Every vendored schema paired with its same-named sample -- the pairing `check.mjs`
+    walks in its zero-argument mode, so a pair the upstream lands is pinned here the moment
+    it is vendored, with no hand-kept table to fall behind; a schema whose sample is missing
+    fails the case, which is the folder's own wholeness rule."""
+    names = sorted(p.name[:-len('.schema.json')]
+                   for p in (FIXTURES / 'schemas').glob('*.schema.json'))
+    return tuple((name, name) for name in names)
+
+
 class TestTheCrossHarnessContract(Base):
     """The vendored record and word contract, pinned to this tree's own writers and faces."""
 
@@ -88,7 +97,7 @@ class TestTheCrossHarnessContract(Base):
     def test_every_vendored_sample_validates_against_its_schema(self):
         """One synthetic sample per record, each valid against its schema, through the Python
         checker -- the folder is whole, and nothing in it needed Node to be read."""
-        for sample_name, schema_name in _SAMPLE_PAIRS:
+        for sample_name, schema_name in _sample_pairs():
             sample = _json_of(FIXTURES / 'records' / f'{sample_name}.json')
             self.assertEqual([], _validate(schema_name, sample),
                              f'{sample_name} against {schema_name}')
@@ -217,8 +226,8 @@ class TestTheCrossHarnessContract(Base):
         each face's own, so a group is pinned as the vocabulary it serves.
 
         The list's `prog` cell is the contract's product word (`superworker`); the command face
-        this checkout serves is `sw` -- the help's own first line, and the vendor README's name for
-        the Python harness -- a per-harness face outside the shared vocabulary the list pins.
+        this checkout serves is `sw` -- the help's own first line -- a per-harness face outside
+        the shared vocabulary the list pins.
         """
         words = _json_of(FIXTURES / 'words.json')
         self.assertEqual('superworker', words['prog'])
@@ -230,10 +239,13 @@ class TestTheCrossHarnessContract(Base):
         self.assertEqual(list(sw.HELP_WORDS), words['help_words'])
 
         verbs = [row[0] for row in sw.FORWARD_VERBS]
-        self.assertEqual([v for v in verbs if v not in PLATFORM_VERBS], words['verbs'],
+        self.assertEqual([v for v in verbs if v not in PLATFORM_VERBS],
+                         [v for v in words['verbs'] if v not in SHARED_WORDS_NOT_SERVED_YET],
                          'the shared verbs, in the order both tables carry them')
         self.assertEqual(PLATFORM_VERBS, set(verbs) - set(words['verbs']),
                          'a verb outside the shared list must be a recorded platform word')
+        self.assertEqual(SHARED_WORDS_NOT_SERVED_YET, set(words['verbs']) - set(verbs),
+                         'a shared verb this tree does not serve must be recorded as pending')
 
         groups = [row[0] for row in sw.FORWARD_GROUPS]
         self.assertEqual([g for g in groups if g not in PLATFORM_GROUPS], list(words['groups']))
@@ -251,9 +263,13 @@ class TestTheCrossHarnessContract(Base):
 
         for group, shared in words['groups'].items():
             extra = PLATFORM_GROUP_WORDS.get(group, set())
-            self.assertEqual(set(served[group]) - extra, set(shared), f'group {group}')
+            pending = SHARED_GROUP_WORDS_NOT_SERVED_YET.get(group, set())
+            self.assertEqual(set(served[group]) - extra, set(shared) - pending, f'group {group}')
             self.assertEqual(extra, set(served[group]) - set(shared),
                              f'group {group}: a word outside the shared list must be recorded')
+            self.assertEqual(pending, set(shared) - set(served[group]),
+                             f'group {group}: a shared word this tree does not serve must be '
+                             f'recorded as pending')
         for group in set(served) - set(words['groups']):
             self.assertIn(group, PLATFORM_GROUPS, f'unrecorded group served: {group}')
 

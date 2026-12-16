@@ -103,19 +103,49 @@ function jsonOf(value) {
   return text === undefined ? String(value) : text.length > 80 ? `${text.slice(0, 77)}...` : text;
 }
 
-// The CLI face: `node check.mjs <schema.json> <value.json>`.
-import { readFileSync } from 'node:fs';
-import { pathToFileURL } from 'node:url';
+// The CLI face: `node check.mjs` (every schema/sample pair under schemas/ and records/) or
+// `node check.mjs <schema.json> <value.json>` (one pair).
+import { existsSync, readdirSync, readFileSync } from 'node:fs';
+import { dirname, join } from 'node:path';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 
 const invokedAsScript =
   process.argv[1] !== undefined && pathToFileURL(process.argv[1]).href === import.meta.url;
 
 if (invokedAsScript) {
-  const [schemaPath, valuePath] = process.argv.slice(2);
-  if (schemaPath === undefined || valuePath === undefined) {
-    console.error('usage: node check.mjs <schema.json> <value.json>');
-    process.exitCode = 2;
+  const args = process.argv.slice(2);
+  if (args.length === 0) {
+    const base = dirname(fileURLToPath(import.meta.url));
+    let failed = false;
+    const schemas = readdirSync(join(base, 'schemas')).filter((name) => name.endsWith('.schema.json')).sort();
+    for (const schemaName of schemas) {
+      const stem = schemaName.slice(0, -'.schema.json'.length);
+      const sampleName = `${stem}.json`;
+      const samplePath = join(base, 'records', sampleName);
+      if (!existsSync(samplePath)) {
+        console.error(`records/${sampleName}: missing sample for schemas/${schemaName}`);
+        failed = true;
+        continue;
+      }
+      const errors = validate(
+        JSON.parse(readFileSync(join(base, 'schemas', schemaName), 'utf8')),
+        JSON.parse(readFileSync(samplePath, 'utf8')),
+      );
+      if (errors.length === 0) {
+        console.log(`records/${sampleName}: valid against schemas/${schemaName}`);
+      } else {
+        failed = true;
+        for (const line of errors) console.error(`records/${sampleName}: INVALID — ${line}`);
+      }
+    }
+    process.exitCode = failed ? 1 : 0;
   } else {
+    const [schemaPath, valuePath] = args;
+    if (schemaPath === undefined || valuePath === undefined) {
+      console.error('usage: node check.mjs [<schema.json> <value.json>]');
+      process.exitCode = 2;
+      process.exit();
+    }
     const schema = JSON.parse(readFileSync(schemaPath, 'utf8'));
     const value = JSON.parse(readFileSync(valuePath, 'utf8'));
     const errors = validate(schema, value);

@@ -27,6 +27,7 @@
     },
     "doc-sync": {
       "path": "docs/{lang}/doc-sync.md",
+      "reader": "subagent",
       "summary": "the doc-sync subagent's role card, dispatched at close while code = on and doc_sync = on"
     }
   }

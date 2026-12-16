@@ -816,7 +816,7 @@ class TestTheDeclaredGuides(PluginBase):
         registry = pipeline.registry()
         problems = '\n'.join(registry.validate())
         self.assertIn("unknown key(s) 'steer'", problems)
-        self.assertIn('known: path, when_knob, summary', problems)
+        self.assertIn('known: path, when_knob, reader, summary', problems)
         self.assertIn('takes its path inside its own folder', problems)
         self.assertIn('takes when_knob as the name of one knob', problems)
         self.assertNotIn("guide 'sound'", problems)
@@ -826,6 +826,55 @@ class TestTheDeclaredGuides(PluginBase):
         # word as written -- the gate that judges it lives with the resolved chain).
         self.assertEqual(['bad', 'gated', 'sound'],
                          [guide['key'] for guide in registry.guides_of(plugin)])
+
+    def test_a_guide_names_its_reader(self):
+        """`reader` says who a declared document is for: a word outside `main` / `subagent` is a
+        declaration problem (the whole declaration benches until it is fixed, the way any unknown
+        key does), and a cell that states none reads as `main` -- the run that declared the
+        document is the run it is for."""
+        root = self.plugins()
+        folder = write_plugin(root, 'guided', {
+            'name': 'guided', 'summary': 'a plugin that ships its own reading',
+            'guides': {'card': {'path': 'docs/{lang}/kit.md', 'reader': 'audience'},
+                       'plain': {'path': 'docs/plain.md'}},
+        }, 'def offer(ctx):\n    return None\n')
+        for lang in ('en', 'zh'):
+            (folder / 'docs' / lang).mkdir(parents=True, exist_ok=True)
+            (folder / 'docs' / lang / 'kit.md').write_text(f'# kit ({lang})\n', encoding='utf-8')
+        (folder / 'docs' / 'plain.md').write_text('# plain\n', encoding='utf-8')
+        registry = pipeline.registry()
+        joined = '\n'.join(registry.validate())
+        self.assertIn('takes reader as main or subagent (who the document is for; absent reads '
+                      'as main)', joined)
+        self.assertFalse(registry.usable(registry.load_all()[0]),
+                         'a reader outside the two words benches the whole declaration')
+
+        # The word fixed by dropping the cell: the absent reader reads as `main`, and the merged
+        # table carries the reading every consumer of this table shares.
+        decl = json.loads((folder / 'plugin.json').read_text(encoding='utf-8'))
+        del decl['guides']['card']['reader']
+        (folder / 'plugin.json').write_text(json.dumps(decl), encoding='utf-8')
+        self.assertEqual([], [p for p in registry.validate() if 'guide' in p])
+        readers = {g['key']: g['reader'] for g in registry.guides_of(registry.load_all()[0])}
+        self.assertEqual({'card': 'main', 'plain': 'main'}, readers)
+
+    def test_a_subagent_reader_is_carried_whole(self):
+        """A cell that says `subagent` says so in the merged table: `reader` is a read the settings
+        word and any other consumer share, spelled the way the declaration wrote it."""
+        root = self.plugins()
+        folder = write_plugin(root, 'guided', {
+            'name': 'guided', 'summary': 'a plugin that ships its own reading',
+            'guides': {'card': {'path': 'docs/{lang}/kit.md', 'reader': 'subagent'},
+                       'plain': {'path': 'docs/plain.md', 'reader': 'main'}},
+        }, 'def offer(ctx):\n    return None\n')
+        for lang in ('en', 'zh'):
+            (folder / 'docs' / lang).mkdir(parents=True, exist_ok=True)
+            (folder / 'docs' / lang / 'kit.md').write_text(f'# kit ({lang})\n', encoding='utf-8')
+        (folder / 'docs' / 'plain.md').write_text('# plain\n', encoding='utf-8')
+        registry = pipeline.registry()
+        self.assertEqual([], [p for p in registry.validate() if 'guide' in p])
+        readers = {g['key']: g['reader'] for g in registry.guides_of(registry.load_all()[0])}
+        self.assertEqual({'card': 'subagent', 'plain': 'main'}, readers)
 
     def test_a_guide_whose_file_is_nowhere_benches_the_plugin(self):
         """A declared guide whose document is missing in every language is a folder problem the

@@ -287,7 +287,7 @@ def cmd_config_unset(key: str, layer: str = 'project', project: str | None = Non
 
 
 def cmd_config_describe(keys, project: str | None = None, cycle=None, node: str | None = None,
-                        global_: bool = False, all_: bool = False) -> None:
+                        global_: bool = False, all_: bool = False, verbose: bool = False) -> None:
     """One scope's knobs in force, and the guides that hold here.
 
     The listing walks the same merged table and the same chain reading `list` answers from. What it
@@ -300,11 +300,18 @@ def cmd_config_describe(keys, project: str | None = None, cycle=None, node: str 
     exactly those; a named key that is dormant prints marked `(inactive: ...)`, and `--all` lists
     every known knob that way.
 
+    Two depths: a knob's own sentence -- what the setting means -- is the half a caller asking
+    for a value already has (the skill that sent the read carries it), so the default answer
+    leaves it out and `--verbose` adds it back, with the summaries beside the guides. The cheap
+    answer is the default because the cheap answer is what a repeated read pays for.
+
     The `guides:` block at the end names the absolute paths of the documents the installed plugins
     declare and that are in force in this scope -- the plugin itself usable and switched on, every
-    `requires` ancestor holding, the guide's own `when_knob` in force, and the file really on disk
-    at this machine's language (the install's own record, the fallbacks behind it). No guide in
-    force, no block at all. On a wide read of a project whose config states no explicit `code`
+    `requires` ancestor holding, the guide's own `when_knob` in force, the guide's reader being
+    this caller (`reader: main`; a role card declared for a subagent belongs to a session the
+    close dispatches, and is not poured into the conductor's context), and the file really on
+    disk at this machine's language (the install's own record, the fallbacks behind it). No guide
+    in force, no block at all. On a wide read of a project whose config states no explicit `code`
     setting, the tail carries the starter preset's notice: the doctor's own hint, plus the advice
     to confirm the workspace's kind with the user before pinning one.
     """
@@ -382,7 +389,7 @@ def cmd_config_describe(keys, project: str | None = None, cycle=None, node: str 
             lines.append('')
         name_line = key if dormant is None else f'{key} (inactive: {dormant})'
         summary = spec.get('summary') or ''
-        lines.append(f'{name_line} — {summary}' if summary else name_line)
+        lines.append(f'{name_line} — {summary}' if verbose and summary else name_line)
         values = spec.get('values')
         kind = f"{spec['kind']}: {' / '.join(values)}" if values else spec['kind']
         default = knobs._default_of(key, spec, project)
@@ -408,11 +415,16 @@ def cmd_config_describe(keys, project: str | None = None, cycle=None, node: str 
             when = guide['when_knob']
             if when and not knobs.knob_in_force(effective.get(when, (None, 'builtin'))[0]):
                 continue
+            # A guide's reader decides where it lands: the conductor reads the runbooks it works
+            # from, while a subagent's role card is material for a session the close dispatches --
+            # handing that to the conductor pours another session's brief into this one's context.
+            if guide['reader'] != 'main':
+                continue
             path = registry.resolve_guide_path(folder['folder'], guide['path'], language)
             if path is None:
                 continue
             rendered = f'  {Path(path).as_posix()}'
-            if guide['summary']:
+            if verbose and guide['summary']:
                 rendered += f' — {guide["summary"]}'
             guide_lines.append(rendered)
     if guide_lines:

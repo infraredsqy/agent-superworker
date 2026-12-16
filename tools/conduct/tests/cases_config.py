@@ -95,8 +95,9 @@ def _install_plugin(plugins: Path) -> None:
 
 
 def _install_describe_kit(plugins: Path) -> None:
-    """The describe word's sandbox kit: a plugin with its own switch and two declared guides (one
-    `{lang}` path, one plain file), and a child that hangs off it by `requires`.
+    """The describe word's sandbox kit: a plugin with its own switch and three declared guides
+    (one `{lang}` path, one plain file, one role card named for a subagent), and a child that
+    hangs off it by `requires`.
 
     The kit answers every shape the word prints for a declared knob -- its own switch hiding
     everything but itself, a chain reason naming the parent, a `when_knob`-gated guide -- without
@@ -110,6 +111,7 @@ def _install_describe_kit(plugins: Path) -> None:
         (folder / 'docs' / lang / 'kit.md').write_text(f'# kit ({lang})\n', encoding='utf-8')
     (folder / 'docs').mkdir(exist_ok=True)
     (folder / 'docs' / 'plain.md').write_text('# plain\n', encoding='utf-8')
+    (folder / 'docs' / 'card.md').write_text('# card\n', encoding='utf-8')
     (folder / 'plugin.json').write_text(json.dumps({
         'name': 'describable',
         'summary': 'the describe word\'s sandbox kit',
@@ -122,6 +124,8 @@ def _install_describe_kit(plugins: Path) -> None:
             'kit-doc': {'path': 'docs/{lang}/kit.md', 'when_knob': 'describe_kit',
                         'summary': 'the kit reading'},
             'plain-doc': {'path': 'docs/plain.md', 'summary': 'one file, no placeholder'},
+            'sub-doc': {'path': 'docs/card.md', 'reader': 'subagent',
+                        'summary': 'a card for a session the close dispatches'},
         },
     }), encoding='utf-8')
     child = plugins / 'describable-child'
@@ -758,7 +762,9 @@ class TestDescribe(unittest.TestCase):
     def test_the_face_answers_kind_default_layers_value_and_source(self):
         """One knob per block -- its summary line, its kind with its vocabulary, its factory
         default, its layers, and the value in force with the layer it came from -- blank-line
-        separated, and an unknown key refused at the same gate every settings verb shares."""
+        separated, and an unknown key refused at the same gate every settings verb shares. The
+        default answer carries the facts and leaves the meanings out; `--verbose` adds them back,
+        the knob summaries and the guides' one-line descriptions together."""
         self.write_project('{"describe_tier": "minimal"}')
         out = self.describe()
         self.assertIn('  word: full / minimal — default: full — layers: node, cycle, project, '
@@ -775,6 +781,14 @@ class TestDescribe(unittest.TestCase):
         self.assertNotEqual(0, refused.returncode)
         self.assertIn("invalid choice: 'nope'", refused.stderr)
 
+        # The meanings ride behind --verbose, on the knobs and on the guides alike.
+        self.assertNotIn(' — how many subagents', out, 'the default answer leaves the meanings out')
+        self.assertNotIn(' — the kit reading', out, 'the guides\' summaries sit behind --verbose too')
+        loud = self.describe('--verbose')
+        self.assertIn('max_agents — how many subagents one session may have in flight at once\n',
+                      loud)
+        self.assertIn('/describable/docs/zh/kit.md — the kit reading', loud)
+        self.assertIn('/describable/docs/plain.md — one file, no placeholder', loud)
     def test_a_switched_off_kit_hides_its_knobs_but_not_the_switch(self):
         """The default listing keeps a dormant knob out; the switch itself stays listed whatever it
         reads. Naming a dormant key answers it marked `(inactive: ...)`, with the switch's name as
@@ -801,27 +815,46 @@ class TestDescribe(unittest.TestCase):
         self.assertIn('on_review_limit (inactive: node_review_rounds = 0)',
                       self.describe('on_review_limit'))
         self.assertEqual(0, self.state('config', 'set', 'node_review_rounds', 'unlimited').returncode)
-        plain = self.describe('on_review_limit')
+        plain = self.describe('on_review_limit', '--verbose')
         self.assertIn('on_review_limit — what a node does', plain)
         self.assertNotIn('inactive', plain)
+        self.assertNotIn(' — what a node does', self.describe('on_review_limit'),
+                         'the default answer spells the name bare')
 
     def test_the_guides_block_names_the_in_force_paths(self):
-        """The tail names the resolved absolute paths of the guides in force with their summaries;
-        the machine's language record picks the `{lang}` copy, the fallbacks behind it; and nothing
-        in force leaves the block out entirely."""
+        """The tail names the resolved absolute paths of the guides in force; the machine's
+        language record picks the `{lang}` copy, the fallbacks behind it; and nothing in force
+        leaves the block out entirely."""
         out = self.describe()
         self.assertIn('guides:', out)
-        self.assertIn('/describable/docs/zh/kit.md — the kit reading', out,
+        self.assertIn('/describable/docs/zh/kit.md', out,
                       'no language recorded: the fallback order answers, zh first')
-        self.assertIn('/describable/docs/plain.md — one file, no placeholder', out)
+        self.assertIn('/describable/docs/plain.md', out)
         (self.home / '.superworker').mkdir(exist_ok=True)
         (self.home / '.superworker' / 'lang.txt').write_text('en', encoding='utf-8')
         wanted = self.describe()
-        self.assertIn('/describable/docs/en/kit.md — the kit reading', wanted,
+        self.assertIn('/describable/docs/en/kit.md', wanted,
                       'the install\'s own record is the wanted language')
         self.write_project('{"describe_kit": "off"}')
         self.assertNotIn('guides:', self.describe('--all'),
                          'the switch is off: no guide of this kit is in force, so no block')
+
+    def test_a_guide_named_for_a_subagent_stays_out_of_the_block(self):
+        """The `guides:` block is what the session reading it follows: a role card declared for a
+        subagent is material for a session the close dispatches, so it is not listed here -- and
+        neither face of the word lists it."""
+        out = self.describe()
+        self.assertNotIn('card.md', out)
+        self.assertNotIn('card.md', self.describe('--verbose'))
+        self.assertIn('guides:', out, 'the runbooks this session follows still carry the block')
+
+        # The declaration saying otherwise is the one road in: drop the reader cell and the card
+        # is a runbook like any other, listed in the block.
+        folder = self.plugins / 'describable'
+        decl = json.loads((folder / 'plugin.json').read_text(encoding='utf-8'))
+        del decl['guides']['sub-doc']['reader']
+        (folder / 'plugin.json').write_text(json.dumps(decl), encoding='utf-8')
+        self.assertIn('/describable/docs/card.md', self.describe())
 
     def test_the_wide_tail_carries_the_starter_preset_notice(self):
         """A wide read of a project whose config states no explicit `code` setting carries the

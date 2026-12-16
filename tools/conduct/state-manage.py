@@ -170,7 +170,7 @@ _ROUTES = {
     ('config', 'unset'): lambda a: cmd_config_unset(a.key, _target_layer(a), a.project,
                                                     a.cycle, a.node),
     ('config', 'describe'): lambda a: cmd_config_describe(a.key, a.project, a.cycle, a.node,
-                                                          a.global_, a.all),
+                                                          a.global_, a.all, a.verbose),
 
     ('session', 'show'): lambda a: cmd_session_show(a.node, a.project, a.json),
     ('session', 'list'): lambda a: cmd_session_list(a.project, a.json),
@@ -505,18 +505,22 @@ def main(argv=None) -> None:
     p_cfg_desc = cfg_sub.add_parser(
         'describe',
         help='One scope\'s knobs in force (type, default, layers, value and source), plus the '
-             'guides that hold',
+             'guides that hold; --verbose adds the meanings',
         description='One scope\'s knobs in force, and the guides that hold here. With no keys: '
                     'every knob active in the named scope -- its kind and legal values, default, '
-                    'accepted layers, the value in force with the layer it came from, and its '
-                    'one-line summary. Dormant knobs stay out of it (a plugin whose `requires` '
+                    'accepted layers, and the value in force with the layer it came from. A '
+                    'knob\'s one-line meaning is the half a caller asking for a value already '
+                    'has (the skill that sent the read carries it), so the default answer leaves '
+                    'it out and `--verbose` adds it back, with the summaries beside the guides. '
+                    'Dormant knobs stay out of it (a plugin whose `requires` '
                     'parent is off, so `code = off` silences the kit that hangs below it; '
                     '`on_review_limit` under `node_review_rounds = 0`), while the top switch '
                     'itself (`code`, `node_review_rounds`, `worktree_mode`) stays listed whatever '
                     'it reads. Naming keys answers exactly those; an unknown key is refused, and a '
                     'named key dormant here prints marked `(inactive: ...)`. `--all` lists every '
-                    'known knob. The `guides:` block at the end names the absolute paths of the '
-                    'guides in force with their summaries; none in force, no block.',
+                     'known knob. The `guides:` block at the end names the absolute paths of the '
+                     'guides in force for the session reading them (a role card declared for a '
+                     'subagent is not among them); none in force, no block.',
         formatter_class=argparse.RawDescriptionHelpFormatter)
     p_cfg_desc.add_argument('key', nargs='*', metavar='KEY', choices=knob_choices,
                             help='The knob(s) to describe; unknown names are refused')
@@ -533,6 +537,9 @@ def main(argv=None) -> None:
                                   'person\'s own default, before any project states anything')
     p_cfg_desc.add_argument('--all', action='store_true',
                             help='List every known knob, the dormant ones marked (inactive: ...)')
+    p_cfg_desc.add_argument('--verbose', action='store_true',
+                            help='Add each knob\'s one-line meaning, and the summaries beside '
+                                 'the guides')
 
     p_sess = sub.add_parser(
         'session',

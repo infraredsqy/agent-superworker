@@ -39,9 +39,9 @@ disable-model-invocation: true
 3. **首次冷启动初始化**：若当前工作区还没有 `.superworker/` 记录目录，先执行 `sw init` 初始化（若用户意图落在子目录且工作区位置有歧义，先向用户确认目录），再继续读图或建图。
 4. **读取用户指令清单**：`sw-route` 会话没有派发认领，位置面读到的是空——从管理面读当前生效的约束：运行 `sw instruction list --live`（若当前工作目录可能不在项目根，再显式加 `--project <项目根绝对路径>`），逐条遵守读到的条目，不要猜测。
 5. **建图或改图时**（纯查图跳过）：
-   - 运行 `sw config describe`（需要一并查看未激活旋钮时加 `--all`），一次读齐当前工作区所有生效旋钮的合法取值、当前值、来源层与 `guides:` 绝对路径；需要某项旋钮的详细语义时，按 `guides:` 返回的对应指南路径读取。
+   - 运行 `sw config describe --verbose`（需要一并查看未激活旋钮时加 `--all`），一次读齐当前工作区所有生效旋钮的合法取值、当前值、来源层、含义与 `guides:` 绝对路径——建图要判断这套配置配不配得上这份工作，含义属于答案的一半；只要个别值时，直接点名 `sw config get <键…>`。
    - **首次进入工作区建图时**，核对目录特征（例如是否包含代码仓库与构建配置，抑或属于文案、科研或通用办公目录）与 `sw config describe` 返回的当前配置是否明显错配；若明显错配，向用户提议调整，由用户拍板后执行 `sw config set` 写入。
-   - 若项目需要调整某个未在工作区层显式落盘的旋钮（例如在 demo/快速原型场景下需要切换验证档位），先参考 `sw config describe` 给出的可选取值与指南说明，只问一次并给出建议，由用户拍板后执行 `sw config set` 写入 `.superworker/config.json`。**禁止把配置写入项目根的 `AGENTS.md` / `CLAUDE.md`**。
+   - 若项目需要调整某个未在工作区层显式落盘的旋钮（例如在 demo/快速原型场景下需要切换验证档位），先参考 `sw config describe` 给出的可选取值与 `guides:` 指南路径，只问一次并给出建议，由用户拍板后执行 `sw config set` 写入 `.superworker/config.json`。**禁止把配置写入项目根的 `AGENTS.md` / `CLAUDE.md`**。
 6. 读图与 cycle 状态：先调用 `sw dag --help` 确认命令集，再用 `sw dag list` 看图骨架（默认只列未完成节点，`completed` 历史不在其中——确实要看历史时加 `--all` 或 `--status completed`；或针对具体功能用 `sw dag search` 合并正则如 `a|b|c` 检索；Windows 下正则含 `|` 时改调 `python -X utf8 <checkout>/tools/bin/sw.py dag search ...`），命中节点后用 `sw dag info` 查看详情与直接依赖，需要时按路径读 `spec.md`。同时执行 `sw cycle list` 和 `sw cycle current`，确认在跑的线（`cycle list` 印每条线的派生状态——在跑 / 等人 / 暂停 / 归档 / 空转；`cycle current` 不列空转与归档的线）；还没有任何线认领的工作会在 `sw dag list` 行里带 `"unassigned": true` 点名。
 7. 开规划前先浏览停泊在图外的想法（脑洞池那组命令的列表词，词面从 `sw --help` 现读），把本轮目标相关的先挑出来，别重复造节点。
 
@@ -106,7 +106,7 @@ disable-model-invocation: true
 管线命令统一经 shell 运行 `sw`（`sw --help`、`sw <词> --help` 查用法）。Windows 下 `sw.cmd` 会剥离参数里的双引号与 `|`，参数含这些字符时改用 `python -X utf8 <checkout>/tools/bin/sw.py`。命令参数以 `sw dag --help` 为准。
 
 **执行「现在就做」的任务：**
-先按 [`../shared/superworker/subagents.md`](../shared/superworker/subagents.md) 检查并发上限，再派 subagent 执行。**subagent 只改文件，不提交**，统一在第五步提交。常见类型包括：文档追平现状（当 `sw config describe` 的 `guides:` 块返回 Doc-sync 角色卡时适用，按它点名的路径走，只写已实现的 ground truth）、非行为性小改、一次性可行性探针、现状盘点/问题复现、仓库卫生清理、`sw config set` 写入、记录发现的债、选型对比并回填 spec。
+先按 [`../shared/superworker/subagents.md`](../shared/superworker/subagents.md) 检查并发上限，再派 subagent 执行。**subagent 只改文件，不提交**，统一在第五步提交。常见类型包括：文档追平现状（仅当 code 套件挂着且其文档追平档开着时适用，按 `guides:` 返回的 `code.md` 同目录下的 doc-sync 角色卡执行，只写已实现的 ground truth）、非行为性小改、一次性可行性探针、现状盘点/问题复现、仓库卫生清理、`sw config set` 写入、记录发现的债、选型对比并回填 spec。
 
 **新增节点（写文件前先读 [`docs/node-spec.md`](docs/node-spec.md)）：**
 1. **标题自描述**：脱离文档也能看懂，禁用「方向 X」「第 X 部分」等内部编号。

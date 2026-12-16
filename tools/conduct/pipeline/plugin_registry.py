@@ -137,8 +137,17 @@ METRIC_CELL_KEYS = ('line', 'method')
 
 #: The closed set of keys of a guide cell: where the document sits inside the plugin folder
 #: (`{lang}` is the one placeholder the words layer resolves by language), the knob whose value in
-#: force gates the guide, and the one-line description `sw config describe` prints beside the path.
-GUIDE_CELL_KEYS = (GUIDE_PATH, 'when_knob', 'summary')
+#: force gates the guide, who reads it, and the one-line description `sw config describe` prints
+#: beside the path under `--verbose`.
+GUIDE_CELL_KEYS = (GUIDE_PATH, 'when_knob', 'reader', 'summary')
+
+#: Who a declared guide is for. `main` is the session that runs the pipeline -- the document is a
+#: runbook it works from, so `sw config describe` hands its path out. `subagent` is material for a
+#: session the pipeline dispatches (a role card): that session is handed the path when it is
+#: dispatched, and the conductor's own context never carries it. Absent reads as `main` -- a
+#: document a plugin bothers to declare is for the run that declared it, unless it says otherwise.
+#: The order is the one the refusal lists them in.
+GUIDE_READERS = ('main', 'subagent')
 
 #: The closed sets of keys of a source cell and of a command cell, spelled from the constants that
 #: own the two names (a second copy of the same word would be a second place for it to drift).
@@ -688,6 +697,11 @@ def _declaration_problems(plugin: dict) -> list:
         if when is not None and not _one_word(when):
             out.append(f'plugin {name!r}: guide {key!r} takes when_knob as the name of one knob, '
                        f'whose value in force gates the guide')
+        reader = cell.get('reader')
+        if reader is not None and reader not in GUIDE_READERS:
+            out.append(f'plugin {name!r}: guide {key!r} takes reader as {GUIDE_READERS[0]} or '
+                       f'{GUIDE_READERS[1]} (who the document is for; absent reads as '
+                       f'{GUIDE_READERS[0]})')
         summary = cell.get('summary')
         if summary is not None and (not isinstance(summary, str) or not summary.strip()):
             out.append(f'plugin {name!r}: guide {key!r} takes summary as one line of description '
@@ -814,12 +828,14 @@ def resolve_guide_path(folder, path: str, wanted: str | None = None) -> str | No
 
 def guides_of(plugin: dict) -> list:
     """The declared guides of one plugin, in declaration order: `{plugin, key, path, when_knob,
-    summary}`.
+    reader, summary}`.
 
     The usable paths only (the same `_usable_files` read `files` goes through) -- a path that
     leaves the folder or states none is the declaration's problem to name, and no reader of this
     table sees it. `when_knob` keeps its word as written, because the gate that judges it lives
-    with the resolved settings chain.
+    with the resolved settings chain. `reader` reads as `main` when the cell states none (or a
+    word the declaration gate has already refused): a document a plugin bothers to declare is for
+    the run that declared it, unless it says `subagent`.
     """
     decl = _decl_of(plugin)
     if decl is None:
@@ -838,6 +854,7 @@ def guides_of(plugin: dict) -> list:
         summary = cell.get('summary')
         out.append({'plugin': plugin['name'], 'key': key, 'path': path,
                     'when_knob': when if isinstance(when, str) else '',
+                    'reader': 'subagent' if cell.get('reader') == 'subagent' else 'main',
                     'summary': summary if isinstance(summary, str) else ''})
     return out
 

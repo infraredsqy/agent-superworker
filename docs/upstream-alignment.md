@@ -239,13 +239,15 @@ JSON Schema 与逐份对应的合成样本、公共词表与一个零依赖校�
   三样 `code` / `test_tier` / `doc_sync`）走同一条链，细参除外
   ——`file-split` 的五样细参（排除清单、单次上限、两扇 regrow 门）刻意不进设置链，只从
   `.superworker/config.json` 直读，形状不对的值读作出厂默认
-- `config describe` 的词面（`sw config describe [键…] [--project|--cycle <id>|--node <id>|--global]
-  [--all]`，三枚窄层旗标互斥）：不点名键，答点名范围内**生效**的每个旋钮——种类与合法值、出厂
-  缺省、收哪几层、生效值与其来自的层，一行摘要；休眠的旋钮默认不出现（`requires` 的父链断了、
-  插件自己的开关读 off、`node_review_rounds = 0` 时 `on_review_limit` 落空），顶级开关本身
+- `config list` 印一张**带类型的 JSON 文档**：一键一行，`"key": {"value": <生效值>, "source": <层词>}`——层是层自己的词（`project` / `cycle` / `global` / `node` / `builtin`），值带类型（数是数、开关是词）；只有 `list` 报层，`config get` 只印值。`config describe` 的词面（`sw config describe [键…] [--project|--cycle <id>|--node <id>|--global]
+  [--all] [--verbose]`，三枚窄层旗标互斥）：不点名键，答点名范围内**生效**的每个旋钮——种类与合法值、出厂
+  缺省、收哪几层、生效值与其来自的层；每个旋钮的一行含义默认不带（来读值的调用方已经带着含义来），`--verbose`
+  才把含义连同指南的一句话简介一并加回；休眠的旋钮默认不出现（`requires` 的父链断了、插件自己的开关读 off、
+  `node_review_rounds = 0` 时 `on_review_limit` 落空），顶级开关本身
   （`code`、`node_review_rounds`、`worktree_mode`）无论读作什么都照列；点名键恰好答那几个，
   未知的键拒掉，点名的休眠键带 `(inactive: ...)` 标记作答；`--all` 把每个已知旋钮都列出来。
-  答案尾部的 `guides:` 块列出生效指南的绝对路径与一句话简介，全不生效就没有这一块；宽读的尾部
+  答案尾部的 `guides:` 块列出生效指南的绝对路径，只列 `reader` 读作 `main` 的指南（声明点名 `subagent`
+  的角色卡由收尾派发当面递交），全不生效就没有这一块；宽读的尾部
   带出发预设的提示（项目 config 没写显式 `code` 时）
 - 退出码分得出「这行字收不了」与「跑了但没过」：收不了的走 2（用法不对、记录读不出、`dag update`
   没点名任何改动），跑过但答案是失败走 1。核心词两边同判——同一个词在两份实现里报同一种结果，

@@ -23,6 +23,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from cases_base import NODE, NODE2, NODE3, Base, pipeline  # noqa: E402
+from harness import run_dag  # noqa: E402
 
 __all__ = ['TestSubgraphLifecycle', 'TestCompatReads']
 
@@ -182,6 +183,86 @@ class TestSubgraphLifecycle(Base):
                          'the line\'s own slot sits on top of the fall-through')
         self.assertEqual(1, pipeline.cycle_parallel(sb.root),
                          'a wide reading carries no line slot')
+
+    def test_cycle_rm_removes_an_unstarted_line_and_frees_its_id(self):
+        """`cycle rm` takes an unstarted line off the book in one write: the colored-but-unstarted
+        node reads `unassigned` again (ownership is the subgraph, and the subgraph is gone), the
+        line's signals directory is swept so a removed id may be reused clean, and a pointer that
+        named the removed line goes with it."""
+        sb = self.make()
+        sb.add_node(NODE, 'colored but unstarted', mode='auto')
+        sb.create_cycle('draft')
+        sb._tool('cycle', 'add', 'draft', NODE)
+        sb.write_signal('draft', NODE, 'pending', 'a leftover ticket')
+        state = sb.state()
+        state['current'] = 'draft'                # `cycle create` writes no pointer; forge the
+        sb.rewrite_state(state)                   # shape an older record could carry
+
+        proc = sb._tool('cycle', 'rm', 'draft')
+
+        self.assertEqual(0, proc.returncode, proc.stderr)
+        self.assertIn('REMOVED: cycle "draft"', proc.stdout)
+        self.assertEqual([], sb.state()['cycles'])
+        self.assertNotIn('current', sb.state(), 'the pointer named the removed line')
+        self.assertFalse((sb.root / '.superworker' / 'signals' / 'draft').exists(),
+                         'the line\'s signals directory is swept with the line')
+
+        # the node is unassigned again: another line's coloring is no conflict, and the id is free
+        sb.create_cycle('other')
+        sb._tool('cycle', 'add', 'other', NODE)
+        self.assertEqual([NODE], sb.cycle('other')['nodes'])
+        sb._tool('cycle', 'rm', 'other')
+        sb.create_cycle('draft')
+        self.assertEqual('draft', sb.cycle('draft')['id'], 'a removed id may be reused')
+
+    def test_cycle_rm_refuses_the_whole_batch_on_any_unremovable_line(self):
+        """The batch is all-or-nothing: any named line that is not on the record, holds nodes,
+        carries walked `path` history, or is archived refuses the batch with its own sentence --
+        and `nothing was changed.` is true, not a tone of voice."""
+        sb = self.make()
+        for uid in (NODE, NODE2, NODE3):
+            sb.add_node(uid, f'work {uid[:4]}', mode='auto')
+        sb.create_cycle('clean')
+        sb.start_cycle('held', nodes=[NODE])
+        sb.start_cycle('walked', nodes=[NODE2])
+        sb.write_signal('walked', NODE2, 'completed', 'done')
+        sb.settle(NODE2)                          # one step into `path`; the close marks the graph
+        sb.start_cycle('archived', nodes=[NODE3])
+        run_dag(sb.root, 'status', NODE3, 'completed')   # delivered without a walk: a milestone
+        state = sb.state()
+        for record in state['cycles']:
+            if record['id'] == 'archived':
+                record['holding'] = []            # the claim a close would have cleared, cleared
+        sb.rewrite_state(state)                   # by hand: clearing one writes a path step, so
+        # the shape the archive reading judges on (colored, fully delivered, hand empty, no walk)
+        # is one the tools never write, and this fixture forges exactly that shape
+        self.assertTrue(pipeline.cycle_archived(sb.cycle('archived'), sb.dag()['nodes']),
+                        'the fixture needs a line the archive reading stands on')
+
+        missing = sb._tool('cycle', 'rm', 'clean', 'missing', check=False)
+        self.assertNotEqual(0, missing.returncode, missing.stdout)
+        self.assertIn('cycle "missing" not found in state.json', missing.stderr)
+        self.assertEqual(['archived', 'clean', 'held', 'walked'],
+                         sorted(c['id'] for c in sb.state()['cycles']),
+                         'a refused batch removes nothing')
+
+        for bad, needle in (('held', 'is currently holding'),
+                            ('walked', 'has walked 1 step(s) (history cannot be removed)'),
+                            ('archived', 'is archived (a milestone cannot be removed)')):
+            with self.subTest(bad=bad):
+                refused = sb._tool('cycle', 'rm', 'clean', bad, check=False)
+                self.assertNotEqual(0, refused.returncode, refused.stdout)
+                self.assertIn(f'cycle "{bad}"', refused.stderr)
+                self.assertIn(needle, refused.stderr)
+                self.assertIn('nothing was changed.', refused.stderr)
+                self.assertEqual(['archived', 'clean', 'held', 'walked'],
+                                 sorted(c['id'] for c in sb.state()['cycles']),
+                                 'a refused batch removes nothing')
+
+        landed = sb._tool('cycle', 'rm', 'clean')
+        self.assertEqual(0, landed.returncode, landed.stderr)
+        self.assertEqual(['archived', 'held', 'walked'],
+                         sorted(c['id'] for c in sb.state()['cycles']))
 
 
 class TestCompatReads(Base):

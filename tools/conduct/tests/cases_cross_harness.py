@@ -54,11 +54,9 @@ PLATFORM_GROUP_WORDS = {'session': {'import'}}        # the one-shot migration w
 #: The shared list's own words this tree does not serve (yet) -- the mirror of the platform
 #: record above. `hosts` is A's host-discovery verb and `preflight` is A's host-layer door
 #: preflight: both live in A's host layer, which a plain-shell checkout has no host to serve
-#: and never will. `rm` is `cycle rm`, not ported yet -- when phase 2 lands that word, remove
-#: it from this record.
+#: and never will.
 SHARED_WORDS_NOT_SERVED_YET = {'hosts'}               # A's host-discovery verb
-SHARED_GROUP_WORDS_NOT_SERVED_YET = {'cycle': {'preflight',   # A's door preflight step
-                                               'rm'}}         # phase 2 ports it, then unrecord
+SHARED_GROUP_WORDS_NOT_SERVED_YET = {'cycle': {'preflight'}}   # A's door preflight step
 
 _CHECK = None
 

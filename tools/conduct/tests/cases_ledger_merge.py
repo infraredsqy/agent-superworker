@@ -475,6 +475,36 @@ class TestStateMerge(LedgerCase):
         self.assertEqual(proc.returncode, 0, proc.stderr)
         self.assertEqual('2026-10-08T00:00:00Z', self.merged(ours_path)['cycles'][0]['updated_at'])
 
+    def test_a_removed_cycle_stays_removed_when_the_other_side_left_it_alone(self):
+        """`cycle rm` on one machine must not be undone by a pull on the other: a line the base
+        had that one side removed while the other left untouched is deleted in the result."""
+        base = {'cycles': [dict(cycle([])['cycles'][0], id='draft'),
+                           dict(cycle([])['cycles'][0], id='keep')]}
+        kept = {'cycles': [dict(cycle([])['cycles'][0], id='keep')]}
+        for deleted_by, ours, theirs in (('ours', kept, base), ('theirs', base, kept)):
+            with self.subTest(deleted_by=deleted_by):
+                proc, ours_path = self.merge(base, ours, theirs)
+                self.assertEqual(proc.returncode, 0, proc.stderr)
+                self.assertEqual(['keep'], [c['id'] for c in self.merged(ours_path)['cycles']])
+
+    def test_a_cycle_both_sides_removed_is_gone(self):
+        base = {'cycles': [dict(cycle([])['cycles'][0], id='draft')]}
+        gone = {'cycles': []}
+
+        proc, ours_path = self.merge(base, gone, gone)
+
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        self.assertEqual([], self.merged(ours_path)['cycles'])
+
+    def test_a_removed_cycle_that_the_other_side_edited_is_a_conflict(self):
+        base = {'cycles': [dict(cycle([])['cycles'][0], id='draft')]}
+        removed = {'cycles': []}
+        edited = {'cycles': [dict(cycle([])['cycles'][0], id='draft', title='Edited Draft')]}
+
+        proc, ours_path = self.merge(base, removed, edited)
+
+        self.assertRefused(proc, ours_path, 'delete vs edit collided', ours_data=removed)
+
 
 # ═══════════════════════════════════════════════════════════════════════════════
 #  instructions.json

@@ -6,8 +6,9 @@ the file has). What this engine adds to the generic walk:
   * `path` is append-only: a prefix extends, two different tails are merged in the order walked, and
     the same node recorded twice with two different outcomes is a conflict (`_path` hands that rule to
     `_extend_or_union`)
-  * no cycle entry is ever deleted: neither tool has a command that removes one, so a missing entry is
-    "this side never had it" and the entry comes back (`propagate_delete` off)
+  * line deletions propagate: one side removing an unstarted line (`cycle rm`) while the other
+    leaves it alone drops it, and removing vs editing it is a delete-vs-edit conflict
+    (`propagate_delete` on)
 
 A cycle's record carries no status word, so there is no rule for one here: a `status` cell left by
 an older tool falls to the generic field rule, like any other plain field.
@@ -20,7 +21,8 @@ from .generic import (_as_dict, _extend_or_union, _merge_collection,
 def merge_state(base, ours, theirs, rep) -> dict:
     """The cycle book: the `cycles` list goes entry-wise, every other field by the plain rule."""
     return _merge_collection('state.json', 'cycles', base, ours, theirs, rep,
-                             resolve_entry=_merge_cycle, index_of=_index_cycles, as_list=True)
+                             resolve_entry=_merge_cycle, index_of=_index_cycles,
+                             propagate_delete=True, as_list=True)
 
 
 def _index_cycles(cycles) -> dict:

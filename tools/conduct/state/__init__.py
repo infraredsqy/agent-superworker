@@ -13,9 +13,9 @@ parser and nothing else; the machinery is here:
     knobs.py             the settings table: the four kinds, the one chain (node -> cycle -> project
                          -> global -> factory default), and what came from which layer
     cycles.py            the `cycle` group: one line of work -- create / start / add / pause /
-                         resume / rename / list / current / show / close / retry -- the line's own
-                         subgraph readings, the coloring gates, the default-line pointer, and the
-                         claim write (`claim_nodes`) the `hold` word lands
+                         resume / rename / list / current / show / close / retry / rm -- the
+                         line's own subgraph readings, the coloring gates, the default-line
+                         pointer, and the claim write (`claim_nodes`) the `hold` word lands
     instruct.py          the `instruction` group: the standing-instructions account, and what is
                          visible from where
     plancmd.py           the pipeline's front door: `plan` (read), `hold` (claim), `settle` (one
@@ -98,7 +98,7 @@ __all__ = [
     'drop_node_from_cycles', 'color_conflict', 'assigned_node_ids',
     'default_cycle_id', 'resolve_default_cycle', '_set_nodes', '_split_nodes',
     'cmd_cycle_create', 'cmd_cycle_start', 'cmd_cycle_add', 'cmd_cycle_pause', 'cmd_cycle_resume',
-    'cmd_cycle_rename',
+    'cmd_cycle_rename', 'cmd_cycle_remove',
     'cmd_cycle_list', 'cmd_cycle_current', 'cmd_cycle_show',
     'claim_nodes', 'cmd_cycle_hold', 'cmd_cycle_close', 'cmd_cycle_retry',
     'write_cycle_policy', '_parse_policy_value',

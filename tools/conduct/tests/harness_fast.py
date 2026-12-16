@@ -130,7 +130,7 @@ class FastStateManage:
     }
     #: Verb -> the positionals its parser declares `nargs='*'` or `nargs='+'`: such a positional
     #: swallows the contiguous run of non-flag tokens where it stands.
-    _VARIADIC = {'hold': ('node',), 'cycle-add': ('node',)}
+    _VARIADIC = {'hold': ('node',), 'cycle-add': ('node',), 'cycle-rm': ('id',)}
     #: `sw cycle <verb>`: the group's verbs, in the same shape as `_SPEC`. The entry's `route`
     #: is what answers them (keyed off `ns.cycle_command`), so this table and `_CYCLE_CALLS` are one
     #: list of the group's surface: the first is what the argv is parsed with, the second names the
@@ -150,6 +150,7 @@ class FastStateManage:
         'close': (('id', 'node'), {'--result': ('result', True, None)}),
         'retry': (('id', 'node'), {'--summary': ('summary', True, None),
                                    '--drop': ('drop', False, False)}),
+        'rm': (('id',), {}),
     }
     #: `sw cycle <verb>` -> the `cmd_*` the group's own dispatch calls for it. `add`'s node
     #: positional is variadic on the real parser (`nargs='+'`), so it lands in `_VARIADIC` too.
@@ -165,6 +166,7 @@ class FastStateManage:
         'show': lambda mod, ns: mod.cmd_cycle_show(ns.id, ns.node),
         'close': lambda mod, ns: mod.cmd_cycle_close(ns.id, ns.node, ns.result),
         'retry': lambda mod, ns: mod.cmd_cycle_retry(ns.id, ns.node, ns.summary, ns.drop),
+        'rm': lambda mod, ns: mod.cmd_cycle_remove(ns.id),
     }
     _INSTRUCTION_SPEC = {
         'add': ((), {'--text': ('text', True, None),

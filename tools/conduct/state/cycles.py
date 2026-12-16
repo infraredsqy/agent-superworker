@@ -1,7 +1,7 @@
 """The `cycle` group: one line of work, and every verb that acts on it.
 
 Owns the verbs of `sw cycle` -- create / start / add / pause / resume / rename / list / current /
-show / close / retry -- plus the readings a line's record answers for: its **subgraph**
+show / close / retry / rm -- plus the readings a line's record answers for: its **subgraph**
 (`cycle_nodes_of` and the derived readings around it) and the **default line** (`default_cycle_id` /
 `resolve_default_cycle`, the top-level `current` pointer).
 
@@ -31,6 +31,7 @@ reading of the graph, the claims and the walked path.
 """
 
 import json
+import shutil
 import sys
 from pathlib import Path
 
@@ -156,7 +157,13 @@ def drop_node_from_cycles(state: dict, node_id: str) -> list:
     gone is gone from the account too.
 
     Hands back the ids of the lines it changed. The document is not written here: the caller hands
-    the state to `_write_state` when the list is not empty."""
+    the state to `_write_state` when the list is not empty.
+
+    A line this tidy-up emptied of everything (`dag rm` took its last colored node, its last claim
+    and its last step) reads as a line with nothing on it -- and when that line is the one the
+    default-line pointer names, the pointer goes with it: a pointer at a line with nothing on it
+    reads as no pointer (`default_cycle_id`), so the record says so instead of keeping a stale
+    hand-edited-looking value behind."""
     changed = []
     for record in state.get('cycles', []):
         colored = cycle_nodes_of(record)
@@ -176,6 +183,8 @@ def drop_node_from_cycles(state: dict, node_id: str) -> list:
             _set_holding(record, kept_held)
         if path_changed:
             record['path'] = kept_path
+        if state.get('current') == record.get('id') and is_empty_cycle(record):
+            state.pop('current', None)
         record['updated_at'] = _now()
         changed.append(record.get('id') or '')
     return changed
@@ -226,21 +235,34 @@ def assigned_node_ids(cycles: list) -> set:
 
 # ── the default line: the explicit pointer ───────────────────────────────────
 
+def is_empty_cycle(record: dict) -> bool:
+    """Whether one line has no colored subgraph, no active claims, and no walked history: the
+    reading `cycle rm` judges a candidate on, and the one a default-line pointer at the line is
+    discounted by -- a pointer at a line with nothing on it has nothing to point at."""
+    return (not cycle_nodes_of(record)
+            and not _holding_ids(record)
+            and not (record.get('path') or []))
+
+
 def default_cycle_id(state: dict) -> str | None:
     """The default-line pointer of one state.json reading: the top-level `current` key, a line id.
-    Absent, empty, or naming a line that is not on the record all read as "no pointer" -- the
-    fallback derivation answers instead, so a hand-edited or half-merged pointer can never
-    blackhole the unnamed reading."""
+    Absent, empty, naming a line that is not on the record, or naming a line that is completely
+    empty (`is_empty_cycle`: no subgraph, no claims, no walked history) all read as "no pointer" --
+    the fallback derivation answers instead, so a hand-edited, half-merged, or emptied pointer can
+    never blackhole the unnamed reading."""
     pointer = state.get('current')
     if not isinstance(pointer, str) or not pointer:
         return None
-    return pointer if any(c.get('id') == pointer for c in state.get('cycles', [])) else None
+    record = next((c for c in state.get('cycles', []) if c.get('id') == pointer), None)
+    return pointer if record is not None and not is_empty_cycle(record) else None
 
 
 def resolve_default_cycle(state: dict) -> dict | None:
     """The one reading of "the line to act on when the caller names none": the explicit pointer
     first (`cycle start` wrote it), the single line holding nodes underneath it. A pointed line
-    answers even when it holds nothing -- the pointer is what makes the default explicit."""
+    answers even when it holds nothing -- the pointer is what makes the default explicit -- but a
+    pointer at a completely empty line has already been discounted by `default_cycle_id`, so the
+    fallback below is what answers for that shape."""
     pointer = default_cycle_id(state)
     if pointer is not None:
         return next(c for c in state.get('cycles', []) if c.get('id') == pointer)
@@ -693,6 +715,75 @@ def cmd_cycle_rename(cycle_id: str, title: str) -> None:
         cycle['updated_at'] = _now()
         _write_state(state)
     print(f'RENAMED: "{cycle_id}" → "{title}"')
+
+
+def _safe_segment(cycle_id: str) -> bool:
+    """Whether a line id is a single safe path segment for the sweep that removes its signals
+    directory: non-empty, never `.` or `..`, and no separator in it. The id comes off the command
+    line, so this gate is the one thing between a caller and a `rmtree` -- the sweep may drop a
+    directory it cannot name, never walk out of `signals/`."""
+    return (bool(cycle_id) and cycle_id not in ('.', '..')
+            and '/' not in cycle_id and '\\' not in cycle_id)
+
+
+def cmd_cycle_remove(cycle_ids) -> None:
+    """Take one or more unstarted lines off the book, the whole batch in one write.
+
+    All-or-nothing under the lock: every id is resolved and judged before a byte moves, and any
+    refusal drops the whole batch -- a line holding nodes, one that has walked steps (`path`
+    history), or one already archived (a milestone) refuses the batch it is named in, each with
+    its own sentence and `nothing was changed.` at the end.
+
+    What a landed removal does to the rest of the account: the colored-but-unstarted nodes simply
+    fall out of the line's subgraph, which is how they read `unassigned` again -- ownership IS the
+    subgraph, so no graph write is involved. `current` is cleared when it points at a removed
+    line. The sweep after the write removes `signals/<id>/`, so a removed id may be reused clean;
+    an id that is not a single safe path segment is left unswept rather than guessed at.
+    """
+    wanted = []
+    for cycle_id in cycle_ids or []:
+        if cycle_id and cycle_id not in wanted:
+            wanted.append(cycle_id)
+    if not wanted:
+        print('Error: cycle rm names at least one cycle id. Nothing was changed.',
+              file=sys.stderr)
+        sys.exit(2)
+    with _ledger_lock():
+        state = _read_state()
+        graph = _read_dag() or {}
+        targets = []
+        for cycle_id in wanted:
+            record = next((c for c in state['cycles'] if c.get('id') == cycle_id), None)
+            if record is None:
+                print(f'Error: cycle "{cycle_id}" not found in state.json', file=sys.stderr)
+                sys.exit(1)
+            held = _holding_ids(record)
+            if held:
+                print(f'Error: cycle "{cycle_id}" is currently holding '
+                      f'{", ".join(x[:8] for x in held)} -- close or drop its claims first; '
+                      f'nothing was changed.', file=sys.stderr)
+                sys.exit(1)
+            steps = record.get('path') or []
+            if steps:
+                print(f'Error: cycle "{cycle_id}" has walked {len(steps)} step(s) (history '
+                      f'cannot be removed); nothing was changed.', file=sys.stderr)
+                sys.exit(1)
+            if cycle_archived(record, graph):
+                print(f'Error: cycle "{cycle_id}" is archived (a milestone cannot be removed); '
+                      f'nothing was changed.', file=sys.stderr)
+                sys.exit(1)
+            targets.append(cycle_id)
+        dropped = set(targets)
+        state['cycles'] = [c for c in state['cycles'] if c.get('id') not in dropped]
+        if isinstance(state.get('current'), str) and state['current'] in dropped:
+            state.pop('current', None)
+        _write_state(state)
+        signals_root = ledger_dir_for(None) / 'signals'
+        for cycle_id in targets:
+            if _safe_segment(cycle_id):
+                shutil.rmtree(signals_root / cycle_id, ignore_errors=True)
+    for cycle_id in targets:
+        print(f'REMOVED: cycle "{cycle_id}"')
 
 
 # ── the policies: the knobs a line states itself ─────────────────────────────

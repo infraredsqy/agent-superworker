@@ -152,6 +152,7 @@ _ROUTES = {
     ('cycle', 'show'): lambda a: cmd_cycle_show(a.id, a.node),
     ('cycle', 'close'): lambda a: cmd_cycle_close(a.id, a.node, a.result),
     ('cycle', 'retry'): lambda a: cmd_cycle_retry(a.id, a.node, a.summary, a.drop),
+    ('cycle', 'rm'): lambda a: cmd_cycle_remove(a.id),
 
     ('instruction', 'add'): lambda a: cmd_instruction_add(a.text, a.scope, a.target, a.said_by,
                                                           a.note, a.cycle),
@@ -212,7 +213,7 @@ def main(argv=None) -> None:
     p_cyc = sub.add_parser(
         'cycle',
         help='One line of work: create / start / add / pause / resume / rename / list / current '
-             '/ show / close / retry',
+             '/ show / close / retry / rm',
         description='A cycle is one line of work over an explicitly colored subgraph: the nodes it '
                     'owns live in its `nodes` set, it schedules only inside that set by DAG '
                     'dependency order, and it records each step it walks. This group owns the line '
@@ -296,6 +297,17 @@ def main(argv=None) -> None:
                        help='Leave no ticket at all. A `pending` ticket is a red light: `plan` '
                             'waits on it forever, so dropping it is what lets the retry be '
                             'dispatched')
+
+    p_crm = cyc_sub.add_parser(
+        'rm',
+        help='Remove unstarted cycle(s) from state.json (all-or-nothing batch)',
+        description='Remove one or more unstarted cycles from `state.json` (all-or-nothing '
+                    'batch). Refuses any cycle holding nodes, carrying walked `path` history, '
+                    'or already `archived`. Colored-but-unstarted nodes return to `unassigned`, '
+                    '`current` is cleared if pointed at a removed cycle, and removed ids may be '
+                    'reused.',
+        formatter_class=argparse.RawDescriptionHelpFormatter)
+    p_crm.add_argument('id', nargs='+', metavar='ID', help='Cycle id(s) to remove')
 
     # `--scope`'s candidate set comes from the same source as its judgement: `SCOPES` lives on the
     # pipeline's side, and taking it means loading that module by path once. That load tax cannot be

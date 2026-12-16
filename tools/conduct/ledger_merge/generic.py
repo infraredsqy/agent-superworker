@@ -209,10 +209,11 @@ def _merge_entries(base, ours, theirs, rep, resolve_entry, index_of,
 
     A key only one side has is taken from that side WHOLE -- there is nothing to field-merge against.
 
-    `propagate_delete` decides what that missing side MEANS. With it off (cycles, instructions) a
-    missing entry is "this side never had it": the entry comes back, because neither tool has a
-    command that deletes one, so a resurrection costs nothing. With it on (the graph: `dag-manage rm`
-    is a real command a human uses) the base decides:
+    `propagate_delete` decides what that missing side MEANS. With it off (a collection no command
+    deletes from) a missing entry is "this side never had it": the entry comes back, because the
+    generic driver cannot know whether the record's owner has a delete command, so a resurrection
+    costs nothing. With it on (the graph, the lines, the instructions: `dag rm`, `cycle rm`,
+    `instruction rm` are commands a person really uses) the base decides:
 
         base has it, one side deleted it, the other side left it alone -> delete it (result drops it)
         base has it, one side deleted it, the OTHER SIDE CHANGED it  -> conflict (delete vs edit)

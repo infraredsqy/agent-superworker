@@ -424,6 +424,45 @@ class TestCycleSelection(Base):
         self.assertIn('sw advance --cycle cyc', asked['hint'])
         self.assertIsNone(sb.current_node(), 'the bare call picked nothing')
 
+    def test_a_pointer_at_a_completely_empty_line_reads_as_no_pointer(self):
+        """A pointer is only as good as the line it names: a line with no colored subgraph, no
+        claims and no walked history has nothing to point at, so a `current` naming one reads as
+        no pointer and the fallback derivation answers. A hand-edited, half-merged, or emptied
+        pointer can never blackhole the unnamed reading."""
+        sb = self.make()
+        sb.add_node(NODE, 'UI design', mode='auto')
+        sb.start_cycle('active', nodes=[NODE])
+        sb.create_cycle('empty-shell')
+        state = sb.state()
+        state['current'] = 'empty-shell'          # forge the pointer a merge left behind
+        sb.rewrite_state(state)
+
+        bare = sb.plan()
+
+        self.assertEqual('dispatch', bare['action'],
+                         'the empty shell is discounted: the line carrying work answers')
+        self.assertEqual(NODE, bare['node_id'], 'the fallback landed on the line holding work')
+
+    def test_taking_a_pointed_line_empty_clears_the_pointer(self):
+        """`dag rm` taking the last node out of the line the pointer names empties that line
+        completely -- and the pointer goes with it: the record does not keep a value that reads
+        as no pointer. The bare call afterwards is the pointerless ask, naming the line."""
+        sb = self.make(cli=True)
+        sb.add_node(NODE, 'the only node', mode='auto')
+        sb.start_cycle()
+        self.assertEqual('cyc', sb.state().get('current'))
+
+        proc = run_dag(sb.root, 'rm', NODE, check=False)
+        self.assertEqual(0, proc.returncode, proc.stderr or proc.stdout)
+
+        self.assertEqual([], sb.cycle().get('nodes') or [],
+                         'the tidy-up emptied the line, subgraph included')
+        self.assertIsNone(sb.state().get('current'),
+                          'the pointer at the emptied line is gone from the record')
+        bare = sb.plan()
+        self.assertEqual('ask_user', bare['action'],
+                         'no line holds a node and no pointer stands')
+
 
 class TestNodeWeight(Base):
     """`dag-manage --weight`'s half, and where it lands on the invocation line."""

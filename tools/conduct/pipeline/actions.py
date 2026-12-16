@@ -452,6 +452,8 @@ def render_advance(receipt: dict, as_json: bool = False) -> str:
         lines.append('skipped (already started): ' + ', '.join(receipt['skipped']))
     if receipt.get('unprompted'):
         lines.append('no prompt landed yet: ' + ', '.join(receipt['unprompted']))
+    for failure in receipt.get('failures') or []:
+        lines.append(f'FAILED: {failure["node_id"][:8]} {failure["error"]}')
     plan = receipt.get('plan') or {}
     if plan:
         lines.append('')

@@ -245,6 +245,16 @@ def _claim_spawn(project: Path, cycle_id: str, node_id: str) -> tuple[bool, Path
     return False, claim
 
 
+class SpawnClaimed(RuntimeError):
+    """A dispatch that ran into a spawn already in flight: the double-dispatch gate's own refusal.
+
+    Its own class so `dispatch_cells`' per-cell isolation can let it through: the claim is a
+    judgement about THIS call (a second dispatch would boot a second session onto a node whose
+    first is still flying), not one cell's answer, so it refuses the call the way it always did
+    -- loudly, on stderr, at the caller's own tier.
+    """
+
+
 def spawn_session(project: Path, cycle_id: str, prompt_file: str | None = None,
                   dry_run: bool = False, spawner: Path | None = None) -> str:
     """Open the next session for a node. `prompt_file` is what it will be told to do.
@@ -278,7 +288,7 @@ def spawn_session(project: Path, cycle_id: str, prompt_file: str | None = None,
         if prompt_path.parent == node_dir:
             got, claim = _claim_spawn(project, cycle_id, node_id)
             if not got:
-                raise RuntimeError(
+                raise SpawnClaimed(
                     f'this node already has a spawn claim ({claim}); the pid that wrote it may '
                     f'still be dispatching, and a live pid refuses every retry however old the '
                     f'claim looks (only a dead pid falls back to the '
@@ -586,6 +596,13 @@ def dispatch_cells(project, cycle_id: str, spawner=None, dry_run: bool | None = 
     (`unprompted`) rather than guessed at -- landing material is the dispatch's own step, and
     `advance` has already run it.
 
+    One cell's refusal is that cell's answer, not the wave's: each hand-over is isolated, and a
+    cell whose spawner turns it away is collected into `failures` (`{'node_id', 'error'}` rows,
+    present only when there is something to report) while its ready siblings still open. One
+    host's refusal does not abort the cells standing ready beside it. The one exception is the
+    spawn claim (`SpawnClaimed`): a call that runs into a dispatch already in flight is refused
+    whole -- that is the double-dispatch gate, a judgement about THIS call, not one cell's answer.
+
     `dry_run` left as `None` reads `DSH_CONDUCT_SPAWN_DRY_RUN` (the machine-wide drill): the call is
     made and answered, no session opens, and the `started` stamp does not land either.
     """
@@ -609,11 +626,21 @@ def dispatch_cells(project, cycle_id: str, spawner=None, dry_run: bool | None = 
         return receipt
     # One answer for the whole dispatch: CLI naming > line policy > env var > the host's own guess.
     chosen = resolve_spawner(project, cycle_id, spawner)
+    failures = []
     for node_id, prompt in ready:
-        receipt['spawned'].append(spawn_session(project, cycle_id, str(prompt),
-                                                dry_run=dry_run, spawner=chosen))
+        try:
+            line = spawn_session(project, cycle_id, str(prompt),
+                                 dry_run=dry_run, spawner=chosen)
+        except SpawnClaimed:
+            raise
+        except Exception as exc:     # noqa: BLE001 -- one refusal is that cell's answer, not the wave's
+            failures.append({'node_id': node_id, 'error': str(exc)})
+            continue
+        receipt['spawned'].append(line)
         if not dry_run:
             clean_launch_dir(project, cycle_id, node_id)
+    if failures:
+        receipt['failures'] = failures
     return receipt
 
 
@@ -631,7 +658,9 @@ def advance(project, cycle_id: str | None = None, spawner=None,
     Nothing else. It **settles nothing** -- a node whose work ended is recorded by `settle` -- and
     it writes no status, on a node or on the line: a stop is a reading (`line_stop_gate`, or no
     ready node), so there is nothing to write down -- the next `advance` answers the same stop
-    until a human clears what stands behind it.
+    until a human clears what stands behind it. The session half is `dispatch_cells`' wave: one
+    cell the opener refuses is that cell's answer (`failures` on the receipt), and its ready
+    siblings still open.
     """
     project = Path(project).resolve()
     receipt = {'cycle': cycle_id, 'pinned': [], 'plan': None, 'acted': None,

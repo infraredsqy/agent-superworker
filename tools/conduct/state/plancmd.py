@@ -213,6 +213,11 @@ def cmd_advance(args) -> None:
     It settles nothing (that is `settle`), and it writes no status on a node or on the line: a stop
     is a reading (`line_stop_gate`), and the plan's answer names the gate and the one move that
     clears it. With no opener behind it, the session half answers `spawn_error` and claims nothing.
+
+    The session half's own shape: one cell the opener refuses is that cell's answer, printed as
+    its own `FAILED:` line (`failures` on the receipt), and its ready siblings still open. When
+    nothing at all opened and there are failures, the word ran and failed -- the exit is 1, the
+    "ran but failed" tier, not the 2 a call that cannot be taken answers.
     """
     pipeline = _load_pipeline()
     project = _project(args.project)
@@ -224,6 +229,8 @@ def cmd_advance(args) -> None:
         print(f'Error: {e}', file=sys.stderr)
         sys.exit(2)
     print(pipeline.render_advance(receipt, args.json))
+    if receipt.get('failures') and not receipt['spawned']:
+        sys.exit(1)
 
 
 # ── dispatch ─────────────────────────────────────────────────────────────────
@@ -321,12 +328,19 @@ def cmd_dispatch(args) -> None:
         # this same command, and the SPAWN.claim of every started node refuses a re-spawn.
         print(f'Error: {e}', file=sys.stderr)
         sys.exit(3)
+    for failure in receipt.get('failures') or []:
+        print(f'FAILED: {failure["node_id"][:8]} {failure["error"]}')
     if not receipt['spawned']:
         if receipt['unprompted']:
             print(f'Error: no prompt file for {", ".join(x[:8] for x in receipt["unprompted"])}. '
                   f'That file is landed by the step that prepares the cell: '
                   f'`sw advance --cycle {cycle_id} --json`.', file=sys.stderr)
         else:
+            if receipt.get('failures'):
+                print('Error: the opener refused every cell it was handed (its words are on '
+                      'stdout); nothing was started. What it refused stays exactly as it is: the '
+                      'retry is this same command.', file=sys.stderr)
+                sys.exit(3)
             named = ', '.join(x[:8] for x in receipt['skipped']) or '(none)'
             print(f'Error: every node this cycle holds already had its session started ({named}), '
                   f'so there is nothing to dispatch: doing it again would boot a second session '
@@ -336,11 +350,13 @@ def cmd_dispatch(args) -> None:
                   f'`sw advance --cycle {cycle_id} --json`.', file=sys.stderr)
         sys.exit(2)
     if as_json:
-        print(json.dumps({'action': 'dispatch', 'cycle': cycle_id,
-                          'nodes': [n for n in holding if n not in receipt['skipped']],
-                          'spawned': receipt['spawned'],
-                          'skipped': receipt['skipped']},
-                         ensure_ascii=False, indent=2))
+        payload = {'action': 'dispatch', 'cycle': cycle_id,
+                   'nodes': [n for n in holding if n not in receipt['skipped']],
+                   'spawned': receipt['spawned'],
+                   'skipped': receipt['skipped']}
+        if receipt.get('failures'):
+            payload['failures'] = receipt['failures']
+        print(json.dumps(payload, ensure_ascii=False, indent=2))
     else:
         print('\n'.join(receipt['spawned']))
 

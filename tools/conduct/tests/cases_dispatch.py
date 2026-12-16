@@ -28,10 +28,10 @@ from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
-from cases_base import NODE, Base  # noqa: E402
+from cases_base import NODE, NODE2, Base  # noqa: E402
 from harness import run_state_manage  # noqa: E402
 
-__all__ = ['TestDispatchVerb']
+__all__ = ['TestDispatchVerb', 'TestAdvanceFailureIsolation']
 
 
 def same_path(left: str, right: str) -> bool:
@@ -229,6 +229,98 @@ class TestDispatchVerb(Base):
         self.assertEqual(0, proc.returncode, proc.stderr)
         self.assertIn('dsh-spawn.ps1', receipt['spawned'][0],
                       'the machine setting said zcode; only the line policy can answer dsh')
+
+
+FAILING_SPAWNER = "[Console]::Error.WriteLine('the opener refused'); exit 1\n"
+
+
+class TestAdvanceFailureIsolation(Base):
+    """`advance`'s session wave, one cell at a time: a cell the opener refuses is that cell's
+    answer, and its ready siblings still open.
+
+    Every case here drives a stand-in spawner that refuses (or refuses once), on the rail that has
+    taken the drill switch back out -- no real session and no host spawner is ever reached.
+    """
+
+    def _two_cells(self):
+        """A line at width 2 with both cells claimed and their prompts landed (the drill)."""
+        sb = self.make()
+        sb.add_node(NODE, 'first cell', mode='auto')
+        sb.add_node(NODE2, 'second cell', mode='auto')
+        sb.start_cycle(parallel=2)
+        receipt = sb.advance()
+        self.assertEqual('dispatch', receipt['plan']['action'])
+        self.assertNotIn('failures', receipt,
+                         'the absence of failures is the shape a clean wave leaves')
+        return sb
+
+    def test_one_refusal_does_not_abort_its_ready_sibling(self):
+        """One host's refusal is that cell's row in `failures` -- the sibling opens, the wave does
+        not die, and the receipt carries both."""
+        sb = self._two_cells()
+        counter = sb.root / 'spawn-counter.txt'
+        spawner = sb.fake_spawner(name='half.ps1', body=(
+            "$n = 0\n"
+            f"if (Test-Path '{counter.as_posix()}') "
+            f"{{ $n = [int](Get-Content '{counter.as_posix()}') }}\n"
+            "$n++\n"
+            f"Set-Content -Path '{counter.as_posix()}' -Value $n\n"
+            "if ($n -eq 1) { [Console]::Error.WriteLine('the opener refused the first cell'); "
+            "exit 1 }\n"
+            "Write-Output 'spawned: session session-stub (node session)'\n"))
+
+        receipt = sb.advance(spawner=spawner, dry_run=False)
+
+        self.assertEqual(1, len(receipt['spawned']),
+                         'the refused first cell did not keep its sibling from opening')
+        launch = sb.root / '.superworker' / 'meta' / 'launch' / 'cyc'
+        self.assertFalse((launch / NODE2 / 'prompt.txt').exists(),
+                         'the sibling opened: a successful spawn takes the prompt away')
+        self.assertTrue((launch / NODE2 / 'started').is_file(),
+                        'the sibling opened: its `started` stamp is the landing point')
+        self.assertTrue((launch / NODE / 'prompt.txt').is_file(),
+                        'the refused cell keeps its prompt: that is what a human retries')
+        self.assertEqual(1, len(receipt['failures']))
+        self.assertEqual(NODE, receipt['failures'][0]['node_id'])
+        self.assertIn('the opener refused the first cell', receipt['failures'][0]['error'])
+
+    def test_all_failed_answers_the_ran_but_failed_tier_with_failed_lines(self):
+        """Every cell refused and none opened: the word ran and failed, so the exit is the
+        "ran but failed" tier (1), and each refused cell carries its own `FAILED:` line on the
+        text face -- beside the skipped lines, before the plan."""
+        sb = self._two_cells()
+        failing = sb.fake_spawner(name='failing.ps1', body=FAILING_SPAWNER)
+
+        proc = sb._spawn_proc(['advance', '--cycle', 'cyc'], spawner=failing,
+                              dry_run=False, check=False)
+
+        self.assertEqual(1, proc.returncode, proc.stdout)
+        self.assertEqual(2, proc.stdout.count('FAILED: '), 'one line per refused cell')
+        self.assertIn(f'FAILED: {NODE[:8]}', proc.stdout)
+        self.assertIn('the opener refused', proc.stdout)
+
+    def test_the_json_receipt_carries_the_failures_array(self):
+        """The JSON receipt names the refused cells in `failures`, and the same tier answers."""
+        sb = self._two_cells()
+        failing = sb.fake_spawner(name='failing-json.ps1', body=FAILING_SPAWNER)
+
+        receipt, proc = sb.advance_cli(spawner=failing, dry_run=False, check=False)
+
+        self.assertEqual(1, proc.returncode, proc.stdout)
+        self.assertEqual([], receipt['spawned'])
+        self.assertEqual([NODE, NODE2], [f['node_id'] for f in receipt['failures']])
+
+    def test_dispatch_reports_the_cells_its_spawner_refused(self):
+        """`dispatch` rides the same wave: the refused cells print their `FAILED:` lines, and a
+        dispatch that started nothing answers with the session tier (3) it always did."""
+        sb = self._two_cells()
+        failing = sb.fake_spawner(name='failing-dispatch.ps1', body=FAILING_SPAWNER)
+
+        proc = sb._spawn_proc(['dispatch', 'cyc'], spawner=failing, dry_run=False, check=False)
+
+        self.assertEqual(3, proc.returncode, proc.stdout)
+        self.assertIn(f'FAILED: {NODE[:8]}', proc.stdout)
+        self.assertIn('refused every cell', proc.stderr)
 
 
 if __name__ == '__main__':

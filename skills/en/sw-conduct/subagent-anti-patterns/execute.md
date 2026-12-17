@@ -2,11 +2,11 @@
 
 Review this checklist before executing a spec. The authoritative rules live in [`../subagent-prompts/execute.md`](../subagent-prompts/execute.md); this file records symptoms and correction signals only.
 
-## `conduct-execute-modifies-spec` — Modifying `spec.md` during execution
+## `conduct-execute-modifies-spec` — Modifying `intention.md` or `spec.md` during execution
 
-**Symptom**: Judging a spec item unreasonable and altering it on your own, or guessing the answer to a "to be confirmed" item.
+**Symptom**: Editing `intention.md` on your own, or rewriting `spec.md` criteria because an item seems unreasonable (reasonable adjustments belong in the report's "Deviations from spec"; snapshot refreshes belong to the conductor).
 
-**Correction signal**: The report introduces goals absent from the spec, and `spec.md` was modified after work began.
+**Correction signal**: Unexplained deviations appear in the report, or `intention.md` / `spec.md` was modified after work began.
 
 ## `conduct-execute-adds-out-of-scope-work` — Taking another node's work or violating explicit exclusions
 

@@ -2,11 +2,11 @@
 
 执行 spec 前先对照检查。完整判据见 [`../subagent-prompts/execute.md`](../subagent-prompts/execute.md)，本文件仅列出症状与纠正信号。
 
-## `conduct-execute-modifies-spec` · 执行侧修改 `spec.md`
+## `conduct-execute-modifies-spec` · 执行侧修改 `intention.md` 或 `spec.md`
 
-**症状**：认为 spec 中某条不合理便按自身理解修改，或把某个「待确认」项凭猜测敲定。
+**症状**：擅自修改 `intention.md`，或认为 `spec.md` 中某条不合理便自行改写判据（合理微调应通过报告「与 spec 的偏差」说明，快照刷新归指挥者）。
 
-**纠正信号**：报告中出现 spec 之外的目标，且 `spec.md` 的修改时间晚于开工时刻。
+**纠正信号**：报告中出现未说明的偏差，或 `intention.md` / `spec.md` 的修改时间晚于开工时刻。
 
 ## `conduct-execute-adds-out-of-scope-work` · 抢做他节点职责或违背明确排除项
 

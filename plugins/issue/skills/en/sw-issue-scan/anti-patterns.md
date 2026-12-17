@@ -43,3 +43,9 @@ Check before starting. The full rules live in [`./SKILL.md`](./SKILL.md), [`./sc
 **Symptom**: Marking every uncertain finding as "needs user decision", flooding the pool with twenty `external` entries.
 
 **Correction signal**: `description` or `suggestion` says "needs decision" without naming what context is missing or what trade-off exists.
+
+## `issue-scan-writes-line-numbers` — Recording volatile line numbers in pool entries
+
+**Symptom**: Writing "duplicated logic at `foo.ts:128`" in `description` or `suggestion`; once any batch edits the file, the line number goes stale and drags fixers and reviewers into coordinate-drift audits.
+
+**Correction signal**: Pool entry text contains concrete line numbers (`:128`, `line 45`) instead of file, symbol/function name, and semantic location.

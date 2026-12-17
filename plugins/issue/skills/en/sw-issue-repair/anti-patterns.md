@@ -39,3 +39,9 @@ Check before starting. The full rules live in [`./SKILL.md`](./SKILL.md) and `/s
 **Symptom**: The spec asks to bring one metric below threshold, but you also clean up unrelated domains in the pool.
 
 **Correction signal**: Resolved entries include domains or metrics outside the caller's specified scope.
+
+## `issue-repair-audits-ephemeral-drift` — Auditing line-number drift and prior Fix prose
+
+**Symptom**: Even though the code and checks already pass, Review audits whether line numbers in the Fix receipt shifted, builds `HEAD → current` line-mapping tables, checks file `mtime` timestamps, or triggers extra review rounds for `critical=0, minor>0`.
+
+**Correction signal**: Review reports note "Fix wrote line X, actual is Y", or `critical=0` still loops into `review2` / `review3`.

@@ -47,6 +47,7 @@ class TestForkWorktree(unittest.TestCase):
         self.record = self.repo / '.superworker' / 'meta' / f'FORK-{self.short}.json'
         self.wt = self.repo / '.superworker' / 'worktrees' / self.short
         git(self.repo, 'init', '-b', 'main')
+        git(self.repo, 'config', 'commit.gpgsign', 'false')
         # init's two marker files: without them, every command that writes refuses.
         sw = init_markers(self.repo)
         (sw / 'signals' / 'cyc').mkdir(parents=True)

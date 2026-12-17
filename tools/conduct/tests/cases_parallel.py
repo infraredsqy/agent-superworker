@@ -94,6 +94,7 @@ class TestWorktreeRedirect(unittest.TestCase):
         self.repo = Path(tmp.name) / 'main'
         self.repo.mkdir(parents=True)
         git(self.repo, 'init', '-b', 'main')
+        git(self.repo, 'config', 'commit.gpgsign', 'false')
         # init's two marker files. This repo is the "committed" flavour: `.superworker/` goes into the repo
         # with everything else, and `.superworker/.gitignore` keeps meta/ and worktrees/ out.
         sw = init_markers(self.repo)

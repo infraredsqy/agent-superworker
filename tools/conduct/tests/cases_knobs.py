@@ -39,7 +39,6 @@ import contextlib
 import io
 import json
 import os
-import shutil
 import sys
 import tempfile
 import unittest
@@ -48,7 +47,7 @@ from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
-from harness import CONDUCT_DIR, STATE_MANAGE, _child_env, init_markers, run_argv, \
+from harness import CONDUCT_DIR, STATE_MANAGE, _child_env, init_markers, rmtree_retry, run_argv, \
     shared_loader  # noqa: E402
 
 __all__ = ['TestKnobKinds', 'TestKnobTable', 'TestKnobChain', 'TestKnobTicketReadings',
@@ -522,7 +521,7 @@ class TestKnobTicketReadings(_Sandbox):
             'knobs': {'kit_on': {'kind': 'switch', 'default': 'off',
                                  'summary': 'whether the kit is carried'}},
         })
-        shutil.rmtree(self.plugins / 'auditor')   # the setUp's plain one; this case needs the gated one
+        rmtree_retry(self.plugins / 'auditor')   # the setUp's plain one; this case needs the gated one
         auditor = auditor_declaration()
         auditor['requires'] = ['kit']
         write_plugin(self.plugins, 'auditor', auditor)
@@ -536,7 +535,7 @@ class TestKnobTicketReadings(_Sandbox):
                                                       encoding='utf-8')
         self.assertEqual([], knobs().ticket_readings(str(self.root)),
                          'a broken parent declaration still let the child ask')
-        shutil.rmtree(self.plugins / 'kit')
+        rmtree_retry(self.plugins / 'kit')
 
         # a usable parent whose own switch reads off: silent. Turned on: the form asks again.
         write_plugin(self.plugins, 'kit', {
@@ -560,7 +559,7 @@ class TestKnobPluginsDir(_Sandbox):
         folder = write_plugin(self.plugins, 'auditor', auditor_declaration())
         self.assertIn('audit_limit', knobs().specs(), 'the scan is uncached: this same process sees it')
 
-        shutil.rmtree(folder)
+        rmtree_retry(folder)
         self.assertNotIn('audit_limit', knobs().specs(),
                          'and the next call sees it gone -- the folder is the whole identity')
 

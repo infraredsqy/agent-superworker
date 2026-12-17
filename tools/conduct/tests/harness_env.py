@@ -20,6 +20,7 @@ import os
 import shutil
 import subprocess
 import sys
+import time
 from pathlib import Path
 
 __all__ = [
@@ -27,7 +28,8 @@ __all__ = [
     'PIPELINE_PATH', 'HANDOFF_PY', 'HERE', 'SIGNAL_PY', 'SPAWN_DRY_RUN', 'STATE_MANAGE',
     'TERMINAL_ACTIONS', 'TOOLS_DIR',
     '_child_env', '_decode', '_fresh_module', '_run_command', 'chdir', 'plugins_dir', 'git',
-    'git_env', 'init_markers', 'load_pipeline', 'patched', 'requires_plugin', 'run_argv',
+    'git_env', 'init_markers', 'load_pipeline', 'patched', 'requires_plugin', 'rmtree_retry',
+    'run_argv',
     'shared_loader', 'shipped_sources', 'spawn_dry_run', 'write_skill', 'write_plugin',
 ]
 
@@ -238,6 +240,27 @@ def _decode(path: Path):
         return json.loads(path.read_bytes().decode('utf-8'))
     except UnicodeDecodeError:
         raise AssertionError(f'{path} is not valid UTF-8') from None
+
+
+def rmtree_retry(folder, *, attempts: int = 10, pause: float = 0.05):
+    """`shutil.rmtree` that retries briefly while something still holds a handle into `folder`.
+
+    On Windows a directory can refuse its first removal because a process or a scanner has not
+    quite let go of a file, and accepts it a moment later. The folders a case removes mid-case are
+    removals with an effect -- the assertions after them read the folder's absence -- so nothing
+    is swallowed: once the attempts run out, the last refusal raises. A folder that is already
+    gone is a removal that succeeded.
+    """
+    for attempt in range(attempts):
+        try:
+            shutil.rmtree(folder)
+            return
+        except FileNotFoundError:
+            return
+        except OSError:
+            if attempt == attempts - 1:
+                raise
+            time.sleep(pause)
 
 
 #: The switch that turns "start a session" into "print the argv it would have run". `_child_env()`

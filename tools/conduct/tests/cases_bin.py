@@ -60,7 +60,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from harness import (GIT, TOOLS_DIR, _child_env, _run_command, git, init_markers, requires_plugin,
-                     run_argv, write_skill)
+                     rmtree_retry, run_argv, write_skill)
 
 __all__ = ['TestSwCmdShim', 'TestSwShimInPowerShell', 'TestSwShimInWindowsPowerShell',
            'TestDoctorRoot', 'TestDoctorPlugins', 'TestDoctorRecords', 'TestDoctorFix',
@@ -413,6 +413,7 @@ class TestDoctorRoot(unittest.TestCase):
         self.main = base / 'main'
         self.main.mkdir()
         git(self.main, 'init', '-b', 'main')
+        git(self.main, 'config', 'commit.gpgsign', 'false')
 
         ledger = init_markers(self.main)
         (ledger / 'nodes' / self.UID).mkdir(parents=True)
@@ -736,6 +737,7 @@ class TestDoctorFix(unittest.TestCase):
         self.home = Path(tmp.name) / 'home'
         self.home.mkdir()
         git(self.project, 'init', '-b', 'main')
+        git(self.project, 'config', 'commit.gpgsign', 'false')
 
     def doctor_fix(self):
         env = _child_env()
@@ -1055,7 +1057,7 @@ if __name__ == '__main__':
         with_word = self.sw('--help').stdout
         self.assertIn(self.WORD, with_word, 'the fixture does not start with its word listed')
 
-        shutil.rmtree(folder)
+        rmtree_retry(folder)
 
         after = self.sw('--help')
         self.assertEqual(0, after.returncode, after.stderr)

@@ -56,6 +56,7 @@ class TestInit(unittest.TestCase):
         self.root = Path(tmp.name) / 'proj'
         self.root.mkdir(parents=True)
         git(self.root, 'init', '-b', 'main')
+        git(self.root, 'config', 'commit.gpgsign', 'false')
 
     def excluded(self) -> bool:
         return git(self.root, 'check-ignore', '-q', '.superworker', check=False).returncode == 0

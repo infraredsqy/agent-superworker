@@ -46,7 +46,6 @@ from __future__ import annotations
 import contextlib
 import io
 import json
-import shutil
 import sys
 import tempfile
 from contextlib import ExitStack
@@ -57,7 +56,8 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from cases_base import Base, NODE, NODE2, pipeline, normalise  # noqa: E402
 from cases_maintenance import POOL, TICKET  # noqa: E402
 from harness import (HANDOFF_PY, STATE_MANAGE, TOOLS_DIR, _run_proc, plugins_dir,  # noqa: E402
-                     patched, requires_plugin, shipped_sources, write_plugin, write_skill)
+                     patched, requires_plugin, rmtree_retry, shipped_sources, write_plugin,
+                     write_skill)
 
 #: The shipped `sw` entry: one real doctor run is the door this file checks the claimed source on.
 SW = TOOLS_DIR / 'bin' / 'sw.py'
@@ -761,7 +761,7 @@ class TestTheRegistry(PluginBase):
         registry = pipeline.registry()
         self.assertEqual(['probe-cmd'], [entry['name'] for entry in registry.commands()])
 
-        shutil.rmtree(folder)
+        rmtree_retry(folder)
 
         self.assertEqual([], registry.load_all())
         self.assertEqual([], registry.commands())

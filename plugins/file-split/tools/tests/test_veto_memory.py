@@ -99,6 +99,7 @@ class RepoCase(unittest.TestCase):
         self.git('init', '-q')
         self.git('config', 'user.email', 'case@example.com')
         self.git('config', 'user.name', 'case')
+        self.git('config', 'commit.gpgsign', 'false')
         (self.root / 'src').mkdir(parents=True, exist_ok=True)
         self.write(TARGET, 'base = 1\n')
         self.git('add', '-A')
@@ -294,6 +295,7 @@ class TestThePatrolFacts(RepoCase):
         self.git('init', '-q')
         self.git('config', 'user.email', 'case@example.com')
         self.git('config', 'user.name', 'case')
+        self.git('config', 'commit.gpgsign', 'false')
         self.git('add', '-A')
         self.git('commit', '-q', '-m', 'base')
 

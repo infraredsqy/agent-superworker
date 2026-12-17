@@ -27,7 +27,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
-from harness import TOOLS_DIR  # noqa: E402
+from harness import TOOLS_DIR, rmtree_retry  # noqa: E402
 
 __all__ = ['TestTheInstaller']
 
@@ -139,7 +139,7 @@ class TestTheInstaller(unittest.TestCase):
         """
         folder = self.plugin('demo', 'sw-demo-skill')
         self.assertEqual(0, self.install().returncode)
-        shutil.rmtree(folder)
+        rmtree_retry(folder)
 
         run = self.install()
 

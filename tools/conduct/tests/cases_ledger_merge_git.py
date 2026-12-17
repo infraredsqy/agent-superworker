@@ -50,6 +50,9 @@ class TestGitEndToEnd(unittest.TestCase):
         self.addCleanup(self._tmp.cleanup)
         self.repo = Path(self._tmp.name)
         git(self.repo, 'init', '-b', 'main')
+        # A bare merge makes a merge commit, which takes no `--no-gpg-sign`: the pin is what keeps
+        # a machine that signs commits from stalling the merges below.
+        git(self.repo, 'config', 'commit.gpgsign', 'false')
         git(self.repo, 'config', 'merge.superworker.driver',
             f'python "{MERGE_PY.as_posix()}" %O %A %B %P')
         (self.repo / '.gitattributes').write_text(GITATTRIBUTES, encoding='utf-8')

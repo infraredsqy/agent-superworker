@@ -109,7 +109,7 @@ class TestTheWordFace(PoolCase):
         self.assertEqual(0, code)
         self.assertNotIn('second thought', out)
         self.assertIn('(hidden 2 closed spark(s): 1 promoted, 1 dropped; '
-                      'pass --all or --status promoted / dropped to see them)', out)
+                      'pass --all or --status promoted / done / dropped to see them)', out)
         # `--all` answers the whole pool and names nothing kept back
         code, out, _err = self.spark('list', '--all')
         self.assertEqual(0, code)
@@ -149,8 +149,59 @@ class TestTheWordFace(PoolCase):
         self.assertEqual(0, self.spark('add', 'ok', '--help')[0])
 
 
+class TestTheDoneVerb(PoolCase):
+    """`done` records that an idea was finished outside the pipeline: the state moves to `done`
+    and the association is cleared. A promoted spark is not reopened by it and a dropped one is
+    not done; a second done, a `promote` of a done spark and a `drop` of one are all refused --
+    exit 1, the sentence naming the state."""
+
+    def test_done_marks_one_finished_outside_the_pipeline_and_the_closed_states_refuse(self):
+        # an open spark with a stale association left behind is marked done and cleaned
+        stale = self.add('an idea finished elsewhere')
+        path = self.root / '.superworker' / 'sparks.json'
+        data = json.loads(path.read_text(encoding='utf-8'))
+        data['sparks'][stale]['promoted_to'] = 'stale-node'
+        path.write_text(json.dumps(data, ensure_ascii=False), encoding='utf-8')
+        code, out, err = self.spark('done', stale)
+        self.assertEqual(0, code, err or out)
+        self.assertEqual(f'Spark done: {stale}', out.strip())
+        self.assertEqual('done', self.pool()[stale]['status'])
+        self.assertIsNone(self.pool()[stale]['promoted_to'])
+
+        # the closing verbs refuse a done spark, and a second done is refused as well
+        code, _out, err = self.spark('done', stale)
+        self.assertEqual(1, code)
+        self.assertIn('is already done', err)
+        code, _out, err = self.spark('promote', stale, '--node', 'n2')
+        self.assertEqual(1, code)
+        self.assertIn('is done: a done spark is not promoted', err)
+        code, _out, err = self.spark('drop', stale)
+        self.assertEqual(1, code)
+        self.assertIn('is done: a done spark is not dropped', err)
+
+        # a promoted spark is not reopened by `done`, a dropped one is not done
+        promoted = self.add('a taken idea')
+        self.assertEqual(0, self.spark('promote', promoted, '--node', 'n1')[0])
+        code, _out, err = self.spark('done', promoted)
+        self.assertEqual(1, code)
+        self.assertIn('is already promoted (to "n1")', err)
+        dropped = self.add('a set-aside idea')
+        self.assertEqual(0, self.spark('drop', dropped)[0])
+        code, _out, err = self.spark('done', dropped)
+        self.assertEqual(1, code)
+        self.assertIn('is dropped: a dropped spark is not done', err)
+        code, _out, err = self.spark('done', 'never-filed')
+        self.assertEqual(1, code)
+        self.assertIn('spark "never-filed" not found', err)
+
+        # the verb is on the usage page, asking for its id like drop does
+        code, page, _err = self.spark('done', '--help')
+        self.assertEqual(0, code)
+        self.assertIn('  done <id>', page)
+
+
 class TestTheDefaultListing(PoolCase):
-    """The default listing opens on the open sparks: a closed one (`promoted` / `dropped`) is
+    """The default listing opens on the open sparks: a closed one (`promoted` / `done` / `dropped`) is
     history, and a pool holding hundreds of closed ones would pour all of it into a caller that
     only asked what is live. The invariants to lock: the bare listing carries the open rows and one
     line naming what it kept back (never the closed rows themselves); an explicit `--status` or
@@ -168,8 +219,10 @@ class TestTheDefaultListing(PoolCase):
         live = self.park('a live idea')
         promoted = self.park('a taken idea')
         dropped = self.park('a set-aside idea')
+        finished = self.park('a finished idea')
         self.assertEqual(0, self.spark('promote', promoted, '--node', 'n1')[0])
         self.assertEqual(0, self.spark('drop', dropped)[0])
+        self.assertEqual(0, self.spark('done', finished)[0])
 
         code, out, err = self.spark('list')
         self.assertEqual(0, code, err or out)
@@ -177,21 +230,27 @@ class TestTheDefaultListing(PoolCase):
         self.assertIn(f'{live}  open  a live idea', out)
         self.assertNotIn('a taken idea', out)
         self.assertNotIn('a set-aside idea', out)
-        self.assertIn('(hidden 2 closed spark(s): 1 promoted, 1 dropped; '
-                      'pass --all or --status promoted / dropped to see them)', out)
+        self.assertNotIn('a finished idea', out)
+        self.assertIn('(hidden 3 closed spark(s): 1 promoted, 1 done, 1 dropped; '
+                      'pass --all or --status promoted / done / dropped to see them)', out)
 
     def test_a_spelled_status_or_all_has_named_its_view_with_no_kept_back_note(self):
         promoted = self.park('a taken idea')
         dropped = self.park('a set-aside idea')
+        finished = self.park('a finished idea')
         self.spark('promote', promoted, '--node', 'n1')
         self.spark('drop', dropped)
+        self.spark('done', finished)
 
         for argv, seen, absent in (
                 (('list', '--status', 'dropped'), ('  dropped  a set-aside idea',),
                  ('a taken idea', 'hidden')),
                 (('list', '--status', 'promoted'), ('  promoted  a taken idea  -> n1',),
                  ('a set-aside idea', 'hidden')),
-                (('list', '--all'), ('a taken idea', 'a set-aside idea'), ('hidden',))):
+                (('list', '--status', 'done'), ('  done  a finished idea',),
+                 ('a taken idea', 'a set-aside idea', 'hidden')),
+                (('list', '--all'), ('a taken idea', 'a set-aside idea', 'a finished idea'),
+                 ('hidden',))):
             with self.subTest(line=' '.join(argv)):
                 code, out, err = self.spark(*argv)
                 self.assertEqual(0, code, err or out)
@@ -223,7 +282,7 @@ class TestTheDefaultListing(PoolCase):
         # stdout arrives newline-translated, so the pool's own ending reads as `\n` here
         self.assertEqual('No open sparks.\n'
                          '(hidden 1 closed spark(s): 1 dropped; '
-                         'pass --all or --status promoted / dropped to see them)\n', out)
+                         'pass --all or --status promoted / done / dropped to see them)\n', out)
         # the same state through `--status` answers the row itself: the caller named the view
         code, out, _err = self.spark('list', '--status', 'dropped')
         self.assertIn(f'{only}  dropped  a set-aside idea', out)
@@ -244,7 +303,8 @@ class TestARecordThatDoesNotRead(PoolCase):
         path.write_bytes(corrupt)
 
         for argv in (('list',), ('add', 'a fresh idea'),
-                     ('promote', 'whatever', '--node', 'x'), ('drop', 'whatever')):
+                     ('promote', 'whatever', '--node', 'x'), ('drop', 'whatever'),
+                     ('done', 'whatever')):
             with self.subTest(line=' '.join(argv)):
                 code, out, err = self.spark(*argv)
                 self.assertEqual(2, code, f'exit was {code}: {out} {err}')

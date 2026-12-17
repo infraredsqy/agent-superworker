@@ -52,10 +52,10 @@ def sparks_path(root: Path) -> Path:
     return root / '.superworker' / 'sparks.json'
 
 
-#: What a spark stands at: not turned into graph work yet, turned into a node or a line, or set
-#: aside. The three words are the record's own; a hand-edited word outside them is read by the
-#: listing as `open` -- nobody has closed it.
-VALID_STATUSES = ('open', 'promoted', 'dropped')
+#: What a spark stands at: not turned into graph work yet, turned into a node or a line, finished
+#: outside the pipeline, or set aside. The four words are the record's own; a hand-edited word
+#: outside them is read by the listing as `open` -- nobody has closed it.
+VALID_STATUSES = ('open', 'promoted', 'done', 'dropped')
 
 
 def new_spark(title: str, note: str) -> dict:
@@ -72,8 +72,9 @@ def new_spark(title: str, note: str) -> dict:
 
 
 class SparkError(Exception):
-    """A state the record is already in (`not found`, `already promoted`, `already dropped`), or a
-    record that does not read: the line was well formed, the pool says no -- exit 1."""
+    """A state the record is already in (`not found`, `already promoted`, `already done`,
+    `already dropped`), or a record that does not read: the line was well formed, the pool says
+    no -- exit 1."""
 
 
 class RecordUnreadable(Exception):

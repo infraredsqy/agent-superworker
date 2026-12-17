@@ -302,21 +302,19 @@ def _node_or_refuse(graph: dict, node_id: str, verb: str) -> dict:
 
 
 def _refuse_delivered(node_id: str, cycle_id: str, verb: str) -> None:
-    """A delivered node refuses every door, each with its own sentence and its own tier: a start's
-    refusal is the launcher's call not being taken (2), the record verbs' is the account refusing
-    the write (1)."""
+    """A delivered node refuses every door with one sentence -- the same impossible request
+    presents the same face whichever verb met it. What stays the verb's own is the tier, a start's
+    refusal being the launcher's call not being taken (2) and the record verbs' the account
+    refusing the write (1), and the tail naming what the refusal left undone."""
+    middle = (f'node "{node_id[:8]}" is already delivered; coloring is for work, and a delivered '
+              f'node cannot enter cycle "{cycle_id}"\'s subgraph.')
     if verb == 'start':
-        print(f'Error: node "{node_id[:8]}" is already delivered; starting colors work, and a '
-              f'delivered node cannot enter cycle "{cycle_id}"\'s subgraph. '
-              f'Nothing was created.', file=sys.stderr)
+        print(f'Error: {middle} Nothing was created.', file=sys.stderr)
         sys.exit(2)
     if verb == 'cycle add':
-        print(f'Error: node "{node_id[:8]}" is already delivered; coloring is for work, and a '
-              f'delivered node cannot enter cycle "{cycle_id}"\'s subgraph. '
-              f'Nothing was changed.', file=sys.stderr)
+        print(f'Error: {middle} Nothing was changed.', file=sys.stderr)
     else:
-        print(f'Error: node "{node_id[:8]}" is already delivered; there is nothing here to hold. '
-              f'Nothing was claimed.', file=sys.stderr)
+        print(f'Error: {middle} Nothing was claimed.', file=sys.stderr)
     sys.exit(1)
 
 

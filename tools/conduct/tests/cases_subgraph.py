@@ -107,25 +107,37 @@ class TestSubgraphLifecycle(Base):
 
     def test_a_start_naming_a_delivered_node_creates_nothing(self):
         """A delivered node is history: every door refuses it, and a start that names one leaves the
-        account exactly as it was -- no line, no pointer."""
+        account exactly as it was -- no line, no pointer. The refusals are driven through the real
+        CLI: the sentence and the tier are the subject here (the in-process harness folds every
+        refusal to one code)."""
         sb = self.make()
         sb.add_node(NODE, 'already delivered', status='completed')
         sb.add_node(NODE2, 'live work', mode='auto')
 
-        proc = sb.start_cycle(nodes=[NODE, NODE2], check=False)
+        proc = sb._tool('cycle', 'start', 'cyc', '--title', 'a delivered start',
+                        '--nodes', f'{NODE},{NODE2}', check=False, cli=True)
 
-        self.assertNotEqual(proc.returncode, 0)
+        self.assertEqual(2, proc.returncode, 'a start that cannot be taken answers 2')
         self.assertIn('already delivered', proc.stderr)
+        self.assertIn('coloring is for work, and a delivered node cannot enter cycle', proc.stderr)
         self.assertEqual((sb.state() or {'cycles': []})['cycles'], [])
         self.assertIsNone((sb.state() or {}).get('current'),
                           'a refused start wrote no pointer')
 
         # the same judgement on the intake door, one line standing
         sb.start_cycle('cyc', nodes=[NODE2])
-        refused = sb._tool('cycle', 'add', 'cyc', NODE, check=False)
-        self.assertNotEqual(0, refused.returncode)
+        refused = sb._tool('cycle', 'add', 'cyc', NODE, check=False, cli=True)
+        self.assertEqual(1, refused.returncode, "a record verb's refusal is the account saying no")
         self.assertIn('already delivered', refused.stderr)
+        self.assertIn('coloring is for work, and a delivered node cannot enter cycle "cyc"',
+                      refused.stderr)
         self.assertEqual([NODE2], sb.cycle('cyc')['nodes'], 'the line is exactly as it was')
+
+        # and the claim door: one sentence for the three doors, the tier staying the verb's own
+        held = sb._tool('hold', NODE, '--cycle', 'cyc', check=False, cli=True)
+        self.assertEqual(1, held.returncode, "a record verb's refusal is the account saying no")
+        self.assertIn('coloring is for work, and a delivered node cannot enter cycle "cyc"',
+                      held.stderr)
 
     def test_pause_and_resume_are_idempotent_and_paused_claims_nothing(self):
         """The pause bit is explicit: a paused line claims and opens nothing new -- what it holds

@@ -126,19 +126,25 @@ class JudgementCase(unittest.TestCase):
 
     def scene(self, *, policies: dict | None = None, rounds: int = 0,
               closed: str | None = None, open_review: bool = False,
-              knobs: dict | None = None, cycle_id: str = 'c1') -> Ctx:
+              knobs: dict | None = None, cycle_id: str = 'c1',
+              moments: dict | None = None) -> Ctx:
         """The drained line: `rounds` completed review rounds walked, ordinary work just closed.
 
         Each round leaves its follow-up node behind (walked and delivered), which is the shape a
         real line carries below the ceiling: the review's defects became the line's own work.
+        `moments` states a round's `completed_at` by node id; a round left out never completed and
+        carries no such cell.
         """
         nodes = {self.WORK: {'status': 'completed', 'title': 'the work'}}
         subgraph = [self.WORK]
         for round_no in range(1, rounds + 1):
             rid = f'review-{round_no}'
             fix = f'fix-{round_no}'
-            nodes[rid] = {'status': 'completed', 'inserted_by': IDENTITY,
-                          'title': f'Review round {round_no}: cycle {cycle_id}'}
+            node = {'status': 'completed', 'inserted_by': IDENTITY,
+                    'title': f'Review round {round_no}: cycle {cycle_id}'}
+            if moments and rid in moments:
+                node['completed_at'] = moments[rid]
+            nodes[rid] = node
             nodes[fix] = {'status': 'completed', 'title': f'the follow-up {round_no}'}
             subgraph += [rid, fix]
         if open_review:
@@ -213,6 +219,27 @@ class TestTheJudgementChain(JudgementCase):
         # and the passed round: the node the settle just closed is one of this plugin's own
         passed = self.scene(rounds=1, closed='review-1', policies=self.SWITCH_ON)
         self.assertIsNone(self.offer(passed), 'a passed round asked for another one')
+
+    def test_the_previous_round_is_the_one_whose_completion_is_latest(self):
+        """`previous` is the already-inserted round with the latest `completed_at` -- a round that
+        never completed sorts lowest, the subgraph's own order breaking ties -- so the spec names
+        the round whose report carries the newest conclusions, not merely the one inserted last."""
+        self.grounds()
+        made = self.offer(self.scene(
+            rounds=3, policies=self.SWITCH_ON, knobs={'max_review_rounds': 'unlimited'},
+            moments={'review-1': '2026-03-01T00:00:00Z', 'review-2': '2026-02-01T00:00:00Z'}))
+        self.assertTrue(made, 'a drained line with grounds got no round')
+        text = made['spec_of']('uuid-1')
+        # the subgraph's first round completed last and wins; the last-inserted round carries no
+        # moment and sorts lowest
+        self.assertIn('node review-1', text)
+        self.assertNotIn('node review-2', text)
+        self.assertNotIn('node review-3', text)
+
+        # no round carries a moment: the subgraph's own order breaks the tie
+        plain = self.offer(self.scene(rounds=2, policies=self.SWITCH_ON,
+                                      knobs={'max_review_rounds': 'unlimited'}))
+        self.assertIn('node review-2', plain['spec_of']('uuid-2'))
 
     def test_the_ceiling_is_a_count_at_a_floor_of_one(self):
         """`max_review_rounds` is a count that reads 1 and up (its cell carries `floor: 1`) or the

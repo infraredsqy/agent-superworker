@@ -160,7 +160,16 @@ def offer(ctx):
 
     round_no = len(rounds) + 1
     at_cap = ceiling is not None and round_no >= ceiling
-    previous = rounds[-1] if rounds else None
+    # The previous round is the one whose completion moment is the latest (a round that never
+    # completed sorts lowest, the subgraph's own order breaking ties): the node the generated spec
+    # points at is the one whose report carries the newest conclusions, not merely the last one
+    # inserted.
+    previous, moment = None, ''
+    for node_id in rounds:
+        completed = _object_of((nodes or {}).get(node_id)).get('completed_at')
+        key = completed if isinstance(completed, str) else ''
+        if previous is None or key >= moment:
+            previous, moment = node_id, key
     hit = {'round': round_no, 'at_cap': at_cap, 'capped': ceiling is not None,
            'previous': previous, 'cycle_id': cycle_id}
     hit['title'] = title(hit, cycle)

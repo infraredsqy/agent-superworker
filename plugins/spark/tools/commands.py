@@ -8,8 +8,8 @@ RUNNERS, WRITING_VERBS) are this plugin's data; the surface is assembled from th
 A spark is **not graph work**: it carries no dependencies, buys no scheduling and never enters
 `ideas.json`. `add` parks one; `promote` records what it turned into (a node id or a cycle name --
 the target is the caller's word, stored verbatim; creating that node or line is the caller's
-separate move); `drop` sets it aside; `list` reads the pool, the open sparks by default. Nothing
-here writes the graph.
+separate move); `done` records that the idea was finished outside the pipeline; `drop` sets it
+aside; `list` reads the pool, the open sparks by default. Nothing here writes the graph.
 
 A command answers text (what a person reads) or a number (the exit code it asks its caller to leave
 with), and its ways of ending are different endings: a **usage error** -- an unknown verb, a flag
@@ -17,8 +17,8 @@ the verb does not take, the wrong number of positional arguments, a value outsid
 set, a line that names no target -- carries `code: 2` and is answered with the usage line; a
 **record that does not read** carries the same code with one `Nothing was run` sentence, the word
 having touched not one byte; a **state the record is already in** (`already promoted`,
-`already dropped`, `not found`) is the third kind: the line was well formed and the record read
-fine, the pool says no (exit 1).
+`already done`, `already dropped`, `not found`) is the third kind: the line was well formed and
+the record read fine, the pool says no (exit 1).
 
 `--json` prints the record it acted on (or, for `list`, the rows in reading order) instead of the
 sentence, so a caller that has to follow up with an id does not parse prose.
@@ -39,8 +39,8 @@ USAGE_HEAD = 'usage: spark <verb> [options]'
 USAGE_BLURB = [
     'the spark pool: ideas parked outside the graph, at `<root>/.superworker/sparks.json`.',
     'A spark carries no dependencies and never schedules. `promote` records what it turned into (a node id or a',
-    'cycle name) without touching the graph; `drop` sets it aside; `list` reads the open sparks (`--all` puts the',
-    'closed ones back).',
+    'cycle name) without touching the graph; `done` marks one finished outside the pipeline; `drop` sets it aside;',
+    '`list` reads the open sparks (`--all` puts the closed ones back).',
 ]
 
 # ═══ The argument surface ════════════════════════════════════════════════════
@@ -61,16 +61,17 @@ SPECS = {
     'list': {'options': ['status', 'all', 'json'], 'positional': {'min': 0, 'max': 0}},
     'promote': {'options': ['node', 'cycle', 'json'],
                 'positional': {'min': 1, 'max': 1, 'label': '<id>'}},
+    'done': {'options': ['json'], 'positional': {'min': 1, 'max': 1, 'label': '<id>'}},
     'drop': {'options': ['json'], 'positional': {'min': 1, 'max': 1, 'label': '<id>'}},
 }
 
 # ═══ The pool's own reading order ════════════════════════════════════════════
 
-#: What still needs a decision first, then what was turned into work, then what was set aside;
-#: newest first inside each. The three ranks are the pool's own vocabulary, never a priority: a
-#: dropped spark is closed, and a record whose word is outside the vocabulary reads as `open` --
-#: nobody has closed it.
-_STATUS_RANK = {'open': 0, 'promoted': 1, 'dropped': 2}
+#: What still needs a decision first, then what was turned into work, then what was finished
+#: outside the pipeline, then what was set aside; newest first inside each. The four ranks are the
+#: pool's own vocabulary, never a priority: a dropped spark is closed, and a record whose word is
+#: outside the vocabulary reads as `open` -- nobody has closed it.
+_STATUS_RANK = {'open': 0, 'promoted': 1, 'done': 2, 'dropped': 3}
 
 
 def _state_of(spark: dict) -> str:
@@ -134,12 +135,12 @@ def cmd_add(args, ctx) -> str:
 
 def cmd_list(args, ctx) -> str:
     """The pool's rows as `list` answers them: the default view is the open sparks, because a
-    closed one (`promoted` / `dropped`) is a decision already made rather than a decision waiting,
-    and a pool holding hundreds of closed ones would pour all of it into a caller that only asked
-    what is live. `--all` puts the whole pool back, and `--status` names its own answer -- a caller
-    who spells a state has said which view they want. The default says what it kept back in one
-    parenthesized line after the rows; the `--json` answer carries no prose, because its array is
-    what callers parse."""
+    closed one (`promoted` / `done` / `dropped`) is a decision already made rather than a decision
+    waiting, and a pool holding hundreds of closed ones would pour all of it into a caller that
+    only asked what is live. `--all` puts the whole pool back, and `--status` names its own answer
+    -- a caller who spells a state has said which view they want. The default says what it kept
+    back in one parenthesized line after the rows; the `--json` answer carries no prose, because
+    its array is what callers parse."""
     data = read_sparks(ctx['root'])
     pool = _in_reading_order(list(data['sparks'].values()))
     status = args['options'].get('status')
@@ -160,22 +161,25 @@ def _hidden_note(sparks: list) -> str:
     """The one line a default listing leaves when it kept the closed sparks back: the counts, and
     the doors back to them."""
     promoted = 0
+    done = 0
     dropped = 0
     for spark in sparks:
         state = _state_of(spark)
         if state == 'promoted':
             promoted += 1
+        elif state == 'done':
+            done += 1
         elif state == 'dropped':
             dropped += 1
-    parts = [f'{count} {word}' for count, word in ((promoted, 'promoted'), (dropped, 'dropped'))
-             if count > 0]
-    return (f'(hidden {promoted + dropped} closed spark(s): {", ".join(parts)}; '
-            'pass --all or --status promoted / dropped to see them)')
+    parts = [f'{count} {word}' for count, word in
+             ((promoted, 'promoted'), (done, 'done'), (dropped, 'dropped')) if count > 0]
+    return (f'(hidden {promoted + done + dropped} closed spark(s): {", ".join(parts)}; '
+            'pass --all or --status promoted / done / dropped to see them)')
 
 
 def _refusal_of(spark: dict) -> str | None:
-    """The one state both closed verbs refuse: the pool is not reopened by a second `promote` /
-    `drop`."""
+    """The one state the closing verbs refuse: the pool is not reopened by a second `promote` /
+    `drop` / `done`."""
     state = _state_of(spark)
     if state != 'promoted':
         return None
@@ -195,6 +199,8 @@ def cmd_promote(args, ctx) -> str:
         raise SparkError(already)
     if _state_of(spark) == 'dropped':
         raise SparkError(f'spark "{spark_id}" is dropped: a dropped spark is not promoted')
+    if _state_of(spark) == 'done':
+        raise SparkError(f'spark "{spark_id}" is done: a done spark is not promoted')
     target = args['options'].get('node') if args['options'].get('node') is not None \
         else args['options'].get('cycle')
     spark['status'] = 'promoted'
@@ -203,6 +209,28 @@ def cmd_promote(args, ctx) -> str:
     if args['options'].get('json'):
         return json_text(spark)
     return f'Spark promoted: {spark_id} -> {target}{EOL}'
+
+
+def cmd_done(args, ctx) -> str:
+    spark_id = args['positional'][0]
+    data = read_sparks(ctx['root'])
+    spark = data['sparks'].get(spark_id)
+    if spark is None:
+        raise missing_spark(spark_id)
+    already = _refusal_of(spark)
+    if already is not None:
+        raise SparkError(already)
+    if _state_of(spark) == 'dropped':
+        raise SparkError(f'spark "{spark_id}" is dropped: a dropped spark is not done')
+    if _state_of(spark) == 'done':
+        raise SparkError(f'spark "{spark_id}" is already done')
+    spark['status'] = 'done'
+    # Finished outside the pipeline: the idea claims no node or cycle association.
+    spark['promoted_to'] = None
+    write_sparks(ctx['root'], data)
+    if args['options'].get('json'):
+        return json_text(spark)
+    return f'Spark done: {spark_id}{EOL}'
 
 
 def cmd_drop(args, ctx) -> str:
@@ -216,6 +244,8 @@ def cmd_drop(args, ctx) -> str:
         raise SparkError(already)
     if _state_of(spark) == 'dropped':
         raise SparkError(f'spark "{spark_id}" is already dropped')
+    if _state_of(spark) == 'done':
+        raise SparkError(f'spark "{spark_id}" is done: a done spark is not dropped')
     spark['status'] = 'dropped'
     # Set aside means no association is claimed any more: the field the promoted rows carry is
     # cleared.
@@ -232,14 +262,15 @@ RUNNERS = {
     'add': cmd_add,
     'list': cmd_list,
     'promote': cmd_promote,
+    'done': cmd_done,
     'drop': cmd_drop,
 }
 
 #: The verbs whose "read -> change -> write" runs exclusively: parking a spark, recording what one
-#: became, and setting one aside all change the same file, so each goes through the pool's own
-#: ledger-lock write. The reading verb stays out: a write lands atomically, so a read never needs
-#: the lock and must not wait behind one.
-WRITING_VERBS = ('add', 'promote', 'drop')
+#: became, marking one done, and setting one aside all change the same file, so each goes through
+#: the pool's own ledger-lock write. The reading verb stays out: a write lands atomically, so a
+#: read never needs the lock and must not wait behind one.
+WRITING_VERBS = ('add', 'promote', 'done', 'drop')
 
 
 def _line_check_add(parsed) -> None:

@@ -129,10 +129,16 @@ JSON Schema 与逐份对应的合成样本、公共词表与一个零依赖校�
   宿主来开这些节点」；本树没有宿主注册表可问，`spawner` 选路链自己就是答案。两词不搬，
   `fixtures/cross-harness/words.json` 照收，本树词面的容差记在
   `tools/conduct/tests/cases_cross_harness.py` 的 `SHARED_WORDS_NOT_SERVED_YET` /
-  `SHARED_GROUP_WORDS_NOT_SERVED_YET` 两个常量里。
+  `SHARED_GROUP_WORDS_NOT_SERVED_YET` 两个常量里。A 的 route 技能里那块跨宿主模型路由的写法
+  （宿主分配表、接收方的显式模型门禁 `model_required`）随这两个词住在 A——本树的 route 技能没有
+  这块，也不为半块句子搬一个没有机制撑着的门。
 - **noOpener / `spawn_error` 的宿主语义**：A 的进程没有原生 opener 时，`advance` / `dispatch` 回
   `spawn_error` 且不认领任何节点；本树的会话一半背后永远站着一份 spawner 脚本，失败面是降级标记
   加非零退出——「无 opener 的进程」这个状态在本树不存在，搬来只会指一件不会发生的事。
+- **后台中继故障格**（A 自 0e2f5ad 起）：A 的宿主替后台会话做中继，把最近一次中继失败按节点记进
+  `meta/relay-faults/<节点 id>.json`，plan 读数随之多一行 `fault:`；本树的会话由 spawn 链当场开出，
+  失败当场答给调用方——没有「后台中继」这个角色，也就没有要持久化的最后一次失败，机制与读数行
+  整体不搬。
 - **面板全部**（milestone cards/tab、spark pane、overview map、settings pages）：它们画在 DSH 的
   Web 面板上；本树没有面板，读者看的是 `sw cycle list` / `sw dag list` / `sw doctor` 的文本。
 - **宿主 fork、线锚写入、逐轮 compact**：验收轮在 A 由宿主从路由会话 fork 开出，宿主写
@@ -160,7 +166,8 @@ JSON Schema 与逐份对应的合成样本、公共词表与一个零依赖校�
   会话路由了这条线」）是机器本地的，形状两边同判：`review` 插件照同样两份文件的形状读。纯本树的
   线永远缺 fork 根据地——两份缺任何一份，线归档并出一句声（stderr 一行 `WARNING:`，沉默的跳过
   不存在）；写入半边留在 A，理由就是上一条的「没有诚实的落点」。验收会话的 fork 与逐轮 compact
-  也整层留在 A。
+  也整层留在 A。「上一轮」是谁两边同判：已插入的轮次里 `completed_at` 最新的那一轮（缺席按最旧、
+  并列按子图序），A 的 fork 半边与本树的 drain 判断读同一条规则，锚认的轮次因此两边同名。
 
 ## 2. 记录形状
 
@@ -266,12 +273,17 @@ JSON Schema 与逐份对应的合成样本、公共词表与一个零依赖校�
   没点名任何改动），跑过但答案是失败走 1。核心词两边同判——同一个词在两份实现里报同一种结果，
   脚本才能照码分流；插件的词遇读不出的记录是一处如实记下的差异：A 的插件词只有用法错答 2、其余
   折 1，B 的插件词跟着这条共享判据答 2
+- issue 的动词收法两边各成各形：A 的 `resolve` 一次收多 id（`<id…>`）、`update` 的批量走
+  `--from-file`，scan 的批量交接是一份行文件、`plan_path` 坐在每行上；本树的动词一次收一个
+  `<id>`，批量交接走 JSON 数组、`plan_path` 坐在批对象上（或调用点名 `--plan-path`）。池子的
+  记录格与按条目合并两边同判，动词的收法各树各面。
 
-本批同步进来的词面（记录，非差异）：`cycle rm <id…>` 一次摘掉一条未开跑的线，整批全落或全不落
-（三拒：在手、走过、已归档，各带自己的拒绝句）；落掉的染色未开跑节点回 `unassigned`，默认线指针
-指着被删的线则清掉，id 可重用。合并驱动随之让线的删除传播：一边删、另一边没动 → 落，删对改 →
-删改冲突。`dag list` / `issue list` / `issue top` 以细分组行作答——组头带条数、行两空格缩进，
-`--verbose` 才是全行 JSON。
+三道闸对已交付的节点答同一句 `is already delivered` 的句（`cycle start` / `cycle add` / `cycle
+hold` 各带自己的退出档与尾句）。`cycle rm <id…>` 一次摘掉一条未开跑的线，整批全落或全不落（三拒：
+在手、走过、已归档，各带自己的拒绝句）；落掉的染色未开跑节点回 `unassigned`，默认线指针指着被删的
+线则清掉，id 可重用。合并驱动随之让线的删除传播：一边删、另一边没动 → 落，删对改 → 删改冲突。
+`dag list` / `issue list` / `issue top` 以细分组行作答——组头带条数、行两空格缩进，`--verbose`
+才是全行 JSON。
 
 ## 4. 停止：一处
 

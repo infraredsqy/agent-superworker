@@ -35,7 +35,7 @@ Review entries marked `decision=external`: if an entry's `suggestion` is already
 
 More than 4 decisions per batch degrades decision quality; defer the rest to the next batch.
 
-- **Presentation**: follow [`../shared/superworker/talking.md`](../shared/superworker/talking.md)—one trade-off at a time, all four lines present. Keep function names, variable names, line numbers, and call chains inside the issue entry for the implementer rather than dumping them on the user.
+- **Presentation**: follow [`../shared/superworker/talking.md`](../shared/superworker/talking.md)—one trade-off at a time, covering what needs settling, its impact, the options, and the recommendation, with language calibrated to `sw config get answer`. Keep internal coordinates (function names, variable names, line numbers, call chains) inside the issue entry for the implementer rather than dumping them on the user.
 - **Recording decisions**: settle each decided entry with its own `sw issue` call (`update`, `reject`, and `acknowledge` each take a single `<id>`):
   - **Simple fix** (single helper extraction, constant replacement, ~5 lines) → `sw issue update <id> --decision autofix --status open --reason "<settled decision>"`
   - **Complex fix** (multi-file change, new interface design) → write the design to `.superworker/issues/specs/<id>.md`, then run `sw issue update <id> --decision autofix --status open --plan-path <path> --reason "<settled decision>"`

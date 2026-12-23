@@ -35,7 +35,7 @@ disable-model-invocation: true
 
 超出 4 个决策会消耗判断力，其余留到下一批。
 
-- **呈现方式**：遵循 [`../shared/superworker/talking.md`](../shared/superworker/talking.md)——一次只呈现一个取舍点、四行齐全。函数名、变量名、行号、调用链留在条目本身供执行者读取，不直接堆给用户。
+- **呈现方式**：遵循 [`../shared/superworker/talking.md`](../shared/superworker/talking.md)——一次只呈现一个取舍点，交代清要定的分叉、影响、选项与建议，语言层级按 `sw config get answer` 输出。内部坐标（函数名、变量名、行号、调用链）留在条目本身供执行者读取，不直接堆给用户。
 - **落定方式**：用户定案后逐条落定（每条变更动词作用于单个 `<id>`）：
   - **简单问题**（单一函数提取、常量替换，约 5 行改动）→ `sw issue update <id> --decision autofix --status open --reason "<用户裁定结论>"`
   - **复杂问题**（跨多文件、需设计新接口）→ 先将设计写入 `.superworker/issues/specs/<id>.md`，再执行 `sw issue update <id> --decision autofix --status open --plan-path <path> --reason "<用户裁定结论>"`

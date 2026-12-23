@@ -231,6 +231,18 @@ def _state_side() -> tuple:
     return _STATE_SIDE['store'], _STATE_SIDE['cycles']
 
 
+def _knobs():
+    """`conduct/state/knobs.py` -- the settings chain's own table and its gate, loaded by path
+    under the state side's package name (the same dance `_state_side` does; the store file has
+    to be in place first, because knobs opens with `from .store import ...`)."""
+    _state_side()
+    if 'knobs' not in _STATE_SIDE:
+        _STATE_SIDE['knobs'] = _loader().load_by_path(f'{_STATE_PKG}.knobs',
+                                                      _STATE_DIR / 'knobs.py',
+                                                      register=True, reuse=True)
+    return _STATE_SIDE['knobs']
+
+
 def _read_state() -> dict:
     """The line account, read the one way the whole tree reads it: the whole document, its `cycles`
     table normalized in place; an absent file is an empty account.
@@ -743,10 +755,15 @@ def _rollback_add(data: dict, uid: str) -> None:
 # A row may carry a `ref`, a name for use inside this batch only, so rows can point at each other
 # before any uuid exists. The ref never lands in the record: it resolves to the uuid at the moment
 # the row is taken in, and the edges are written with that uuid.
+#
+# A row may also carry a `config` object of node-layer settings: judged against the settings
+# chain's own table before anything is wired (`_judge_row_configs`), and the values that pass
+# land in the node's own `config.json` inside the batch's one transaction. The cell never lands
+# in the record: a node's own settings live in its own file, not in ideas.json.
 
 #: The cells one batch row may carry; any other key is a typo, and the batch is refused for it.
 #: Node-level tags are retired, so a row carrying `tags` is one typo of that kind.
-BATCH_ROW_KEYS = ('ref', 'title', 'mode', 'weight', 'depends_on')
+BATCH_ROW_KEYS = ('ref', 'title', 'mode', 'weight', 'depends_on', 'config')
 
 
 def _batch_rows(path: str) -> list:
@@ -784,6 +801,8 @@ def _batch_node(row: dict, at: int, now: str, status: str = 'todo') -> tuple:
     The optional cells follow the single-node path's habit: `weight` lands only for light -- a
     standard node keeps the shape it has always had. `status` is what every row lands as: `todo` for
     a batch of new work, and the replaced node's own word when the batch is a split's subgraph.
+    The `config` cell is handed back raw, not folded into the record -- it is the node layer's
+    settings, and `_judge_row_configs` is the one that judges it.
     """
     if not isinstance(row, dict):
         print(f'Error: row {at}: expected an object with a title', file=sys.stderr)
@@ -812,6 +831,10 @@ def _batch_node(row: dict, at: int, now: str, status: str = 'todo') -> tuple:
         sys.exit(2)
     wanted = [] if row.get('depends_on') is None else _string_list_cell(row['depends_on'],
                                                                        'depends_on', at)
+    if 'config' in row and not isinstance(row['config'], dict):
+        print(f'Error: row {at}: config must be a JSON object (key -> value)', file=sys.stderr)
+        sys.exit(2)
+    config = row.get('config')
     node = {
         'title': title,
         'status': status,
@@ -822,12 +845,13 @@ def _batch_node(row: dict, at: int, now: str, status: str = 'todo') -> tuple:
     }
     if weight == 'light':
         node['weight'] = 'light'
-    return node, wanted
+    return node, wanted, config
 
 
 def _shape_rows(rows: list, now: str, data: dict, status: str = 'todo') -> tuple:
     """Shape and validate a whole batch in memory: the planned rows (uuid, record, wanted
-    dependencies, ref) and the batch's own ref table.
+    dependencies, ref), the batch's own ref table, and the rows' `config` cells keyed by uuid --
+    `(row number, raw cell)` pairs, shaped here and judged by `_judge_row_configs`.
 
     The one reading of a batch row: `add --from-file` and `split --from-file` both come through
     here, so the two words take the same cells, refuse the same rows with the same sentences and
@@ -838,8 +862,9 @@ def _shape_rows(rows: list, now: str, data: dict, status: str = 'todo') -> tuple
     """
     planned = []            # (uid, record, wanted dependencies, ref)
     by_ref = {}
+    configs = {}            # uid -> (row number, the row's raw `config` cell)
     for at, row in enumerate(rows, start=1):
-        node, wanted = _batch_node(row, at, now, status)
+        node, wanted, config = _batch_node(row, at, now, status)
         ref = row.get('ref')
         if ref is not None:
             if ref in by_ref:
@@ -851,8 +876,58 @@ def _shape_rows(rows: list, now: str, data: dict, status: str = 'todo') -> tuple
                       file=sys.stderr)
                 sys.exit(2)
             by_ref[ref] = str(uuid_mod.uuid4())
-        planned.append((by_ref.get(ref) or str(uuid_mod.uuid4()), node, wanted, ref))
-    return planned, by_ref
+        uid = by_ref.get(ref) or str(uuid_mod.uuid4())
+        if config is not None:
+            configs[uid] = (at, config)
+        planned.append((uid, node, wanted, ref))
+    return planned, by_ref, configs
+
+
+def _node_config_path(uid: str) -> Path:
+    """One node's layer of the settings chain: `nodes/<uid>/config.json` -- the file
+    `config set --node` writes and `config get --node` reads. The file's name is the ledger's
+    one (`shared/ledger.py`'s CONFIG_NAME); this tool spells the path from the directory it
+    already keeps, and no second spelling of the chain's home appears here."""
+    return NODES_DIR / uid / _ledger().CONFIG_NAME
+
+
+def _judge_row_configs(configs: dict) -> dict:
+    """Judge every row's `config` cell against the settings chain's own table, before anything
+    is wired. Hands back `{uid: values}` -- the cells that pass, keyed for the landing.
+
+    The table is the one every layer of the chain reads (`knobs.specs`), so a value this door
+    accepts is a value `config get --node` can read back. A key the table does not know, a key
+    whose knob takes no node layer, and a value that does not pass the knob gate (the kind's own
+    rule, then a count's own floor) are each refused with the whole batch -- the same
+    all-or-nothing a bad row, a dangling dependency and a cycle get, and not a byte is written.
+    An empty object states nothing, so it lands no file.
+    """
+    if not configs:
+        return {}
+    knobs = _knobs()
+    specs = knobs.specs()
+    out = {}
+    for uid, (at, raw) in configs.items():
+        judged = {}
+        for key, value in raw.items():
+            spec = specs.get(key)
+            if spec is None:
+                print(f'Error: row {at}: unknown key {key!r}; configurable: '
+                      f'{", ".join(sorted(specs))}', file=sys.stderr)
+                sys.exit(2)
+            allowed = knobs.layers_of(spec)
+            if 'node' not in allowed:
+                print(f'Error: row {at}: {key} does not take the node layer (it takes: '
+                      f'{", ".join(allowed)}); nothing was written', file=sys.stderr)
+                sys.exit(2)
+            parsed = knobs._parse_cell(spec, value)
+            if parsed is None:
+                print(f'Error: row {at}: invalid {key}: {value!r}', file=sys.stderr)
+                sys.exit(2)
+            judged[key] = parsed
+        if judged:
+            out[uid] = judged
+    return out
 
 
 def cmd_add_many(args):
@@ -861,6 +936,11 @@ def cmd_add_many(args):
     The rows are read and checked first (fields, refs, edges, cycles), then every node and its edges
     land in one `_write`. A refusal happens before the write, so a batch that cannot stand leaves
     the graph exactly as it was -- no partial set of nodes for a later step to trip over.
+
+    A row may carry a `config` object of node-layer settings: judged against the settings chain's
+    own table before anything is wired (an unknown key, a key that takes no node layer and a value
+    that fails the kind gate each refuse the batch whole, like any bad row), and the values that
+    pass land in each node's own `config.json` inside the same transaction.
 
     With `--cycle`, the whole batch is born into one line's subgraph: the line is this call's
     operand and not a row's cell (one batch names one line, the way one `add` names one line), it is
@@ -878,7 +958,10 @@ def cmd_add_many(args):
     with _ledger_lock():
         data = _read()
         now = _now()
-        planned, by_ref = _shape_rows(rows, now, data)
+        planned, by_ref, configs = _shape_rows(rows, now, data)
+        # The rows' config cells are judged before the edges are wired: an invalid key or value
+        # refuses the batch with the graph untouched, the same verdict a bad row gets.
+        node_configs = _judge_row_configs(configs)
 
         # Edges resolve against the refs of this batch first, then the graph: a row may name a
         # sibling by its ref or an existing node by its id (or a prefix of one, the same verdict the
@@ -917,10 +1000,14 @@ def cmd_add_many(args):
             _cycle_or_refuse(cycle_id)
 
         def land():
-            # Only now does anything land: one directory per node, one write of the whole
-            # document, then -- when the batch named a line -- that line account's own write.
+            # Only now does anything land: one directory per node, the node-layer settings the
+            # rows carried (inside the transaction, so a write that fails later takes them back
+            # with the directories they hang in), one write of the whole document, then -- when
+            # the batch named a line -- that line account's own write.
             for uid, _n, _w, _r in planned:
                 (NODES_DIR / uid).mkdir(parents=True, exist_ok=True)
+            for uid, values in node_configs.items():
+                jsonio.atomic_write_json(_node_config_path(uid), values)
             data['nodes'].update(upcoming)
             _write(data)
             # The line account's write, under this same lock and after the graph's: the batch
@@ -1071,11 +1158,13 @@ def cmd_split(args):
             sys.exit(2)
 
         # The batch is shaped and every row judged before anything is inserted: a bad row refuses
-        # the call with the graph and the line account untouched. The batch lands with the old
-        # node's status handed down (todo or shelved).
+        # the call with the graph and the line account untouched -- the rows' config cells judged
+        # by the same table `add --from-file` reads, with the same whole-call refusal. The batch
+        # lands with the old node's status handed down (todo or shelved).
         now = _now()
         batch_status = 'shelved' if status_now == 'shelved' else 'todo'
-        planned, by_ref = _shape_rows(rows, now, data, status=batch_status)
+        planned, by_ref, configs = _shape_rows(rows, now, data, status=batch_status)
+        node_configs = _judge_row_configs(configs)
         # A row may name the graph's own ids as dependencies, but not the node that is leaving:
         # that node's upstreams are the entries' inheritance, not a dependency anybody may write.
         for at, (_row_uid, _node, wanted, _ref) in enumerate(planned, start=1):
@@ -1147,8 +1236,12 @@ def cmd_split(args):
         jsonio = _loader().load_shared('jsonio')
 
         def land():
+            # The node-layer settings the rows carried land inside the transaction too: a write
+            # that fails later takes them back with the directories they hang in.
             for row_uid, _node, _wanted, _ref in planned:
                 (NODES_DIR / row_uid).mkdir(parents=True, exist_ok=True)
+            for row_uid, values in node_configs.items():
+                jsonio.atomic_write_json(_node_config_path(row_uid), values)
             _write(data)
             changed[:] = _swap_colored_node(state, uid, [row[0] for row in planned])
             if changed:
@@ -1880,11 +1973,14 @@ def _build_parser() -> argparse.ArgumentParser:
     p.add_argument('--from-file', default=None, metavar='FILE',
                    help='Register a batch from a JSON file instead of a title: one node per row. '
                         'A row may carry a `ref` (a name for use inside this batch, so rows can '
-                        'depend on each other), `title`, `mode`, `weight` and `depends_on`. '
-                        'The whole batch is one graph write: any bad row, unknown dependency or '
-                        'cycle refuses all of it and not a byte is written. `--cycle` colors the '
-                        'whole batch into one line\'s subgraph (the line is the call\'s, never a '
-                        'row\'s cell). Store temporary batch files under '
+                        'depend on each other), `title`, `mode`, `weight`, `depends_on` and an '
+                        'optional `config` object of node-layer settings: every key is judged by '
+                        'the settings chain\'s own table (it must exist, take the node layer and '
+                        'pass the kind gate). The whole batch is one graph write: any bad row, '
+                        'unknown dependency, invalid config key/value or cycle refuses all of it '
+                        'and not a byte is written. `--cycle` colors the whole batch into one '
+                        'line\'s subgraph (the line is the call\'s, never a row\'s cell). Store '
+                        'temporary batch files under '
                         '`.superworker/meta/batch/` and delete them after running')
     p.add_argument('--depends-on', default=None,
                    help='Comma-separated dependency UUIDs')
@@ -1918,8 +2014,10 @@ def _build_parser() -> argparse.ArgumentParser:
     p.add_argument('--from-file', required=True, metavar='FILE',
                    help='The replacement subgraph as a JSON file: one row per node in the same '
                         'shape `add --from-file` takes (a row may carry a `ref` this file\'s own '
-                        '`depends_on` can name, and ids already on the graph for anything else). '
-                        'Only a node that has not started yet can be replaced (todo or shelved, '
+                        '`depends_on` can name, ids already on the graph for anything else, and '
+                        'an optional `config` object of node-layer settings, judged by the same '
+                        'table `add --from-file` reads). Only a node that has not started yet can '
+                        'be replaced (todo or shelved, '
                         'held by no line, walked in no line\'s path): the rows that wait on no '
                         'other row of the file inherit the old node\'s upstreams, the rows nothing '
                         'in the file waits on take over its downstreams, the rows land with the '
@@ -1928,9 +2026,9 @@ def _build_parser() -> argparse.ArgumentParser:
                         'takes a node: its node directory and its `spec.md` (when one was written) '
                         'are removed with it, and no spec.md is written for the new nodes. One '
                         'graph write and one line-account write under the one lock; any bad row, '
-                        'unknown dependency or cycle refuses the whole call with not one byte '
-                        'written. Store temporary subgraph files under `.superworker/meta/batch/` '
-                        'and delete them after running')
+                        'unknown dependency, invalid config key/value or cycle refuses the whole '
+                        'call with not one byte written. Store temporary subgraph files under '
+                        '`.superworker/meta/batch/` and delete them after running')
     p.set_defaults(func=cmd_split)
 
     # rm

@@ -200,6 +200,39 @@ class TestTheDoneVerb(PoolCase):
         self.assertIn('  done <id>', page)
 
 
+class TestTheClosingVerbsRefuseEachOther(PoolCase):
+    """The mutual refusals of the three closing verbs over the three closed states: every pairing
+    refuses with exit 1 and the sentence naming both states, and a second act of a verb on its own
+    state is refused as `already …`."""
+
+    def test_each_closed_state_refuses_each_closing_verb(self):
+        closed = {}
+        for state, verb, extra in (('promoted', 'promote', ('--node', 'n1')),
+                                   ('done', 'done', ()), ('dropped', 'drop', ())):
+            made = self.add(f'a {state} idea')
+            code, _out, err = self.spark(verb, made, *extra)
+            self.assertEqual(0, code, err)
+            closed[state] = made
+
+        refusals = {
+            ('promote', 'promoted'): 'is already promoted',
+            ('promote', 'done'): 'is done: a done spark is not promoted',
+            ('promote', 'dropped'): 'is dropped: a dropped spark is not promoted',
+            ('done', 'promoted'): 'is already promoted',
+            ('done', 'done'): 'is already done',
+            ('done', 'dropped'): 'is dropped: a dropped spark is not done',
+            ('drop', 'promoted'): 'is already promoted',
+            ('drop', 'done'): 'is done: a done spark is not dropped',
+            ('drop', 'dropped'): 'is already dropped',
+        }
+        for (verb, state), expected in sorted(refusals.items()):
+            with self.subTest(verb=verb, state=state):
+                extra = ('--node', 'x') if verb == 'promote' else ()
+                code, _out, err = self.spark(verb, closed[state], *extra)
+                self.assertEqual(1, code, f'{verb} on a {state} spark did not refuse')
+                self.assertIn(expected, err)
+
+
 class TestTheDefaultListing(PoolCase):
     """The default listing opens on the open sparks: a closed one (`promoted` / `done` / `dropped`) is
     history, and a pool holding hundreds of closed ones would pour all of it into a caller that

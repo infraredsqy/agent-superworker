@@ -203,6 +203,35 @@ class TestCLIEntryPoints(Base):
         listed_again = self.cli(sb, 'cycle', 'list')
         self.assertIn('waiting', listed_again.stdout)
 
+    def test_cycle_list_reads_the_node_column_by_who_is_held(self):
+        """The Node column is the holding read: an empty hand reads `-`, one held node its short
+        id, several `id+N` -- the reading a reader scans for "who is on this". Pinned by those
+        handles; the sentence around them stays free."""
+        sb = self.make(cli=True)
+        sb.add_node(NODE, 'UI design', mode='auto')
+        sb.add_node(NODE2, 'carry on', mode='auto')
+        sb.add_node('n3', 'one more', mode='auto')
+
+        sb.create_cycle('empty')
+        sb.create_cycle('solo')
+        pinned = self.cli(sb, 'hold', NODE, '--cycle', 'solo')
+        self.assertEqual(pinned.returncode, 0, pinned.stderr)
+        sb.create_cycle('wide')
+        for node in (NODE2, 'n3'):
+            pinned = self.cli(sb, 'hold', node, '--cycle', 'wide')
+            self.assertEqual(pinned.returncode, 0, pinned.stderr)
+
+        listed = self.cli(sb, 'cycle', 'list')
+        self.assertEqual(listed.returncode, 0, listed.stderr)
+        rows = {}
+        for line in listed.stdout.splitlines()[2:]:      # the header and its rule line
+            cells = line.split()
+            if cells:
+                rows[cells[0]] = cells[-1]
+        self.assertEqual('-', rows.get('empty'), 'an empty hand does not read -')
+        self.assertEqual(NODE[:8], rows.get('solo'), 'a single hold does not read its short id')
+        self.assertEqual(f'{NODE2[:8]}+1', rows.get('wide'), 'several holds do not read id+N')
+
     def test_the_retired_kind_flag_is_a_usage_refusal(self):
         """`--kind` is gone from the two set-up words: a line that still names it is a usage
         refusal naming the flag, and no line stands behind it."""

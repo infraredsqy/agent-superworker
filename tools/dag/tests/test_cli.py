@@ -949,6 +949,45 @@ class TestTheNodeRecordCarriesNoDescription(ProjectCase):
         self.assertIn('completed', out)
 
 
+class TestTheTokenReading(ProjectCase):
+    """The one reading of one token of a call line: `--` ends the flags (every word after it is a
+    value), a negative number is a value and not a flag, and a flag-shaped token never becomes an
+    option's value -- the boundary where a title that starts with a dash stays reachable, and
+    where a collection stops so the next flag keeps its own word."""
+
+    def test_a_flag_shaped_title_registers_after_the_terminator(self):
+        code, out, err = run(self.root, 'add', '--', '--weird-title')
+
+        self.assertEqual(0, code, err or out)
+        uid = out.split(':', 1)[1].split()[0]
+        self.assertEqual('--weird-title', self.graph()['nodes'][uid]['title'])
+
+    def test_a_negative_number_is_a_value_and_not_a_flag(self):
+        code, out, err = run(self.root, 'add', '-5')
+
+        self.assertEqual(0, code, err or out)
+        uid = out.split(':', 1)[1].split()[0]
+        self.assertEqual('-5', self.graph()['nodes'][uid]['title'])
+
+    def test_a_flag_shaped_token_never_becomes_an_options_value(self):
+        code, out, err = run(self.root, 'add', 't1', '--mode', '--cycle', 'c1')
+
+        self.assertEqual(2, code, out)
+        self.assertIn('expected one argument', err)
+        self.assertEqual({}, self.nodes_or_empty(), 'the refused call wrote nothing')
+
+    def test_a_collection_stops_at_the_next_flag_keeping_its_value(self):
+        """The title positional stops collecting at `--cycle`, so the flag keeps its own word: the
+        call is refused for the unknown line it names (`demo`), never a scrambled value -- and a
+        refused coloring leaves the node on the graph, reading `unassigned`."""
+        code, out, err = run(self.root, 'add', 't1', '--cycle', 'demo')
+
+        self.assertEqual(2, code, out)
+        self.assertIn('cycle "demo" not found', err, 'the refusal names the value --cycle kept')
+        landed = list(self.graph()['nodes'].values())
+        self.assertEqual(['t1'], [node['title'] for node in landed])
+
+
 class TestTheSearchTiers(ProjectCase):
     """The default tier matches titles in memory; `--verbose` also reads each node's `spec.md`."""
 

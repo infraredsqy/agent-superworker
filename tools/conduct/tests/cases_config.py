@@ -299,6 +299,13 @@ class TestConfig(unittest.TestCase):
         self.assertEqual(0, proc.returncode, proc.stderr)
         self.assertNotIn('roster', proc.stdout)
 
+    def test_config_set_takes_a_flag_shaped_value_after_the_terminator(self):
+        """`--` ends the flags on a settings line too: a value that starts with a dash travels
+        whole once it is past the terminator, and the layer write records it as it was named."""
+        proc = self.set_('model', '--', '--provider/x')
+        self.assertEqual(0, proc.returncode, proc.stderr)
+        self.assertEqual('--provider/x\n', self.state('config', 'get', 'model').stdout)
+
     def test_when_shelved_reads_the_whole_chain(self):
         """`when_shelved` is a chain knob, in the same grades as the width: a line that states no
         answer inherits the project layer, then the machine layer, then the factory `stop` -- and

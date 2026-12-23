@@ -30,6 +30,9 @@ What is worth a case here, because each fails silently otherwise:
     never reads as "never configured"; the refusal names the key and what the kind takes
   * `off` is a value for a switch and a refused word for the other kinds (`unset` is how an entry is
     dropped)
+  * `config --help` names each built-in knob's own layers, and `set` / `unset` state the
+    write-layer criteria: a key whose cell does not take the target layer is refused by the
+    write (a line-only knob needs `--cycle <id>`, a global-only one `--global`)
   * `worktree_mode` has no constant default: it follows whether the project is a git checkout
   * a key this tool does not own survives a write untouched
   * the settings verbs' `key` positional carries no hand-kept name list: its metavar and its choices
@@ -253,6 +256,48 @@ class TestConfig(unittest.TestCase):
         self.assertEqual(0, self.unset('spawner', '--cycle', 'c1').returncode)
         self.assertEqual({}, self.read_state()['cycles'][0].get('policies') or {},
                          'unset drops the entry, it does not write the default down')
+
+    def test_config_help_names_each_built_in_knobs_own_layers(self):
+        """The group help enumerates the layers knob by knob, off the table itself: every
+        built-in name is named, and the sentence each width carries is the cell's own answer
+        (`spawner` the line layer alone, `starter_preset` the global layer alone, `model` the
+        line and project layers, the chain knobs all four)."""
+        from conduct.state import knobs
+        proc = self.state('config', '--help')
+        self.assertEqual(0, proc.returncode, proc.stderr)
+        text = proc.stdout
+        for key in knobs.BUILTIN:
+            self.assertIn(key, text, f'the layer enumeration must name {key}')
+        for sentence in (
+            '`max_agents`, `worktree_mode` and `answer` take the two wide layers (project, global)',
+            '`starter_preset` takes the global layer alone',
+            '`when_shelved` and `parallel` take cycle, project, global',
+            '`node_review_rounds` and `on_review_limit` take all four',
+            '`model` takes cycle and project (the wide read answers the route this line inherits)',
+            '`spawner` takes only the line layer (`--cycle <id>`)',
+        ):
+            self.assertIn(sentence, text, 'the per-knob enumeration must state the width')
+
+    def test_config_set_and_unset_help_state_the_write_layer_criteria(self):
+        """`set` / `unset` write exactly one layer, and their help says what follows from that:
+        the key candidates are the whole table, but a key whose cell does not take the target
+        layer is refused by the write -- the line-only knob behind `--cycle <id>`, the
+        global-only one behind `--global` (the write side, not the help, is the door)."""
+        for verb in ('set', 'unset'):
+            proc = self.state('config', verb, '--help')
+            self.assertEqual(0, proc.returncode, proc.stderr)
+            text = ' '.join(proc.stdout.split())
+            self.assertIn('exactly one layer', text)
+            self.assertIn('a line-only knob such as `spawner` needs `--cycle <id>`', text)
+            self.assertIn('a global-only one such as `starter_preset` needs `--global`', text)
+
+    def test_describe_answers_no_roster_block(self):
+        """The wide `describe` names the knobs in force and the guides that hold, and nothing
+        else: A's host-routing roster has no block here (its words are recorded pending, and no
+        knob of this table is named roster)."""
+        proc = self.state('config', 'describe', '--all')
+        self.assertEqual(0, proc.returncode, proc.stderr)
+        self.assertNotIn('roster', proc.stdout)
 
     def test_when_shelved_reads_the_whole_chain(self):
         """`when_shelved` is a chain knob, in the same grades as the width: a line that states no

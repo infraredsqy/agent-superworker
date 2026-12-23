@@ -431,14 +431,16 @@ def main(argv=None) -> None:
                     'came from; `describe <key>` says the same for one knob, and `get` prints the '
                     'value alone. The table is the built-in settings plus every knob the '
                     'installed plugins declare -- `list` prints it as one JSON document, and a '
-                    'name nobody declares is refused. Not every knob takes every layer: the '
-                    'engine\'s cells take the layers '
-                    'they declare -- `when_shelved` and `parallel` both take the line layer and the '
-                    'two wide ones (`--cycle <id>`, project, global), so a wide read answers what a '
-                    'line inherits and `--cycle <id>` carries the line\'s own on top; the line\'s '
-                    '`model` route takes the line layer and the project layer, so a wide read '
-                    'answers the route this line inherits and `--cycle <id>` carries the line\'s '
-                    'own on top -- and a plugin\'s knob takes all four by default. The two file '
+                    'name nobody declares is refused. Not every knob takes every layer, and '
+                    'each cell names its own: `max_agents`, `worktree_mode` and `answer` take '
+                    'the two wide layers (project, global); `starter_preset` takes the global '
+                    'layer alone; `when_shelved` and `parallel` take cycle, project, global '
+                    '-- a wide read answers what a line inherits and `--cycle <id>` carries '
+                    'the line\'s own on top; `node_review_rounds` and `on_review_limit` take '
+                    'all four; `model` takes cycle and project (the wide read answers the '
+                    'route this line inherits); `spawner` takes only the line layer '
+                    '(`--cycle <id>`). A plugin\'s knob takes all four by default unless its '
+                    'declaration narrows the set. The two file '
                     'layers are `~/.superworker/config.json` (global: travels with the person and '
                     'the machine, never generated for you) and `<project>/.superworker/'
                     'config.json` (travels with the project; `init` lands the starter preset\'s '
@@ -474,9 +476,15 @@ def main(argv=None) -> None:
                            help='Read this node\'s layer too (a node id)')
     p_cfg_get.add_argument('--global', dest='global_', action='store_true',
                            help='Read the machine layer alone (~/.superworker/config.json)')
-    p_cfg_set = cfg_sub.add_parser('set',
-                                   help='Write one value into exactly one layer (the project layer '
-                                        'by default)')
+    p_cfg_set = cfg_sub.add_parser(
+        'set',
+        help='Write one value into exactly one layer (the project layer by default)',
+        description='Write one value into exactly one layer: the project layer by default, or '
+                    '--global / --cycle <id> / --node <id>. A key whose cell does not take the '
+                    'target layer is refused by the write, naming the layers it does take -- '
+                    'a line-only knob such as `spawner` needs `--cycle <id>`, and a global-only '
+                    'one such as `starter_preset` needs `--global`.',
+        formatter_class=argparse.RawDescriptionHelpFormatter)
     p_cfg_set.add_argument('key', choices=knob_choices)
     p_cfg_set.add_argument('value')
     set_layer = p_cfg_set.add_mutually_exclusive_group()
@@ -489,9 +497,15 @@ def main(argv=None) -> None:
                            help='Write this node\'s layer instead (a node id): '
                                 '`.superworker/nodes/<id>/config.json`')
     p_cfg_set.add_argument('--project', default=None, help='Project root (default: current directory)')
-    p_cfg_unset = cfg_sub.add_parser('unset',
-                                     help='Drop one override, letting the next wider layer take over '
-                                          'again')
+    p_cfg_unset = cfg_sub.add_parser(
+        'unset',
+        help='Drop one override, letting the next wider layer take over again',
+        description='Drop one override from exactly one layer: the project layer by default, or '
+                    '--global / --cycle <id> / --node <id>, letting the next wider layer take '
+                    'over again. A key whose cell does not take the target layer is refused -- '
+                    'a line-only knob such as `spawner` needs `--cycle <id>`, and a global-only '
+                    'one such as `starter_preset` needs `--global`.',
+        formatter_class=argparse.RawDescriptionHelpFormatter)
     p_cfg_unset.add_argument('key', choices=knob_choices)
     unset_layer = p_cfg_unset.add_mutually_exclusive_group()
     unset_layer.add_argument('--global', dest='global_', action='store_true',

@@ -10,7 +10,10 @@ from __future__ import annotations
 
 import ast
 import json
+import os
 import sys
+import threading
+import time
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -192,6 +195,36 @@ class TestHandoff(Base):
         self.assertNotEqual(proc.returncode, 0)
         self.assertIn('JSON object', proc.stderr)
         self.assertIsNone(sb.read_signal('cyc', NODE), 'a bad payload wrote a ticket anyway')
+
+    def test_the_ticket_write_waits_for_the_record_lock(self):
+        """The claim check and the ticket write stand together under the record tree's lock: with
+        another writer holding the ledger lock, the handoff writes nothing until it lets go -- a
+        settle running in that window cannot have a ticket written over the gap it took the claim
+        down in, because whichever call holds the lock sees the one disk."""
+        sb, _first = self.started()
+        lock = sb.root / '.superworker' / 'meta' / 'ledger.lock'
+        lock.parent.mkdir(parents=True, exist_ok=True)
+        fd = os.open(str(lock), os.O_CREAT | os.O_EXCL | os.O_WRONLY)
+        os.close(fd)
+        self.addCleanup(lambda: lock.unlink(missing_ok=True))
+        result = {}
+
+        def work():
+            result['proc'] = run_handoff(sb.root, 'cyc', NODE, 'completed', summary='held off',
+                                         outputs={}, check=False)
+
+        worker = threading.Thread(target=work, daemon=True)
+        worker.start()
+        time.sleep(0.4)
+        self.assertIsNone(sb.read_signal('cyc', NODE),
+                          'a writer holding the record lock holds the ticket back')
+        lock.unlink()                                        # the other writer lets go
+        worker.join(timeout=15)
+
+        self.assertFalse(worker.is_alive(), 'the handoff got the lock and finished')
+        self.assertEqual(0, result['proc'].returncode, result['proc'].stderr)
+        self.assertEqual('completed', sb.read_signal('cyc', NODE)['status'],
+                         'the ticket lands once the lock is free')
 
     def test_a_second_ticket_over_writes_the_first_one(self):
         """Until the node is closed, reporting again is the worker correcting itself -- and the

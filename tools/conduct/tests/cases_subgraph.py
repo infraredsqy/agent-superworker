@@ -15,17 +15,19 @@ from __future__ import annotations
 
 import json
 import os
+import shutil
 import subprocess
 import sys
 import unittest
 from pathlib import Path
+from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from cases_base import NODE, NODE2, NODE3, Base, pipeline  # noqa: E402
 from harness import run_dag  # noqa: E402
 
-__all__ = ['TestSubgraphLifecycle', 'TestCompatReads']
+__all__ = ['TestSubgraphLifecycle', 'TestCompatReads', 'TestRemoveSidecarSweep']
 
 #: The graph's own entry, for the one case that removes a node the way a caller does (`sw dag rm`).
 DAG_MANAGE = Path(__file__).resolve().parents[2] / 'dag' / 'dag-manage.py'
@@ -391,6 +393,74 @@ class TestCompatReads(Base):
         self.assertEqual('dispatch', action['action'], 'the plan hands the held node out again')
         self.assertEqual([NODE], sb.cycle()['holding'],
                          'a read migrates nothing: the bare rows stay bare on disk')
+
+
+class TestRemoveSidecarSweep(Base):
+    """`cycle rm`'s sidecar sweep: the machine-local leftovers of a line the ledger no longer knows
+    go with it -- signals, the launch papers and the route note -- and each cleanup stands behind
+    its own guard, so one leftover the disk refuses never skips the rest of this line's sidecars or
+    a sibling line's."""
+
+    def _two_removable_lines(self):
+        """Two unstarted lines, each with a signals directory; the first also carries a launch dir
+        and a route note (what `dag rm` of held cells and a host-side machine leave behind)."""
+        sb = self.make()
+        sb.add_node(NODE, 'work one', mode='auto')
+        sb.add_node(NODE2, 'work two', mode='auto')
+        sb.create_cycle('c1')
+        sb.create_cycle('c2')
+        ledger = sb.root / '.superworker'
+        signals = ledger / 'signals'
+        for cycle_id in ('c1', 'c2'):
+            (signals / cycle_id).mkdir(parents=True)
+            (signals / cycle_id / 'note.json').write_text('{}', encoding='utf-8')
+        launch = ledger / 'meta' / 'launch' / 'c1' / NODE
+        launch.mkdir(parents=True)
+        (launch / 'prompt.txt').write_text('/sw-conduct test\n', encoding='utf-8')
+        routes = ledger / 'meta' / 'routes'
+        routes.mkdir(parents=True)
+        (routes / 'c1.json').write_text('{}', encoding='utf-8')
+        return sb, ledger
+
+    def test_the_sweep_takes_the_launch_papers_and_the_route_note_with_it(self):
+        sb, ledger = self._two_removable_lines()
+
+        proc = sb._tool('cycle', 'rm', 'c1')
+
+        self.assertEqual(0, proc.returncode, proc.stderr)
+        self.assertIn('REMOVED: cycle "c1"', proc.stdout)
+        self.assertFalse((ledger / 'signals' / 'c1').exists())
+        self.assertFalse((ledger / 'meta' / 'launch' / 'c1').exists(),
+                         'the launch papers are machine-local leftovers of the removed line')
+        self.assertFalse((ledger / 'meta' / 'routes' / 'c1.json').exists(),
+                         'the route note is a leftover of a line the ledger no longer knows')
+
+    def test_one_refused_cleanup_never_skips_the_rest(self):
+        """A cleanup the disk refuses folds away: the line is still removed, its other sidecars and
+        its sibling's sidecars all go, and only the refused leftover stays behind -- inert, for the
+        next attempt or a hand."""
+        sb, ledger = self._two_removable_lines()
+        refused = ledger / 'signals' / 'c1'
+        real_rmtree = shutil.rmtree
+
+        def stuck(path, *args, **kwargs):
+            if str(path) == str(refused):
+                raise OSError('the disk refused this one')
+            return real_rmtree(path, *args, **kwargs)
+
+        with mock.patch.object(shutil, 'rmtree', stuck):
+            proc = sb._tool('cycle', 'rm', 'c1', 'c2')
+
+        self.assertEqual(0, proc.returncode, proc.stderr)
+        self.assertEqual(['REMOVED: cycle "c1"', 'REMOVED: cycle "c2"'],
+                         [line for line in proc.stdout.splitlines() if line.startswith('REMOVED')])
+        self.assertEqual([], sb.state()['cycles'], 'both lines are off the book')
+        self.assertTrue(refused.exists(), 'the refused leftover stays where it is')
+        self.assertFalse((ledger / 'signals' / 'c2').exists(),
+                         'the sibling\'s sidecars do not answer for this line\'s refusal')
+        self.assertFalse((ledger / 'meta' / 'launch' / 'c1').exists(),
+                         'the rest of THIS line\'s sidecars still go')
+        self.assertFalse((ledger / 'meta' / 'routes' / 'c1.json').exists())
 
 
 if __name__ == '__main__':

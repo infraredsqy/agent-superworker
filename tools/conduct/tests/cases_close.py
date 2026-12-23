@@ -22,7 +22,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from cases_base import NODE, NODE2, NODE3, Base  # noqa: E402
 from harness import Driver, WorkerSession  # noqa: E402
 
-__all__ = ['TestWorkerSettlesItsOwnNode', 'TestCloseGuards']
+__all__ = ['TestWorkerSettlesItsOwnNode', 'TestCloseGuards', 'TestCitedNodeIds']
 
 
 class TestWorkerSettlesItsOwnNode(Base):
@@ -247,3 +247,86 @@ class TestCloseGuards(Base):
         self.assertIn('archived', final['reason'],
                           'a fully delivered subgraph with an empty hand is the milestone')
         self.assertEqual(sb.path_nodes(), ids)
+
+
+class TestCitedNodeIds(Base):
+    """An id a caller cites resolves to the graph's own id before any gate reads it: an
+    eight-character citation is the full id (`sw settle`'s entry gates and the closing rehearsal
+    both go through the one unique-prefix reading). A prefix matching several nodes is refused --
+    the tool never guesses a slot -- and one matching nothing falls through as it came, so the
+    refusal names the caller's own word."""
+
+    def _ticketed(self):
+        """A line holding NODE, its ticket on disk with a verdict."""
+        sb = self.make()
+        sb.add_node(NODE, 'UI design', mode='auto')
+        sb.start_cycle()
+        sb.advance()                                       # claim, material (the drill)
+        sb.write_signal('cyc', NODE, 'completed', 'done', {'deliverable': 'x'})
+        return sb
+
+    def test_an_eight_character_citation_settles_the_same_node_as_the_full_id(self):
+        sb = self._ticketed()
+
+        settled, proc = sb.settle_cli(NODE[:8])
+
+        self.assertEqual(0, proc.returncode, proc.stderr)
+        self.assertEqual('settle', settled['action'])
+        self.assertEqual(NODE, settled['node_id'], 'the answer names the graph\'s own id')
+        self.assertEqual([NODE], sb.path_nodes(), 'the cited spelling closed the node')
+
+    def test_the_closing_rehearsal_resolves_the_citation_too(self):
+        sb = self._ticketed()
+
+        action = sb.plan(after=NODE[:8])
+
+        self.assertEqual('settle', action['action'])
+        self.assertEqual(NODE, action['node_id'])
+
+    def test_a_prefix_matching_nothing_falls_through_and_the_refusal_names_the_word(self):
+        sb = self._ticketed()
+        stranger = 'ffffffff-9999-4999-8999-ffffffffffff'
+        sb.add_node(stranger, 'on the graph, not in the hand', mode='auto')
+
+        _, proc = sb.settle_cli(stranger[:8], check=False)
+
+        self.assertEqual(2, proc.returncode)
+        self.assertIn(stranger[:8], proc.stderr, 'the refusal names the caller\'s own word')
+        self.assertEqual([], sb.path(), 'nothing was settled')
+
+    def test_an_ambiguous_prefix_is_refused_not_guessed(self):
+        """Two nodes sharing the citation: the tool refuses rather than picking one slot -- a wrong
+        guess would close somebody else's work."""
+        sb = self.make()
+        twin_a = 'deadbeef-1111-4111-8111-aaaaaaaaaaaa'
+        twin_b = 'deadbeef-2222-4222-8222-bbbbbbbbbbbb'
+        sb.add_node(twin_a, 'twin one', mode='auto')
+        sb.add_node(twin_b, 'twin two', mode='auto')
+        sb.start_cycle(nodes=[twin_a, twin_b], parallel=2)
+        sb.advance()
+        sb.write_signal('cyc', twin_a, 'completed', 'done')
+        sb.write_signal('cyc', twin_b, 'completed', 'done')
+        before = sb.tree_hashes()
+
+        _, proc = sb.settle_cli('deadbeef', check=False)
+
+        self.assertEqual(2, proc.returncode)
+        self.assertIn('matches multiple nodes', proc.stderr)
+        self.assertIn(twin_a, proc.stderr)
+        self.assertIn(twin_b, proc.stderr)
+        self.assertEqual(before, sb.tree_hashes(), 'a refused settle changes not one byte')
+
+    def test_the_rehearsal_refuses_an_ambiguous_citation_the_same_way(self):
+        sb = self.make()
+        twin_a = 'deadbeef-1111-4111-8111-aaaaaaaaaaaa'
+        twin_b = 'deadbeef-2222-4222-8222-bbbbbbbbbbbb'
+        sb.add_node(twin_a, 'twin one', mode='auto')
+        sb.add_node(twin_b, 'twin two', mode='auto')
+        sb.start_cycle(nodes=[twin_a, twin_b], parallel=2)
+
+        with self.assertRaises(ValueError) as caught:
+            sb.plan(after='deadbeef')
+
+        self.assertIn('matches multiple nodes', str(caught.exception))
+        self.assertIn(twin_a, str(caught.exception))
+        self.assertIn(twin_b, str(caught.exception))

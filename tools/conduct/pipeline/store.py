@@ -405,6 +405,28 @@ def load_dag(project: Path) -> dict:
     return data
 
 
+def resolve_node_key(spelling: str, keys) -> str | None:
+    """One id spelling resolved on the ids a gate judges -- the graph's unique-prefix reading,
+    read over the set that reading acts on (the graph tool's `_resolve_uuid` is the same judgement
+    at its own CLI, over the whole table).
+
+    A full id is taken as it is, and a prefix long enough to be unique is taken too, so an
+    eight-character citation lands everywhere below as the full id. A prefix matching several keys
+    is refused (`ValueError`; letting the tool guess one slot would corrupt another slot's record),
+    and one matching none comes back as `None`: the caller's gates then answer with the spelling as
+    it came, which is what a refusal should name -- the caller's own word.
+    """
+    keys = [str(k) for k in (keys or {})]
+    if spelling in keys:
+        return spelling
+    matches = [k for k in keys if k.startswith(spelling)]
+    if len(matches) == 1:
+        return matches[0]
+    if len(matches) > 1:
+        raise ValueError(f'"{spelling}" matches multiple nodes ({", ".join(matches)})')
+    return None
+
+
 def running_cycles(state: dict) -> list:
     """The lines that hold at least one node right now -- the stateless reading of "is running".
 

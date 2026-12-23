@@ -57,7 +57,7 @@ __all__ = [
     'planner', 'writer',
 
     # store: the read layer, and the door to the session notes under `.superworker/meta/sessions/`
-    'ledger_dir', 'meta_dir', 'load_state', 'load_signal', 'load_dag',
+    'ledger_dir', 'meta_dir', 'load_state', 'load_signal', 'load_dag', 'resolve_node_key',
     'running_cycles', 'find_cycle', 'cycle_path',
     'POLICY_DEFAULTS', 'POLICY_VALUES', 'POLICY_NUMBERS', 'POLICY_COUNTS',
     'POLICY_WORDS', 'POLICY_WORD_CHOICES', 'cycle_policy',
@@ -85,6 +85,7 @@ __all__ = [
 
     # prompts: what a dispatch prompt says
     'write_prompt_file', 'build_prompt_text', 'mode_for', 'started_marker', 'launch_prompt_path',
+    'launch_dir',
 
     # insertion: the core mechanism behind every inserted node (mint the id, write the spec, wire
     # the edges) -- one implementation, whatever the source

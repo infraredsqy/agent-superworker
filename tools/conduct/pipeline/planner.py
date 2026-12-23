@@ -12,7 +12,8 @@ from . import plugin_host, seam
 from .store import (_holding_ids, cycle_drain_ready, cycle_empty_subgraph_reason, cycle_nodes_of,
                     cycle_parallel, cycle_schedule_block, cycle_sink_ids, cycle_unfinished,
                     cycle_when_shelved, cycle_paused, cycle_archived,
-                    find_cycle, load_dag, load_signal, load_state, normalize_mode, running_cycles)
+                    find_cycle, load_dag, load_signal, load_state, normalize_mode,
+                    resolve_node_key, running_cycles)
 from .nodes import holding_ready_nodes, mode_for, node_holders, node_row, ranked_ready_nodes
 from .prompts import started_marker
 from .actions import (_ask, _close_commands, _dispatch_many, _holding_tail, _insertions_due,
@@ -183,6 +184,15 @@ def plan(project, cycle_id: str | None = None, after: str | None = None,
         # closing branch reads the graph itself, inside `_settle_plan`: this pass must stay a
         # single graph read, whoever calls it.)
         closing = after or (holding[0] if len(holding) == 1 else None)
+        if closing:
+            # The caller's spelling becomes the hand's own id before the gate reads it (the one
+            # unique-prefix reading, `resolve_node_key`, over the very ids this gate judges): an
+            # eight-character citation lands below as the full id, and the pass adds no second
+            # graph read. A spelling that names nothing falls through as it came, and the wait
+            # answer below still names the caller's word.
+            key = resolve_node_key(closing, holding)
+            if key is not None:
+                closing = key
         if closing is None or closing not in holding:
             return {'action': 'wait', 'cycle': cycle['id'], 'commands': [],
                     'note': f'{closing[:8] if closing else "(unnamed)"} is not in the hand of '

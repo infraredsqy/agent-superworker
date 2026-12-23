@@ -33,6 +33,7 @@ reading of the graph, the claims and the walked path.
 import json
 import shutil
 import sys
+import time
 from pathlib import Path
 
 from . import knobs
@@ -724,6 +725,22 @@ def _safe_segment(cycle_id: str) -> bool:
             and '/' not in cycle_id and '\\' not in cycle_id)
 
 
+def _sweep_sidecar_dir(path: Path, attempts: int = 4) -> None:
+    """One sidecar directory gone, retried while the disk briefly refuses it (a reader of a file
+    inside it still closing). A leftover that outlasts the retries raises: the sweep's own guard
+    answers for it, so the removal never folds a real refusal into silence on its own."""
+    for attempt in range(attempts):
+        try:
+            shutil.rmtree(path)
+            return
+        except FileNotFoundError:
+            return                          # already gone: gone is what the sweep wants
+        except OSError:
+            if attempt == attempts - 1:
+                raise
+            time.sleep(0.05 * (attempt + 1))
+
+
 def cmd_cycle_remove(cycle_ids) -> None:
     """Take one or more unstarted lines off the book, the whole batch in one write.
 
@@ -735,8 +752,11 @@ def cmd_cycle_remove(cycle_ids) -> None:
     What a landed removal does to the rest of the account: the colored-but-unstarted nodes simply
     fall out of the line's subgraph, which is how they read `unassigned` again -- ownership IS the
     subgraph, so no graph write is involved. `current` is cleared when it points at a removed
-    line. The sweep after the write removes `signals/<id>/`, so a removed id may be reused clean;
-    an id that is not a single safe path segment is left unswept rather than guessed at.
+    line. The sweep after the write takes the line's machine-local sidecars with it -- the signals
+    directory, the launch papers (`meta/launch/<id>`, what `dag rm` of held cells leaves behind)
+    and the route note (`meta/routes/<id>.json`, the anchor a host-side machine may have written)
+    -- so a removed id may be reused clean; an id that is not a single safe path segment is left
+    unswept rather than guessed at.
     """
     wanted = []
     for cycle_id in cycle_ids or []:
@@ -776,10 +796,27 @@ def cmd_cycle_remove(cycle_ids) -> None:
         if isinstance(state.get('current'), str) and state['current'] in dropped:
             state.pop('current', None)
         _write_state(state)
-        signals_root = ledger_dir_for(None) / 'signals'
+        # The sidecar sweep rides a removal that has already landed: signals, launch papers and the
+        # route note are machine-local leftovers of a line the ledger no longer knows. Each cleanup
+        # runs behind its own guard, so one leftover the disk refuses never skips the rest -- the
+        # other sidecars of THIS line and every sidecar of the lines beside it still go, and what
+        # stays behind is inert: nothing reads a removed line's sidecars, and the next attempt or
+        # a hand takes it.
+        pipeline = _load_pipeline()
+        root = ledger_dir_for(None)
         for cycle_id in targets:
-            if _safe_segment(cycle_id):
-                shutil.rmtree(signals_root / cycle_id, ignore_errors=True)
+            if not _safe_segment(cycle_id):
+                continue
+            for remove in (
+                    lambda: _sweep_sidecar_dir(root / 'signals' / cycle_id),
+                    lambda: _sweep_sidecar_dir(pipeline.launch_dir(root.parent, cycle_id)),
+                    lambda: _loader().load_shared('jsonio').unlink_with_retry(
+                        root / 'meta' / 'routes' / f'{cycle_id}.json'),
+            ):
+                try:
+                    remove()
+                except OSError:
+                    pass              # the removal itself has succeeded where it could; the rest went on
     for cycle_id in targets:
         print(f'REMOVED: cycle "{cycle_id}"')
 

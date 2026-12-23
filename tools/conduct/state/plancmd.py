@@ -161,6 +161,20 @@ def cmd_settle(args) -> None:
     pipeline = _load_pipeline()
     project = _project(args.project)
     state = pipeline.load_state(project)
+    # The caller's spelling becomes the hand's own id before any gate reads it (the one
+    # unique-prefix reading, `resolve_node_key`, over the ids the settle gates judge -- the nodes
+    # the lines hold, a set the state already answers with no second read). An eight-character
+    # citation lands below as the full id; a spelling that names nothing falls through as it came
+    # -- the refusals below still name the caller's word -- and a prefix matching several nodes is
+    # refused, never guessed.
+    held = [nid for cycle in state.get('cycles', []) for nid in _holding_ids(cycle)]
+    try:
+        node_id = pipeline.resolve_node_key(args.node, held)
+    except ValueError as e:
+        print(f'Error: {e}', file=sys.stderr)
+        sys.exit(2)
+    if node_id is None:
+        node_id = args.node
     cycles = state.get('cycles', [])
     if args.cycle:
         cycle = pipeline.find_cycle(state, args.cycle)
@@ -169,14 +183,14 @@ def cmd_settle(args) -> None:
             sys.exit(2)
         cycle_id = args.cycle
     else:
-        cycle = resolve_cycle_for_node(cycles, args.node)
+        cycle = resolve_cycle_for_node(cycles, node_id)
         if cycle is None:
-            print(f'Error: {describe_holders(cycles, args.node)} Nothing was settled.',
+            print(f'Error: {describe_holders(cycles, node_id)} Nothing was settled.',
                   file=sys.stderr)
             sys.exit(2)
         cycle_id = cycle['id']
-    if args.node not in _holding_ids(cycle):
-        print(f'Error: {args.node} does not name a node this cycle is holding '
+    if node_id not in _holding_ids(cycle):
+        print(f'Error: {node_id} does not name a node this cycle is holding '
               f'({"+".join(x[:8] for x in _holding_ids(cycle)) or "none"} of cycle '
               f'{cycle["id"]}). Nothing was settled. '
               f'Name the node whose work you are closing.', file=sys.stderr)
@@ -185,20 +199,20 @@ def cmd_settle(args) -> None:
         # The parallel mode's backstop: a node that still carries a worktree may only be settled once
         # the merge-back is finished (worktree and exit branch both gone). A node with no worktree
         # passes straight through -- git is not even asked.
-        gate_close_on_fork(project, args.node)
+        gate_close_on_fork(project, node_id)
         if args.dry_run:
             # The rehearsal is the plan's closing reading, printed as printed: the same action the
             # writing word would carry out, with the effect shaped away -- and the close seam's
             # plugins asked through their preview faces, so a plugin that writes hangs that write
             # off the real timing.
-            print(pipeline.render_action(pipeline.plan(project, cycle_id, after=args.node,
+            print(pipeline.render_action(pipeline.plan(project, cycle_id, after=node_id,
                                                        preview=True),
                                          args.json, preview=True))
             return
         # The writing word: `pipeline.settle` plans that same reading and applies it. A `wait` /
         # `ask_user` answer (no ticket yet, or the line does not hold this node) carries no commands,
         # and `settle` hands it back as it stands -- nothing is written.
-        action = pipeline.settle(project, cycle_id, args.node)
+        action = pipeline.settle(project, cycle_id, node_id)
     except (RuntimeError, ValueError) as e:
         print(f'Error: {e}', file=sys.stderr)
         sys.exit(2)

@@ -246,32 +246,38 @@ def main(argv=None) -> int:
 
     signal_mod = _load('conduct_signal', HERE / 'signal.py')
     pipeline = _load('conduct_pipeline', HERE / 'conduct_pipeline.py')
+    store = _load('sw_state_store', HERE / 'state' / 'store.py')
 
     # The cycle must be holding this node. Which cycle is speaking is settled by the NODE, and this
     # is the one command where that is checked before writing: a ticket filed against a cycle that
-    # is not holding the node would file evidence for work nobody is running.
-    state = pipeline.load_state(project)
-    cycle = pipeline.find_cycle(state, args.cycle)
-    if cycle is None:
-        print(f'Error: no cycle named {args.cycle!r}; nothing was written.', file=sys.stderr)
-        return 2
-    holding = pipeline._holding_ids(cycle)
-    if args.node not in holding:
-        where = (f'it is holding {", ".join(x[:8] for x in holding)}' if holding
-                 else 'it is holding nothing')
-        print(f'Error: cycle "{args.cycle}" is not holding {args.node} ({where}); nothing was '
-              f'written. A node this line already closed out is the usual reason: put it back in '
-              f'play and pin the line on it again -- `sw dag status {args.node} todo`, then '
-              f'`sw hold {args.node} --cycle {args.cycle}` -- and the extra round lands as another '
-              f'step on the line.', file=sys.stderr)
-        return 2
-    try:
-        signal_mod.write_signal(args.cycle, args.node, args.status,
-                                args.summary, outputs,
-                                base_dir=_ledger().ledger_dir_for(project) / 'signals')
-    except SystemExit as e:  # write_signal exits on write failure
-        _write_marker(project, args.cycle, 'write-signal', f'signal write failed (exit {e.code})')
-        return 1
+    # is not holding the node would file evidence for work nobody is running. The claim check and
+    # the ticket write stand together under the record tree's lock, and the holding is read again on
+    # the disk as it stands now -- the same inside-the-lock re-read a settle judges its gates by. A
+    # settle that concurrently takes the claim down can no longer have a ticket written over the
+    # gap: whichever call holds the lock sees the one disk.
+    with store._ledger_lock(project):
+        state = pipeline.load_state(project)
+        cycle = pipeline.find_cycle(state, args.cycle)
+        if cycle is None:
+            print(f'Error: no cycle named {args.cycle!r}; nothing was written.', file=sys.stderr)
+            return 2
+        holding = pipeline._holding_ids(cycle)
+        if args.node not in holding:
+            where = (f'it is holding {", ".join(x[:8] for x in holding)}' if holding
+                     else 'it is holding nothing')
+            print(f'Error: cycle "{args.cycle}" is not holding {args.node} ({where}); nothing was '
+                  f'written. A node this line already closed out is the usual reason: put it back in '
+                  f'play and pin the line on it again -- `sw dag status {args.node} todo`, then '
+                  f'`sw hold {args.node} --cycle {args.cycle}` -- and the extra round lands as another '
+                  f'step on the line.', file=sys.stderr)
+            return 2
+        try:
+            signal_mod.write_signal(args.cycle, args.node, args.status,
+                                    args.summary, outputs,
+                                    base_dir=_ledger().ledger_dir_for(project) / 'signals')
+        except SystemExit as e:  # write_signal exits on write failure
+            _write_marker(project, args.cycle, 'write-signal', f'signal write failed (exit {e.code})')
+            return 1
 
     try:
         # One read-only question: the ticket has just been written, and the pipeline's answer right now

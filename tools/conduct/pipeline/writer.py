@@ -674,7 +674,12 @@ def dispatch_cells(project, cycle_id: str, spawner=None, dry_run: bool | None = 
     cycle = find_cycle(load_state(project), cycle_id)
     holding = _holding_ids(cycle) if cycle else []
     if dry_run is None:
-        dry_run = os.environ.get('DSH_CONDUCT_SPAWN_DRY_RUN', '') not in ('', '0', 'false', 'False')
+        # The drill switch reads like every other switch on the chain: trimmed first, a blank value
+        # is no value at all (the switch says nothing, so the default answers -- off), then the off
+        # words. An outer script injecting the switch with surrounding whitespace no longer turns a
+        # plain run into a drill, and an on-word still is one with whitespace around it.
+        stated = (os.environ.get('DSH_CONDUCT_SPAWN_DRY_RUN') or '').strip()
+        dry_run = bool(stated) and stated not in ('0', 'false', 'False')
     ready, skipped, unprompted = [], [], []
     for node_id in holding:
         if started_marker(project, cycle_id, node_id).is_file():

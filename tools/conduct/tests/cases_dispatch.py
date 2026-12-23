@@ -28,10 +28,11 @@ from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
-from cases_base import NODE, NODE2, Base  # noqa: E402
-from harness import run_state_manage  # noqa: E402
+from cases_base import NODE, NODE2, Base, pipeline  # noqa: E402
+from harness import Sandbox, run_state_manage  # noqa: E402
+from harness_env import SPAWN_DRY_RUN  # noqa: E402
 
-__all__ = ['TestDispatchVerb', 'TestAdvanceFailureIsolation']
+__all__ = ['TestDispatchVerb', 'TestAdvanceFailureIsolation', 'TestDrillSwitchReading']
 
 
 def same_path(left: str, right: str) -> bool:
@@ -232,6 +233,57 @@ class TestDispatchVerb(Base):
 
 
 FAILING_SPAWNER = "[Console]::Error.WriteLine('the opener refused'); exit 1\n"
+
+
+class TestDrillSwitchReading(unittest.TestCase):
+    """`DSH_CONDUCT_SPAWN_DRY_RUN` reads like every other switch: trimmed first, a blank value is
+    no value at all (the switch says nothing, so the default answers -- off), then `0` / `false` /
+    `False` are off and the rest is on. A padded injection an outer script leaves behind no longer
+    turns a plain run into a drill, and an on-word still is one with whitespace around it.
+
+    Every reading runs against its own sandbox: a real spawn consumes the cell (the stamp lands,
+    the prompt goes), so the next value must not inherit it."""
+
+    def _one_cell(self):
+        sb = Sandbox()
+        self.addCleanup(sb.close)
+        sb.add_node(NODE, 'UI design', mode='auto')
+        sb.start_cycle()
+        prompt = (sb.root / '.superworker' / 'meta' / 'launch' / 'cyc' / NODE / 'prompt.txt')
+        prompt.parent.mkdir(parents=True, exist_ok=True)
+        prompt.write_text('/sw-conduct test\n', encoding='utf-8')
+        return sb
+
+    def _read(self, value):
+        """One `dispatch_cells` with the switch left to the environment (`dry_run=None`)."""
+        sb = self._one_cell()
+        calls = []
+
+        def record(project, cycle_id, prompt_file, dry_run=False, spawner=None):
+            calls.append(dry_run)
+            return 'spawned: session session-stub (node session)'
+
+        env = {} if value is None else {SPAWN_DRY_RUN: value}
+        with mock.patch.dict(os.environ, env):
+            if value is None:
+                os.environ.pop(SPAWN_DRY_RUN, None)
+            with mock.patch.object(pipeline.writer, 'spawn_session', record):
+                receipt = pipeline.dispatch_cells(sb.root, 'cyc')
+        return calls, receipt
+
+    def test_the_switch_reads_trimmed_blank_as_off_and_off_words_stay_off(self):
+        for value in (' 0 ', '   ', '\t0\n', ' false ', None):
+            with self.subTest(value=repr(value)):
+                calls, receipt = self._read(value)
+                self.assertEqual([False], calls,
+                                 f'{value!r} is the switch saying nothing or an off word')
+                self.assertNotIn('failures', receipt)
+
+    def test_an_on_word_is_still_on_with_whitespace_around_it(self):
+        for value in ('1', '  1  ', '\ttrue', 'True '):
+            with self.subTest(value=repr(value)):
+                calls, _receipt = self._read(value)
+                self.assertEqual([True], calls, f'{value!r} states the drill')
 
 
 class TestAdvanceFailureIsolation(Base):

@@ -36,8 +36,10 @@ JSON Schema 与逐份对应的合成样本、公共词表与一个零依赖校�
 
 - `advance` / `dispatch` 经 `spawn/conduct_spawn.py` 调 `dsh-spawn.ps1` / `zcode-spawn.ps1` 开会话，
   选路是「调用点名 `--spawner` > 线自己的 `spawner` 策略 > 机器环境变量 > 宿主自认」。不搬 A 的
-  宿主开幕，因为本树跑在普通 shell 里，面前没有宿主进程可托付；`DSH_CONDUCT_SPAWN_DRY_RUN=1`
-  那把演练开关也是这条链自己的词，A 那边没有。并行的逐格失败隔离两边同判、各答各形：一格被拒只是
+  宿主开幕，因为本树跑在普通 shell 里，面前没有宿主进程可托付。`DSH_CONDUCT_SPAWN_DRY_RUN=1`
+  那把演练开关是两边共名的词、不是这条链独有：A 的 core 自带同一把（它六个运行时开关之一，自
+  cb191d5 起按通用开关读——先 trim、空白当没说、再 `0` / `false` / `False` 为关），本树的 spawn
+  链同一读法——共名开关、两边同读，不再是一处差异。并行的逐格失败隔离两边同判、各答各形：一格被拒只是
   那一格的答案——收据带 `failures`、逐格印 `FAILED:` 行，同批就绪的兄弟照开；全败的退出档本树走 1
   （「跑了但没过」），A 的 noSession=3 是它「无 opener 进程」语义的产物，本树的 spawner 链不存在
   那个状态。spawn 的防双开 claim 闸是调用级判据：撞上即整笔拒绝，不做逐格隔离。
@@ -50,6 +52,9 @@ JSON Schema 与逐份对应的合成样本、公共词表与一个零依赖校�
   fork 根据地（能力文件与线锚，见下面的「两边同判」条）只在 A 那边写得出来，开着开关的那半边排空必为
   一轮开不出的验收白白付过路费；两边出厂都静默，要验收按线显式点名开——依据与开法见
   [`../plugins/review/docs/design.md`](../plugins/review/docs/design.md) 的「出厂默认」一节。
+  开了之后的提醒面两边各一面：A 的预检会点名「开了但宿主不能 fork」并给改法调用行
+  （`review-auto-fork-unavailable`，自 8ea2718 起），设置页对不能 fork 的宿主常显一句提示；本树
+  的对应面只有排空侧那一行 `WARNING:`。
 - `issue_pool` 出厂默认两边同为 `off`（A 的新出厂面）；插池的越线插节点要哪条线，按线显式点名开。
 - **`init` 的 config 落地没有 `--force` 半边，落地写也不进记录锁**：A 的 force 是引擎的选项、归宿主
   那一层调（设置页的一键重置从它走进去），词面上两边都只有 `--preset`；本树的落地只写缺席的文件，
@@ -115,9 +120,10 @@ JSON Schema 与逐份对应的合成样本、公共词表与一个零依赖校�
 
 **A 那边才有的（刻意不搬）：**
 
-- **`--model` 路由**：层位两边一致（线层 + 项目层；宽读回答该线继承的 route，`--cycle <id>` 才带
-  线自己的），**格子的形状与派发链的读者**已分岔：A 自 bc2defd 起把 `model` 格写成按宿主键的 map
-  （如 `{"dsh": "provider/model"}`）——一条 route 只有服务它的那个宿主认得，链上逐宿主叠放、窄层
+- **`--model` 路由**：层位两边不再一致——本树收线层与项目层（宽读回答该线继承的 route，`--cycle <id>`
+  才带线自己的），A 的格子收 node/cycle/project 三层（map 形按宿主键自 bc2defd 起，b3844d0 起的
+  config 组描述把这份层位逐名写进帮助）；**格子的形状与派发链的读者**也已分岔：一条 route 只有
+  服务它的那个宿主认得，链上逐宿主叠放、窄层
   只压它点名的宿主，写与读走 `config set/get/unset model <值> --host <宿主>`，旧的单值文件仍读
   （读作驱动宿主那一格）；A 的派发仍按「调用点名 > 线 `model` > 项目层 > `DSH_CONDUCT_MODEL` >
   宿主缺省」把点名的 route 整格交给执行者。本树 `model` 仍是单词旋钮、派发链不读它——会话的模型
@@ -125,6 +131,12 @@ JSON Schema 与逐份对应的合成样本、公共词表与一个零依赖校�
   config 文件层照严读当场点名退出；本树的单值串在 A 读作驱动宿主的 route。共享 schema 两种形状
   都收（夹具逐字节照收），换手时模型路由的丢失因此是两树认下的一面：缺的那格照各层的回退读，
   记录照常成立。
+- **`roster` 词族与机器级名册**（A 自 72a9a5b 起）：A 新增共享词组 `roster`（`list` / `set` / `rm` /
+  `policy`）与机器级名册 `<home>/.superworker/roster.json`（`policy` 加 `entries`，至多 20 条、
+  显示宽 200 封顶）——名册是宿主群共享的路由注册表，读者是「互探在线宿主」的那一层；本树面前没有
+  宿主注册表，模型归 spawner 链当场定，名册无处可服务，机制与四词都不搬。词表照收：words.json 已
+  vendor（连同 cb191d5 的 check.mjs 校验逻辑），四词在 `SHARED_GROUP_WORDS_NOT_SERVED_YET` 里
+  全记 pending（顶层动词常量未动，两个常量的住处见下一条）。
 - **`hosts` 与 `cycle preflight` 两词**：A 的宿主发现词与按生效宿主分组的只读预检，答的都是「哪个
   宿主来开这些节点」；本树没有宿主注册表可问，`spawner` 选路链自己就是答案。两词不搬，
   `fixtures/cross-harness/words.json` 照收，本树词面的容差记在
@@ -136,9 +148,13 @@ JSON Schema 与逐份对应的合成样本、公共词表与一个零依赖校�
   `spawn_error` 且不认领任何节点；本树的会话一半背后永远站着一份 spawner 脚本，失败面是降级标记
   加非零退出——「无 opener 的进程」这个状态在本树不存在，搬来只会指一件不会发生的事。
 - **后台中继故障格**（A 自 0e2f5ad 起）：A 的宿主替后台会话做中继，把最近一次中继失败按节点记进
-  `meta/relay-faults/<节点 id>.json`，plan 读数随之多一行 `fault:`；本树的会话由 spawn 链当场开出，
+  `meta/relay-faults/<节点 id>.json`，plan 读数随之多一行 `fault:`。落格的一手在引擎（source
+  `advance`，`advance` 内部落写），宿主只在 `advance` 调用本身抛错时以 source `relay` 补记；详情
+  压成单行、240 字封顶（自 971c8ea / 70c2dd1 / cef005e 起收敛）。本树的会话由 spawn 链当场开出，
   失败当场答给调用方——没有「后台中继」这个角色，也就没有要持久化的最后一次失败，机制与读数行
   整体不搬。
+- **插件事件单槽格**（A 自 a349d84 起）：引擎按（线，插件）各留一格最近事件在 `meta/plugin-events/`
+  下；读者只有 A 的面板与 gateway，本树没有读者——没有读者的格子不落盘，机制不搬。
 - **面板全部**（milestone cards/tab、spark pane、overview map、settings pages）：它们画在 DSH 的
   Web 面板上；本树没有面板，读者看的是 `sw cycle list` / `sw dag list` / `sw doctor` 的文本。
 - **宿主 fork、线锚写入、逐轮 compact**：验收轮在 A 由宿主从路由会话 fork 开出，宿主写
@@ -173,8 +189,10 @@ JSON Schema 与逐份对应的合成样本、公共词表与一个零依赖校�
 
 节点记录只有名字与几个格子：`title`、`mode`、`weight`、`status`、`dependencies`，加 `inserted_by`
 （插件插进来的节点才带，落 dedupe 身份）与 `approved_at`（批一次交付的资格，按交付算）；会话 id
-另有住处——本机的 `meta/sessions/<节点 id>.json`，`dag info` 把它并进读数。**节点要什么、怎么
-算过，住在 `nodes/<id>/` 的两份文件里**，记录里没有第二个格子装它：
+另有住处——本机的 `meta/sessions/<节点 id>.json`，`dag info` 把它并进读数；条目的 `host` 格两边
+都写诚实的开房者——A 的 run 条目写实际宿主名（自 3ac282a 起，不再硬编码），本树的会话笔记经
+`host_of(spawner)` 写实际 spawner 的词。**节点要什么、怎么算过，住在 `nodes/<id>/` 的两份文件里**，
+记录里没有第二个格子装它：
 
 | 文件 | 写什么 | 谁能改 |
 |---|---|---|
@@ -205,6 +223,10 @@ JSON Schema 与逐份对应的合成样本、公共词表与一个零依赖校�
   的整数）：旋钮门在种类门之上再过一遍，写侧低于下限的值按名拒掉（拒绝句里下限替掉种类本来的
   0）、读侧当没说回退，与种类外的值同一口径；不带 `floor` 的 count 保持种类原本的三态。
   旋钮格的 `default` 必写，`null` 是「没有出厂值」的唯一写法——缺格或写了种类不收的值，都是声明问题，整份声明退到场外。
+  这张闭集是本树的：A 自 f3f132e 起把 `routes`（按宿主分键的模型路由表）向插件声明打开，连带插件
+  三件套 `*_host` / `*_model(routes)` / `*_on_offline`（skip / fallback / wait 三档），引擎表里另有
+  generic 的 `host` 旋钮（node/cycle 两层）；本树的五种不变——「谁去开」在本树的答法是 `spawner`，
+  带 routes 格的声明在本树就是声明问题，整份退场。
 - **声明的键是闭集，出表的键是声明问题**：声明顶层与每个格子（旋钮 / 读数 / 度量 / 来源 / 命令 /
   指南）各对一张名单，未知键当场点名（键名加名单收哪几个），整份声明先退到场外——声明能说什么，以
   这份核心真正服务的格子为准，多写一格也不会被悄悄忽略（`recommended` 随其退场已从名单上摘除，
@@ -237,12 +259,16 @@ JSON Schema 与逐份对应的合成样本、公共词表与一个零依赖校�
 一个操作一个词，词的样子两边一致：
 
 - `dag add` 的标题恰好一个词，整批登记走 `--from-file`（一份行文件，整批一次图写，坏行、悬空依赖、
-  成环在写之前拒掉）；`--cycle <线>` 让新节点出生即染进那条线——单个标题是两次串行写、图先落，
+  成环在写之前拒掉）；行可带可选的节点层 `config` 对象——键值过本树自己的旋钮表与层门（种类加
+  floor），无效键值整批拒、一字不落，合法者随图写同事务落 `nodes/<id>/config.json`（`config get
+  --node` 读回的 source 就是 node）；`--cycle <线>` 让新节点出生即染进那条线——单个标题是两次串行写、图先落，
   染色被拒节点留在图上读 `unassigned`；带上 `--from-file` 则整批染进一条线（线是这次调用的、
   行文件的格子里没有它），线在落图前解析，不在册整批拒、一字不落，在册则连图带色一次事务落盘；
-  `dag split <节点> --from-file` 用同一份行文件把一个未开始的节点整体换成子图；`dag rm` 把
+  `dag split <节点> --from-file` 用同一份行文件把一个未开始的节点整体换成子图（行的 `config`
+  同判据）；`dag rm` 把
   被删节点的 id 从各线 `nodes` 子图、`holding` 与 `path` 步里摘除（摘掉即视为没走过），与图写
-  同锁同事务、半写即回滚；`dag search` 默认只比标题，`--verbose` 才读 `spec.md` 正文
+  同锁同事务、半写即回滚；`dag search` 默认只比标题，`--verbose` 才读 `spec.md` 正文；旗标形的
+  标题与设置值经 `--` 终结子按位置收，两边同判
 - `dag validate` 判三条会坏图的：成环、悬空依赖、同一条边写两遍。孤立节点是一条读数，报出来，不判失败
 - `instruction add` 只记「说给人听的话」；**跑多远、何时停不在这份清单里**
 - `spark` 的五个词（`add <title>` / `promote <id> --node <id>|--cycle <名>` / `done <id>` /
@@ -251,14 +277,19 @@ JSON Schema 与逐份对应的合成样本、公共词表与一个零依赖校�
   去向是调用方的原话，一字不改地落进 `promoted_to`；`done` 记下管线外已完成，不碰图；创建节点或开线是调用者自己的另一步
 - 这条线自己的旋钮走 `config set <键> <值> --cycle <线>`，两边的词面一致、`when_shelved` 与
   `parallel` 的落点也一致（线自己的格子坐在最窄处，沿链向下继承到项目层、全局层；宽度的出厂
-  格是 1，搁置的出厂格是 `stop`）；`when_shelved` / `model` 两个名字两边都在，`model` 收线层与
-  项目层（宽读回答该线继承的 route，`--cycle <id>` 才带线自己的），`spawner` 是本树的词（A 的
+  格是 1，搁置的出厂格是 `stop`）；`when_shelved` / `model` 两个名字两边都在，`model` 本树收线层与
+  项目层（宽读回答该线继承的 route，`--cycle <id>` 才带线自己的；A 的同名格子连 node 层也收，见
+  第 1 节），`spawner` 是本树的词（A 的
   宿主自己开会话，没有「谁去开」可选），而 `model` 的
-  **读者**两边不同：A 的派发把它路由给执行者，本树的派发链不读它（见第 1 节的差异清单）。插件的旋钮
+  **读者**两边不同：A 的派发把它路由给执行者，本树的派发链不读它（见第 1 节的差异清单）。
+  写侧的帮助面两边各一面：A 的 `config set` / `config unset` 把键候选按目标层收窄（窄层专属键要求
+  点名那一层）；本树的候选不随层收窄（恒是全表，见第 1 节「旋钮名单的出处」），层不收的键由写侧
+  点名拒绝——门在写侧，是本树的答法。插件的旋钮
   （`review_auto`、`max_review_rounds`、`file_split`、`split_line_threshold`，加 `code` 套件的
   三样 `code` / `test_tier` / `doc_sync`）走同一条链，细参除外
-  ——`file-split` 的五样细参（排除清单、单次上限、两扇 regrow 门）刻意不进设置链，只从
-  `.superworker/config.json` 直读，形状不对的值读作出厂默认
+  ——`file-split` 的四样细参（两份排除清单、两扇 regrow 门）刻意不进设置链，只从
+  `.superworker/config.json` 直读，形状不对的值读作出厂默认；单次上限那格已两边退场（自 6b75396
+  起）——一次收尾一枚节点的天花板跟着插件门的契约走，不占细参表
 - `config list` 印一张**带类型的 JSON 文档**：一键一行，`"key": {"value": <生效值>, "source": <层词>}`——层是层自己的词（`project` / `cycle` / `global` / `node` / `builtin`），值带类型（数是数、开关是词）；只有 `list` 报层，`config get` 只印值。`config describe` 的词面（`sw config describe [键…] [--project|--cycle <id>|--node <id>|--global]
   [--all] [--verbose]`，三枚窄层旗标互斥）：不点名键，答点名范围内**生效**的每个旋钮——种类与合法值、出厂
   缺省、收哪几层、生效值与其来自的层；每个旋钮的一行含义默认不带（来读值的调用方已经带着含义来），`--verbose`

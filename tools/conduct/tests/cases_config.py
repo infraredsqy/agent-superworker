@@ -262,11 +262,11 @@ class TestConfig(unittest.TestCase):
         built-in name is named, and the sentence each width carries is the cell's own answer
         (`spawner` the line layer alone, `starter_preset` the global layer alone, `model` the
         line and project layers, the chain knobs all four)."""
-        from conduct.state import knobs
+        from cases_knobs import knobs
         proc = self.state('config', '--help')
         self.assertEqual(0, proc.returncode, proc.stderr)
         text = proc.stdout
-        for key in knobs.BUILTIN:
+        for key in knobs().BUILTIN:
             self.assertIn(key, text, f'the layer enumeration must name {key}')
         for sentence in (
             '`max_agents`, `worktree_mode` and `answer` take the two wide layers (project, global)',

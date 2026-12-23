@@ -47,11 +47,12 @@ The order of the questions, cheapest first:
    read simply contributes nothing: a close without readable facts inserts nothing;
 4. the filter: binary files, build/dependency directories, lockfiles and pure data / document
    suffixes are out; the survivors are counted, and only those at the line cross;
-5. the pick: at most `max_per_close` files (one by default), the heaviest first.
+5. the pick: the heaviest first, one table -- the offer is the table's head, the one node a
+   close's door lands.
 
 The knobs `file_split` / `split_line_threshold` are declared in `plugin.json` and ride the whole
-settings chain; the fine-grained values (the exclusion lists, the per-close cap, and the two regrow
-doors a vetoed file must pass to trigger again -- new lines and rise) are read out of this project's
+settings chain; the fine-grained values (the exclusion lists, and the two regrow doors a vetoed
+file must pass to trigger again -- new lines and rise) are read out of this project's
 settings document, which the ctx hands over (`ctx.project_settings`) and are deliberately not
 declared -- they must not appear in the settings chain, only in the file. An unreadable value reads
 as its factory default, never as an error: a typo in a hand-edited list must not stop a close.
@@ -123,9 +124,6 @@ DEFAULT_EXCLUDE_EXTS = (
     '.csv', '.tsv', '.xml', '.svg', '.html', '.htm',
 )
 
-#: How many split nodes one close may insert at most.
-DEFAULT_MAX_PER_CLOSE = 1
-
 #: How much a vetoed file must grow past its snapshot before it may trigger again. Two doors, and
 #: either one opens: the file has gained `regrow_lines` lines over the vetoed count (300 at the
 #: factory), or it has gained `regrow_ratio` of it (30% at the factory) -- the absolute door answers
@@ -195,13 +193,11 @@ def fine_values(settings) -> dict:
     """The fine-grained values of one project, out of the settings document the ctx hands over
     (`ctx.project_settings`, which reads `.superworker/config.json` in the engine's one spelling and
     answers `None` for a file that is absent, unreadable or not an object): the exclusion lists, the
-    per-close cap, the two regrow doors. Only the project layer is read -- these cells are not
-    declared knobs, they have no chain, and a value that does not fit its shape reads as the factory
-    default."""
+    two regrow doors. Only the project layer is read -- these cells are not declared knobs, they
+    have no chain, and a value that does not fit its shape reads as the factory default."""
     out = {
         'dirs': list(DEFAULT_EXCLUDE_DIRS),
         'exts': list(DEFAULT_EXCLUDE_EXTS),
-        'max_per_close': DEFAULT_MAX_PER_CLOSE,
         'regrow_lines': DEFAULT_REGROW_LINES,
         'regrow_ratio': DEFAULT_REGROW_RATIO,
     }
@@ -214,9 +210,6 @@ def fine_values(settings) -> dict:
     exts = _list_of(parsed.get('split_exclude_ext'))
     if exts is not None:
         out['exts'] = exts
-    maximum = _int_of(parsed.get('split_max_per_close'), 1)
-    if maximum is not None:
-        out['max_per_close'] = maximum
     regrow_lines = _int_of(parsed.get('split_regrow_lines'), 0)
     if regrow_lines is not None:
         out['regrow_lines'] = regrow_lines
@@ -408,7 +401,8 @@ def regrown(memory: dict, file: str, lines, fine: dict) -> bool:
 
 def pick_candidates(changed, options: dict) -> list:
     """The candidates one close offers, from the changed files: through the filter, counted, at the
-    line, past their veto -- heaviest first, at most `max_per_close` of them. The pick is a pure
+    line, past their veto -- heaviest first. The door contract lands one node per offer, so the
+    caller offers the table's head; there is no per-close knob to widen it with. The pick is a pure
     function over facts the caller read, so a rehearsal and a real close pick the same files.
     `count_of` hands in the line count (the caller knows which tree a path is relative to); `None`
     counts as "not readable as text", and such a file is never a candidate."""
@@ -427,7 +421,7 @@ def pick_candidates(changed, options: dict) -> list:
             continue
         rows.append({'file': file, 'lines': lines})
     rows.sort(key=lambda row: (-row['lines'], row['file']))
-    return rows[:max(1, fine['max_per_close'])]
+    return rows
 
 
 def _count_project_file(root: Path, file: str):
@@ -575,8 +569,8 @@ def offer(ctx):
     if row is None:
         return None
     # One offer per close, the heaviest candidate: the door contract lands one node per offer, so
-    # the per-close cap is a ceiling to pick inside, never an amplifier -- the spec's "one split
-    # node at most, even when many files crossed at once" is also the shape the door itself answers.
+    # the head of the picked table is the whole offer -- the spec's "one split node at most, even
+    # when many files crossed at once" is also the shape the door itself answers.
     return {
         'title': f'Split: {row["file"]} ({row["lines"]} lines)',
         'identity': IDENTITY,

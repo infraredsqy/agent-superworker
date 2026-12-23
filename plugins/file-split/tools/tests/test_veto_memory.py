@@ -314,15 +314,32 @@ class TestThePatrolFacts(RepoCase):
         self.fine(split_exclude_ext='.py')
         self.assertIsNone(file_split.offer(self.patrol()), 'the configured exclusion did not hold')
 
-        # a config whose only extra key is a typo: nothing of it is read, the close goes on
+        # a config whose only extra keys are a typo and the retired per-close cap: the typo is not
+        # read, the retired cap is not a key any more, and the close goes on
         self.write('.superworker/config.json',
-                   json.dumps({'split_max_per_close_typo': 5}, ensure_ascii=False))
+                   json.dumps({'split_regrow_lines_typo': 5, 'split_max_per_close': 3},
+                              ensure_ascii=False))
         made = file_split.offer(self.patrol())
         self.assertTrue(made, 'a typo in the config stopped the close')
         settings = json.loads((self.root / '.superworker' / 'config.json').read_text(
             encoding='utf-8'))
-        self.assertEqual(1, file_split.fine_values(settings)['max_per_close'],
-                         'a typo key was read as a value')
+        fine = file_split.fine_values(settings)
+        self.assertEqual(300, fine['regrow_lines'], 'a typo key was read as a value')
+        self.assertNotIn('max_per_close', fine, 'the retired per-close cap came back')
+
+    def test_the_pick_returns_the_whole_table_and_no_cap_knob_widens_or_tightens_it(self):
+        """The candidates one close offers are the whole crossing table, heaviest first: the offer
+        is its head, and no per-close cell in the config widens or tightens the pick -- the retired
+        cap reads as any unknown key, nothing of it."""
+        fine = file_split.fine_values({'split_max_per_close': 9})
+        self.assertNotIn('max_per_close', fine)
+        rows = file_split.pick_candidates(
+            ['a/big.py', 'b/bigger.py', 'docs/never.md', 'b/unreadable.py'],
+            {'threshold': 10, 'fine': fine, 'memory': {},
+             'count_of': lambda file: {'a/big.py': 50, 'b/bigger.py': 90,
+                                       'docs/never.md': 500, 'b/unreadable.py': None}[file]})
+        self.assertEqual(['b/bigger.py', 'a/big.py'], [row['file'] for row in rows],
+                         'the pick is not the whole crossing table, heaviest first')
 
     def test_committed_work_is_invisible_to_no_one(self):
         """A worker that committed before the close still counts: in the root, the commits since the

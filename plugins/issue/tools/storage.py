@@ -218,7 +218,12 @@ def _segment_prefix(dir_name: str):
 
 def repoint_plan_paths(project_root, change: dict) -> dict:
     """Repoint the pool's `plan_path` values that name one record directory, and answer the two
-    counts the migration's report carries.
+    counts the migration's report carries -- two separate readings, not one: `pending` is how many
+    values still named the old directory when the pool's own writer was asked (counted off the
+    values before any replacement ran), `rewritten` is how many of those actually moved. The
+    migration's report states both and warns when a value still names the old directory after the
+    writer ran -- the two stay apart so a value that was seen but not repointed is exactly the case
+    the warning names.
 
     **The pool's owner writes it, under the pool's own lock.** The engine's migration renames the
     record directory and hands the two directory names over (it reads no byte of `issues.json`);
@@ -240,10 +245,12 @@ def repoint_plan_paths(project_root, change: dict) -> dict:
             plan_path = issue.get('plan_path')
             if not isinstance(plan_path, str):
                 continue
+            if prefix.search(plan_path) is None:
+                continue
+            pending += 1
             replaced = prefix.sub(lambda match: f'{match.group(1)}{to}/', plan_path)
             if replaced == plan_path:
                 continue
-            pending += 1
             issue['plan_path'] = replaced
             rewritten += 1
         if rewritten:

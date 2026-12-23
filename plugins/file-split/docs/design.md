@@ -46,18 +46,17 @@
 ## 过滤与细参
 
 排除两类：**目录**（构建产物、依赖、缓存等，按路径段匹配）与**纯数据/文档后缀**（lockfile、
-JSON、YAML、Markdown 之类）。五样细参——两份清单（`split_exclude_dirs` / `split_exclude_ext`）、
-**单次上限**（`split_max_per_close`）、以及**否决再触发的两扇门**（新增行数 `split_regrow_lines`、
-涨幅 `split_regrow_ratio`）——都从本项目的 `.superworker/config.json` 直接读，刻意往设置链外走
-一步：它们不出现在 `config set` 的候选里，只在文件里。形状不对的值读作出厂默认——手改文件打错
-一个字，拦不住任何一次收尾。
+JSON、YAML、Markdown 之类）。四样细参——两份清单（`split_exclude_dirs` / `split_exclude_ext`）、
+以及**否决再触发的两扇门**（新增行数 `split_regrow_lines`、涨幅 `split_regrow_ratio`）——都从
+本项目的 `.superworker/config.json` 直接读，刻意往设置链外走一步：它们不出现在 `config set`
+的候选里，只在文件里。形状不对的值读作出厂默认——手改文件打错一个字，拦不住任何一次收尾。
 
 ## 单次上限与去重
 
-**一次收尾最多插一枚拆分节点，超限的文件里挑最重的那个。** 这条上限也是插件门自己的形状：一次
-`offer` 至少交一份 offer，收尾一道门至多落一枚节点——`split_max_per_close` 是在这份天花板之内
-再收紧的旋钮，把它调大也放大不出批量插节点。「当前 Cycle 内已有未完成的 `sw-split` 节点就不再
-插」认的是节点记录里 `inserted_by` 那一格身份，圈在本线自己的子图内。
+**一次收尾最多插一枚拆分节点，超限的文件里挑最重的那个。** 这条上限跟着插件门的契约走：一次
+`offer` 至少交一份 offer，收尾一道门至多落一枚节点——挑文件把超限候选按最重排成一表，交出去的
+只是表头那一枚，这份天花板也就不出现在细参表里。「当前 Cycle 内已有未完成的 `sw-split` 节点就
+不再插」认的是节点记录里 `inserted_by` 那一格身份，圈在本线自己的子图内。
 
 ## 否决记忆
 

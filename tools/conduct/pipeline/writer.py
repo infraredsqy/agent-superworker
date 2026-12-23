@@ -10,6 +10,7 @@ line's own work in the same pass that lands it.
 from __future__ import annotations
 
 import os
+import sys
 import time
 from pathlib import Path
 
@@ -112,28 +113,58 @@ def _children(directory: Path) -> set:
         return set()
 
 
-def _restore(project: Path, before: dict) -> None:
+def _rmdir_with_retry(directory: Path, attempts: int = 4) -> None:
+    """One directory tree gone, retried while the disk briefly refuses it (a reader of a file
+    inside it still closing).
+
+    A rollback that throws on its first busy reading would stop the restore round and mask the
+    error that caused it, so this one primitive exists beside the file removal the tree shares
+    (`jsonio.unlink_with_retry`): the shared door answers a plain file, and a directory needs its
+    own loop here.
+    """
+    import shutil
+    for attempt in range(attempts):
+        try:
+            shutil.rmtree(directory)
+            return
+        except OSError:
+            if attempt == attempts - 1:
+                raise
+            time.sleep(0.05 * (attempt + 1))
+
+
+def _restore(project: Path, before: dict) -> list:
     """Put the round's records back the way they were: the two record files by their bytes, and the
     directories this round laid down (node directories, session notes) by removal -- the snapshots
-    do not carry them, and left behind they would name nodes no record holds."""
+    do not carry them, and left behind they would name nodes no record holds.
+
+    The rollback is a round of its own: every snapshot's restore and every discarded name is
+    attempted, each one on its own -- a step that fails is collected and the round goes on, so one
+    stuck file cannot leave the transaction standing half-rolled-back. The collected lines are the
+    answer: an empty list is a rollback that finished cleanly, and the caller turns a non-empty one
+    into the aggregate error (the round's own error stays the cause either way).
+    """
+    failures = []
+    unlink_with_retry = _loader().load_shared('jsonio').unlink_with_retry
     for path, data in before['files'].items():
         if data is None:
             continue                      # the file was not there before: nothing to put back
         try:
             path.write_bytes(data)
-        except OSError:
-            pass
-    import shutil
+        except OSError as e:
+            failures.append(f'restore {path}: {e}')
     for directory, names in before['dirs']:
-        for name in _children(directory) - names:
+        current = _children(directory)
+        for name in current - names:
             target = directory / name
-            if target.is_dir():
-                shutil.rmtree(target, ignore_errors=True)
-            else:
-                try:
-                    target.unlink()
-                except OSError:
-                    pass
+            try:
+                if target.is_dir():
+                    _rmdir_with_retry(target)
+                else:
+                    unlink_with_retry(target)
+            except OSError as e:
+                failures.append(f'discard {target}: {e}')
+    return failures
 
 
 def _applied_transaction(project: Path, action: dict) -> dict:
@@ -146,6 +177,12 @@ def _applied_transaction(project: Path, action: dict) -> dict:
     (the graph's `nodes/`, the session notes) -- and a failure puts all of it back before the
     error travels on. What the plan promised but never applied (its commands still in hand) is
     not here: this is the writing word's guarantee, not the reader's.
+
+    A rollback that completes cleanly hands the body's error on as it is. When the rollback itself
+    could not finish, one aggregate error travels instead, with the body's own error as its cause:
+    the reason the transaction rolled back is the error a reader needs first, and a disk failure of
+    the rollback must never take its place -- the aggregate names every step that failed so a
+    person knows the record is not byte-clean.
     """
     ledger = ledger_dir(project)
     before = {
@@ -156,8 +193,13 @@ def _applied_transaction(project: Path, action: dict) -> dict:
     }
     try:
         return apply(project, action=action)
-    except Exception:
-        _restore(project, before)
+    except Exception as error:
+        failures = _restore(project, before)
+        if failures:
+            raise RuntimeError(
+                'the round failed, and its rollback did not finish cleanly -- the original '
+                'failure is the cause, and these rollback steps failed too:\n'
+                + '\n'.join(f'  - {line}' for line in failures)) from error
         raise
 
 
@@ -530,8 +572,19 @@ def apply(project, cycle_id: str | None = None, action: dict | None = None) -> d
                         # The aftermath of a half-landed insertion: the node is on the graph but
                         # uncolored, so the recovery colors it in anyway -- a landed node is this
                         # line's work, never left to read as unowned (the subgraph would read
-                        # finished over work nobody owns). The landing's own failure still raises.
-                        _color_insertion(project, action, half.node_id)
+                        # finished over work nobody owns). The recovery coloring is tolerance too:
+                        # it runs, but its own failure folds into one WARNING line and never
+                        # replaces the landing's error this round is already reporting -- a
+                        # recovery that threw over it would hide the reason the landing failed.
+                        # The landing's own failure still raises.
+                        try:
+                            recovery = _color_insertion(project, action, half.node_id)
+                            if recovery is not None:
+                                seam.run(recovery, project)
+                        except (Exception, SystemExit) as color_error:   # noqa: BLE001 -- tolerant at runtime
+                            print(f'WARNING: coloring landed node {half.node_id[:8]} into cycle '
+                                  f'{action.get("cycle")!r} failed: {color_error}',
+                                  file=sys.stderr)
                         raise
                     ran.append(insertion.fill_all(list(add), node_id))
                     # The inserted node colors into this line's subgraph: it is this line's work

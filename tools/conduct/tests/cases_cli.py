@@ -269,7 +269,9 @@ class TestRobustness(Base):
 
         The closing call is the action with several commands in it (close the node, mark it in the
         DAG, park the cycle or pin the next node), so it is where a mid-way failure is reachable at
-        all -- and the message has to say how far it got.
+        all -- and the message has to say how far it got. The settle is the whole round behind one
+        rollback (`_applied_transaction`), so the same failure also proves the other half: the
+        records go back byte for byte, no half record left behind.
         """
         sb = self.make()
         sb.add_node(NODE, 'UI design', mode='auto')
@@ -289,8 +291,103 @@ class TestRobustness(Base):
 
         with harness_dag_hook(sb.root), patched(pipeline, '_run', exploding):
             failure['on'], failure['n'] = 2, 0     # `cycle close` landed; the DAG mark blew up
+            before = sb.tree_hashes()
             with self.assertRaises(RuntimeError) as caught:
                 pipeline.settle(sb.root, 'cyc', NODE)
         self.assertIn('command failed', str(caught.exception))
         self.assertIn('already ran', str(caught.exception))
         self.assertIn('half-applied', str(caught.exception))
+        self.assertEqual(before, sb.tree_hashes(),
+                         'the rollback put both records back by their bytes')
+
+    def test_a_rollback_that_cannot_finish_travels_as_the_aggregate(self):
+        """A rollback step that fails does not stop the rest of the round, and the error that
+        travels names every failed step -- with the round's own error as its cause. A disk failure
+        of the rollback must never take the place of the reason the transaction rolled back."""
+        from cases_insertion import SECOND_SOURCE_IMPL, second_source_decl
+        from harness import plugins_dir, write_plugin
+
+        def broken_spec(project, node_id, spec):
+            raise OSError('the spec write refused')
+
+        def stuck_rmdir(directory, attempts=4):
+            raise OSError(f'stuck: {directory}')
+
+        sb = self.make()
+        sb.add_node(NODE, 'UI design', mode='auto')
+        sb.start_cycle()
+        sb.advance()                                         # claim, material (the drill)
+        sb.write_signal('cyc', NODE, 'completed', 'done', {'deliverable': 'x'})
+        ran = []
+
+        def recording(cmd, cwd):
+            ran.append(' '.join(str(c) for c in cmd))
+            return sb._run_tool_command(cmd, cwd)
+
+        ledger = sb.root / '.superworker'
+        with plugins_dir(sb.root / 'plugins'):
+            write_plugin(sb.root / 'plugins', 'second', second_source_decl(),
+                         SECOND_SOURCE_IMPL)
+            with harness_dag_hook(sb.root), patched(pipeline, '_run', recording), \
+                    patched(pipeline.insertion, 'write_spec', broken_spec), \
+                    patched(pipeline.writer, '_rmdir_with_retry', stuck_rmdir):
+                before_state = (ledger / 'state.json').read_bytes()
+                before_ideas = (ledger / 'ideas.json').read_bytes()
+                with self.assertRaises(RuntimeError) as caught:
+                    pipeline.settle(sb.root, 'cyc', NODE)
+        self.assertIn('rollback did not finish cleanly', str(caught.exception))
+        self.assertIn('discard', str(caught.exception), 'the failed step is named')
+        self.assertIn('stuck:', str(caught.exception))
+        # The chain reaches the landing: `apply` wraps a mid-way failure as "half-applied", and
+        # that wrapper -- the reason the round rolled back -- is the aggregate's cause.
+        cause = caught.exception.__cause__
+        self.assertIn('is on the graph', str(cause))
+        self.assertIn('half-applied', str(cause))
+        self.assertEqual(before_state, (ledger / 'state.json').read_bytes(),
+                         'the steps that could run still put the records back')
+        self.assertEqual(before_ideas, (ledger / 'ideas.json').read_bytes())
+        self.assertTrue(any('cycle add cyc' in line for line in ran),
+                        'the recovery coloring ran for the landed node')
+
+    def test_the_recovery_coloring_fails_into_a_warning_and_never_masks_the_landing(self):
+        """A recovery coloring that throws folds into one WARNING line on stderr; the landing's own
+        error is the one that raises -- a recovery must never replace the failure it was recovering
+        from."""
+        import contextlib
+        import io
+        from cases_insertion import SECOND_SOURCE_IMPL, second_source_decl
+        from harness import plugins_dir, write_plugin
+
+        def broken_spec(project, node_id, spec):
+            raise OSError('the spec write refused')
+
+        def broken_color(project, action, node_id):
+            raise RuntimeError('the coloring refused')
+
+        sb = self.make()
+        sb.add_node(NODE, 'UI design', mode='auto')
+        sb.start_cycle()
+        sb.advance()
+        sb.write_signal('cyc', NODE, 'completed', 'done', {'deliverable': 'x'})
+        ledger = sb.root / '.superworker'
+        with plugins_dir(sb.root / 'plugins'):
+            write_plugin(sb.root / 'plugins', 'second', second_source_decl(),
+                         SECOND_SOURCE_IMPL)
+            with harness_dag_hook(sb.root), patched(pipeline, '_run', sb._run_tool_command), \
+                    patched(pipeline.insertion, 'write_spec', broken_spec), \
+                    patched(pipeline.writer, '_color_insertion', broken_color):
+                before_state = (ledger / 'state.json').read_bytes()
+                before_ideas = (ledger / 'ideas.json').read_bytes()
+                stderr = io.StringIO()
+                with contextlib.redirect_stderr(stderr):
+                    with self.assertRaises(RuntimeError) as caught:
+                        pipeline.settle(sb.root, 'cyc', NODE)
+        self.assertIn('WARNING: coloring landed node', stderr.getvalue())
+        self.assertIn('the coloring refused', stderr.getvalue())
+        self.assertIn('the spec write refused', str(caught.exception),
+                      'the landing\'s error is the one that raises')
+        self.assertIsInstance(caught.exception.__cause__,
+                              pipeline.insertion.HalfLandedInsertion,
+                              'the landing is what the half-applied wrapper carries')
+        self.assertEqual(before_state, (ledger / 'state.json').read_bytes())
+        self.assertEqual(before_ideas, (ledger / 'ideas.json').read_bytes())

@@ -12,6 +12,7 @@ disable-model-invocation: true
 > handing back exactly one verdict.
 > Subagents: yes, one layer (acceptance investigation and localized small fixes), bounded by
 > `config get max_agents`; dispatched subagents stop and report if they read this file.
+> Review self-declaration: this skill is the line's acceptance review itself — run as a `method:` skill, it does not sit under an outer review loop.
 
 ## Role
 

@@ -10,6 +10,7 @@ disable-model-invocation: true
 > Caller: a conductor (a pipeline node conductor or the user's session).
 > Responsibility: repair eligible pool entries until the caller's target criterion (metric threshold or batch completion) is met.
 > Dispatches subagents: yes, one layer (Fix / Review); if a dispatched executor reads this file, stop and report back.
+> Review self-declaration: run as a `method:` skill, this one skips the outer review loop — the Fix → Review pass each batch runs is its review.
 
 All entries come from the issue pool; tools and conventions live in [`./pool.md`](./pool.md). **The caller defines the scope** (pipeline node `spec.md`, insertion note, or user instruction)—never expand scope to the whole repository, and stop as soon as the criterion is met.
 

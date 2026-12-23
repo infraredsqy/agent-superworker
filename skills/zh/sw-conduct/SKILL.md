@@ -132,7 +132,6 @@ sw instruction list --node <节点id> --project <项目根绝对路径>
 
 - `report.md` 等执行回执保持简洁（几十行）：做了什么、改了哪、核验读数，一行一条；一个节点只留一份 `report.md`。
 - 只写读者手上没有的信息；过期读数直接覆盖或删除，不留旧指针。
-- 面向用户的汇报（收尾、停手、checkpoint）遵守 [`../shared/superworker/talking.md`](../shared/superworker/talking.md)。
 
 ## 收尾
 
@@ -152,6 +151,7 @@ sw instruction list --node <节点id> --project <项目根绝对路径>
 
 - **进入第 6 步前，读 [`docs/close-and-handoff.md`](docs/close-and-handoff.md)**——第 6、9 步的读数与动作处理以它的章节为准。
 - **手动触发（无 `[pipeline]`）**：跳过第 6、9 步，完成提交推送并向用户汇报产物位置即可。
+- **面向用户的沟通只发生在为人停下的那一刻**：仅当本轮真的要停下来等人时读取并遵守 [`../shared/superworker/talking.md`](../shared/superworker/talking.md)——`manual` 模式的对话、`checkpoint` 停点，或 `auto` 模式遇卡死 / 需求冲突上报。等 subagent 回来、或 `auto` 模式下正常跑完收尾，都不属于这类停点，不读它。
 
 ## 参照与反模式
 

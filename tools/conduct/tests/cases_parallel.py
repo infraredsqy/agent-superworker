@@ -38,6 +38,7 @@ import tempfile
 import time
 import unittest
 from pathlib import Path
+from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
@@ -224,6 +225,68 @@ class TestSpawnClaim(unittest.TestCase):
         self.assertNotEqual(proc.returncode, 0)
         self.assertFalse(self.claim.exists(),
                          'a failed spawn must leave the prompt free for the manual retry')
+
+    # ── the claim under the record lock (driven on the writer's own path) ────
+
+    def test_an_unreadable_claim_fails_closed(self):
+        """A claim the disk will not let anybody read cannot prove its writer dead: the gate keeps
+        the cell spoken for instead of falling through to the staleness rule -- a transient disk
+        error must not open a duplicate session. (Driven on `dispatch_cells` itself: the patches
+        hold the writer's own seams, and the only spawner in reach is this stub.)"""
+        self.claim.write_text('99999 started just-now', encoding='utf-8')
+        touched = self.sb.root / 'spawner-ran.txt'
+        spawner = self.stub('probe.ps1',
+                            body=f"Set-Content -Path '{touched.as_posix()}' -Value 1\n")
+
+        def unreadable(claim):
+            raise PermissionError(f'busy: {claim}')
+
+        with mock.patch.object(pipeline.writer, '_read_claim_body', unreadable):
+            with self.assertRaises(RuntimeError) as caught:
+                pipeline.dispatch_cells(self.sb.root, 'cyc', spawner=spawner, dry_run=False)
+        self.assertIn('already spoken for', str(caught.exception))
+        self.assertTrue(self.claim.exists(), 'the unreadable claim stays where it is')
+        self.assertFalse(touched.exists(), 'the spawner was never asked')
+
+    def test_a_claim_that_vanished_is_created_again(self):
+        """A claim that vanished before it could be judged is nobody's: the gate goes around and
+        creates its own, and the cell opens."""
+        touched = self.sb.root / 'spawner-ran-2.txt'
+        spawner = self.stub('probe-2.ps1', body=(
+            f"Set-Content -Path '{touched.as_posix()}' -Value 1\n"
+            "Write-Output 'spawned: session session-stub (node session)'\n"))
+
+        def vanished(claim):
+            claim.unlink(missing_ok=True)      # the writer gave up mid-write and took it back
+            raise FileNotFoundError(claim)
+
+        with mock.patch.object(pipeline.writer, '_read_claim_body', vanished):
+            receipt = pipeline.dispatch_cells(self.sb.root, 'cyc', spawner=spawner, dry_run=False)
+        self.assertEqual(1, len(receipt['spawned']))
+        self.assertTrue(touched.exists(), 'the gate created its own claim and the cell opened')
+
+    def test_the_started_stamp_is_reread_under_the_claim(self):
+        """The claim re-reads the cell under the record lock: a stamp that landed while this call
+        was preparing its material is a cell already spoken for, whatever the dispatch list read
+        outside it said."""
+        touched = self.sb.root / 'spawner-ran-3.txt'
+        spawner = self.stub('probe-3.ps1',
+                            body=f"Set-Content -Path '{touched.as_posix()}' -Value 1\n")
+        forged = self.sb.root / 'forged-started'
+        calls = {'n': 0}
+
+        def late_stamp(project, cycle_id, node_id):
+            calls['n'] += 1
+            if calls['n'] == 1:
+                return self.sb.root / 'nowhere'      # the dispatch list reads no stamp
+            forged.write_text('0 started (forged)\n', encoding='utf-8')
+            return forged                            # the claim's re-read finds one
+
+        with mock.patch.object(pipeline.writer, 'started_marker', late_stamp):
+            with self.assertRaises(RuntimeError) as caught:
+                pipeline.dispatch_cells(self.sb.root, 'cyc', spawner=spawner, dry_run=False)
+        self.assertIn('already spoken for', str(caught.exception))
+        self.assertFalse(touched.exists(), 'the spawner was never asked')
 
 
 class TestOneNodeOneCycle(unittest.TestCase):

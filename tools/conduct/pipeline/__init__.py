@@ -103,6 +103,7 @@ __all__ = [
 
     # writer: apply(), and the three words built on it
     '_snapshot', 'resolve_spawner', 'spawn_session', 'clean_launch_dir',
+    'SpawnClaimed', 'SpawnClaimMissing',
     'apply', 'settle', 'dispatch_cells', 'advance',
 ]
 

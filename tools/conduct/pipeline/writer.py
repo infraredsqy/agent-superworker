@@ -192,6 +192,16 @@ def _claim_pid(body: str) -> int | None:
     return pid if pid > 0 else None
 
 
+def _read_claim_body(claim: Path) -> str:
+    """One existing claim's body, as the claim gate reads it.
+
+    Its own door so the failure shapes stay judgeable in one place: a claim that vanished before it
+    could be read raises `FileNotFoundError`, and any other read failure raises as it is -- the
+    gate answers each in its own way.
+    """
+    return claim.read_text(encoding='utf-8', errors='replace')
+
+
 def _claim_spawn(project: Path, cycle_id: str, node_id: str) -> tuple[bool, Path | None]:
     """Claim the right to start this node's session, exclusively.
 
@@ -203,46 +213,90 @@ def _claim_spawn(project: Path, cycle_id: str, node_id: str) -> tuple[bool, Path
     mtime alone would take the claim over mid-flight), and only a dead writer falls through to the
     `SPAWN_CLAIM_STALE_SECONDS` takeover.
 
+    The claim is taken under the project's ledger lock, and the cell is re-read on the disk as it
+    stands now inside it: a `started` stamp that landed while this call was preparing its material
+    is a cell already spoken for -- the same inside-the-lock re-read a settle judges its gates by.
+    Nothing else writes these two names while the record lock is held, so the exclusive creation
+    below cannot lose a race between two dispatches that both took the lock first; the EEXIST
+    reading stays for a claim left behind by a killed process all the same.
+
     Two takers in the window between an unlink and a rebuild would delete each other's FRESH claim,
     so the unlink is followed by the create itself as the re-check: the replacement is built with
     `O_CREAT | O_EXCL` again, and if it loses -- someone rebuilt the claim between the unlink and the
     open -- the loop re-reads THAT claim's pid and mtime and judges it from the top. Three rounds,
     then give up with the refusal; a caller that really is alone will win one of them, and a caller
     that is not must not win any.
+
+    A claim that cannot be READ fails closed: only a claim that vanished before it could be judged
+    (`FileNotFoundError` -- whoever wrote it gave up mid-write) sends the gate around for another
+    create; any other read failure keeps the cell spoken for, the rule a dispatching placeholder
+    answers by -- a claim nobody can read cannot prove its writer dead, and a transient disk error
+    must not open a duplicate session.
     """
     directory = launch_dir(project, cycle_id) / node_id
     directory.mkdir(parents=True, exist_ok=True)
     claim = directory / 'SPAWN.claim'
-    for _ in range(3):
-        try:
-            fd = os.open(claim, os.O_CREAT | os.O_EXCL | os.O_WRONLY)
-            with os.fdopen(fd, 'w', encoding='utf-8', newline='\n') as f:
-                f.write(f'{os.getpid()} started {time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())}')
-            return True, claim
-        except FileExistsError:
+    marker = started_marker(project, cycle_id, node_id)
+    lock = _loader().load_shared('ledgerlock')
+    with lock.ledger_lock(ledger_dir(project)):
+        # The one re-read under the lock: a session that opened while this call was preparing its
+        # material is a cell already spoken for, whatever the dispatch list read outside it said.
+        if marker.is_file():
+            return False, claim
+        for _ in range(3):
             try:
-                body = claim.read_text(encoding='utf-8', errors='replace')
-            except OSError:
-                body = ''
-            pid = _claim_pid(body)
-            if pid is not None and _host().pid_alive(pid):
-                return False, claim
-            try:
-                age = time.time() - claim.stat().st_mtime
-            except OSError:
-                age = 0.0
-            if age <= SPAWN_CLAIM_STALE_SECONDS:
-                return False, claim
-            try:
-                claim.unlink()
-            except OSError:
-                return False, claim
-            # The re-check and the rebuild are one step: the next round creates again with
-            # O_CREAT|O_EXCL, which only succeeds once the path is really gone; if another taker
-            # rebuilt it first, open raises FileExistsError on the spot, and that round re-reads the
-            # new claim's pid and mtime and walks the whole judgement again from the top. Three
-            # rounds and it returns with the refusal.
+                fd = os.open(claim, os.O_CREAT | os.O_EXCL | os.O_WRONLY)
+                with os.fdopen(fd, 'w', encoding='utf-8', newline='\n') as f:
+                    f.write(f'{os.getpid()} started '
+                            f'{time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())}')
+                return True, claim
+            except FileExistsError:
+                try:
+                    body = _read_claim_body(claim)
+                except FileNotFoundError:
+                    continue          # the claim vanished before it could be judged: create again
+                except OSError:
+                    return False, claim   # fail closed: unreadable keeps the cell spoken for
+                pid = _claim_pid(body)
+                if pid is not None and _host().pid_alive(pid):
+                    return False, claim
+                try:
+                    age = time.time() - claim.stat().st_mtime
+                except OSError:
+                    age = 0.0
+                if age <= SPAWN_CLAIM_STALE_SECONDS:
+                    return False, claim
+                try:
+                    claim.unlink()
+                except OSError:
+                    return False, claim
+                # The re-check and the rebuild are one step: the next round creates again with
+                # O_CREAT|O_EXCL, which only succeeds once the path is really gone; if another taker
+                # rebuilt it first, open raises FileExistsError on the spot, and that round re-reads
+                # the new claim's pid and mtime and walks the whole judgement again from the top.
+                # Three rounds and it returns with the refusal.
     return False, claim
+
+
+class SpawnClaimMissing(RuntimeError):
+    """A session that opened while its claim could not be written: that cell's own failure.
+
+    The claim (`started` stamp) is what keeps the next dispatch off a cell whose session is already
+    out, so success is never handed back without it. A stamp that cannot be written is therefore
+    not a warning riding a success -- it is this cell's failure, carrying the session it opened, so
+    a person can find the session and write the claim by hand.
+    """
+
+
+def _claim_missing_error(node_id: str, line: str, error: OSError | None) -> SpawnClaimMissing:
+    """The refusal of a claim that would not land: it names the session that is out already."""
+    session = _spawner().session_id_of(line)
+    opened = f'session {session}' if session else 'the session'
+    reason = f' ({error})' if error is not None else ''
+    return SpawnClaimMissing(
+        f'the `started` claim for {node_id[:8]} could not be written{reason}. '
+        f'{opened} is out already, but the claim that says so is missing: dispatching this cell '
+        f'again would open a second session. Write the claim before anything else.')
 
 
 class SpawnClaimed(RuntimeError):
@@ -268,12 +322,13 @@ def spawn_session(project: Path, cycle_id: str, prompt_file: str | None = None,
     cells a line holds) and `advance` (claim, land the material, open them); both go through
     `dispatch_cells`, and nobody hand-rolls the API calls.
 
-    The call is guarded by a spawn claim (`_claim_spawn`), so a double dispatch -- cron rescue
-    against an in-flight spawn -- is refused instead of booting two sessions onto one node. A
-    successful spawn leaves the claim in place for `clean_launch_dir` to remove with the launch
-    directory; a failed one releases it, because the prompt file is exactly what a human retries.
-    Only a PIPELINE dispatch is claimed: the prompt must sit in the launch directory it belongs to
-    (`meta/launch/<cycle>/<node_id>/prompt.txt`).
+    The call is guarded by a spawn claim (`_claim_spawn`), taken under the project's ledger lock
+    with the cell re-read inside it, so a double dispatch -- cron rescue against an in-flight spawn,
+    or a cell whose session opened while this call was preparing -- is refused instead of booting
+    two sessions onto one node. A successful spawn leaves the claim in place for `clean_launch_dir`
+    to remove with the launch directory; a failed one releases it, because the prompt file is
+    exactly what a human retries. Only a PIPELINE dispatch is claimed: the prompt must sit in the
+    launch directory it belongs to (`meta/launch/<cycle>/<node_id>/prompt.txt`).
 
     The argv, the ceiling and the wording of a failure live in `conduct_spawn.py` -- this function is
     the pipeline's half of that seam (which spawner, and nothing else). `spawner` is how a caller
@@ -289,9 +344,9 @@ def spawn_session(project: Path, cycle_id: str, prompt_file: str | None = None,
             got, claim = _claim_spawn(project, cycle_id, node_id)
             if not got:
                 raise SpawnClaimed(
-                    f'this node already has a spawn claim ({claim}); the pid that wrote it may '
-                    f'still be dispatching, and a live pid refuses every retry however old the '
-                    f'claim looks (only a dead pid falls back to the '
+                    f'this node is already spoken for ({claim} or its `started` stamp): a '
+                    f'dispatch in flight, or a session already out. A live pid refuses every '
+                    f'retry however old the claim looks (only a dead pid falls back to the '
                     f'{SPAWN_CLAIM_STALE_SECONDS // 60}-min staleness rule). A recycled pid can '
                     f'trip this by mistake: if you are sure nothing is running, delete the claim '
                     f'file and dispatch again')
@@ -340,31 +395,37 @@ def _note_run(project: Path, spawner: Path, prompt_file: str | None, line: str) 
 def clean_launch_dir(project: Path, cycle_id: str, node_id: str) -> None:
     """Mark one node's launch dir as taken: its session is running.
 
-    Called ONLY after a successful spawn. The prompt goes (the session has it), the claim goes (that
-    dispatch is over), and a `started` stamp stays behind -- when a line holds several slots, the
-    close re-plans "every slot in hand" into the same dispatch, and this stamp is the landing point
-    for "this slot's session has already been opened": without it, the same node would be handed to
-    the spawner again and two sessions would boot onto one node.
+    Called ONLY after a successful spawn. The `started` stamp is the CLAIM, and it lands first: a
+    session is out already by the time this runs, so a stamp that cannot be written raises
+    (`SpawnClaimMissing`) instead of reporting a success the next dispatch would answer with a
+    second session -- this cell's failure row names what opened. The removals behind it -- the
+    prompt (the session has it) and the spawn claim (that dispatch is over) -- are best effort:
+    each runs on its own, and one the disk briefly refuses stays behind as the inert leftover it
+    is, never as a fault of a session that opened.
 
     A failed spawn is the other case: the prompt file is what a human retries by hand, so it has to
     survive -- which is why this runs only on the success path. The directory itself stays as the
     stamp's home and is reaped by `_prune_launch_dirs` once the node leaves the line.
     """
     directory = launch_dir(project, cycle_id) / node_id
+    marker = started_marker(project, cycle_id, node_id)
     try:
-        for name in ('prompt.txt', 'SPAWN.claim'):
-            f = directory / name
-            if f.exists():
-                f.unlink()
-        marker = started_marker(project, cycle_id, node_id)
         marker.parent.mkdir(parents=True, exist_ok=True)
         # Text under `.superworker/` lands LF on every platform (the records' one byte rule):
         # without the newline named, Windows translates the one `\n` into CRLF.
         marker.write_text(
             f'{os.getpid()} started {time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())}\n',
             encoding='utf-8', newline='\n')
-    except OSError:
-        pass
+    except OSError as e:
+        raise SpawnClaimMissing(
+            f'the `started` claim for {node_id[:8]} could not be written: {e}') from e
+    for name in ('prompt.txt', 'SPAWN.claim'):
+        try:
+            f = directory / name
+            if f.exists():
+                f.unlink()
+        except OSError:
+            pass                  # best effort: a leftover the disk briefly refuses stays inert
     _prune_launch_dirs(project, cycle_id)
 
 
@@ -602,6 +663,9 @@ def dispatch_cells(project, cycle_id: str, spawner=None, dry_run: bool | None = 
     host's refusal does not abort the cells standing ready beside it. The one exception is the
     spawn claim (`SpawnClaimed`): a call that runs into a dispatch already in flight is refused
     whole -- that is the double-dispatch gate, a judgement about THIS call, not one cell's answer.
+    A claim that cannot be written after a session opened (`SpawnClaimMissing`) is the other
+    reading again: it is that cell's own failure row, naming the session that is out already, and
+    the wave carries on without it.
 
     `dry_run` left as `None` reads `DSH_CONDUCT_SPAWN_DRY_RUN` (the machine-wide drill): the call is
     made and answered, no session opens, and the `started` stamp does not land either.
@@ -638,7 +702,16 @@ def dispatch_cells(project, cycle_id: str, spawner=None, dry_run: bool | None = 
             continue
         receipt['spawned'].append(line)
         if not dry_run:
-            clean_launch_dir(project, cycle_id, node_id)
+            try:
+                clean_launch_dir(project, cycle_id, node_id)
+            except SpawnClaimMissing as exc:
+                # The session opened; the claim that says so did not land. That cell's failure row,
+                # never a second error covering the success beside it -- and the spawn claim stays
+                # where it is, so the next dispatch answers to the gate, not to the absent stamp.
+                cause = exc.__cause__ if isinstance(exc.__cause__, OSError) else None
+                failures.append({'node_id': node_id,
+                                 'error': str(_claim_missing_error(node_id, line, cause))})
+                continue
     if failures:
         receipt['failures'] = failures
     return receipt

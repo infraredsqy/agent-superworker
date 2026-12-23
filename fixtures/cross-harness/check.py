@@ -16,8 +16,9 @@ schema), pattern (strings only, unanchored: `re.search`, matching ECMAScript's t
 (numbers), minLength (strings), minItems (arrays)); unknown keywords ($id, description, $comment,
 ...) are ignored. Three places where the two languages could part ways, and what is done:
 
-  * `enum` / `const` deep equality follows `check.mjs`'s `JSON.stringify` comparison, key order
-    included, and a boolean never equals a number (`True == 1` in Python, `true !== 1` in ECMAScript).
+  * `enum` / `const` deep equality is structural, the way `check.mjs` reads it: JSON objects are
+    unordered, so key order is nothing (arrays stay positional), and a boolean never equals a
+    number (`True == 1` in Python, `true !== 1` in ECMAScript).
   * `integer` takes a whole-number float (`2.0`) as an integer, the way `Number.isInteger` does.
   * `pattern` hands the regex to `re` unchanged: every pattern the vendored schemas carry is
     written in the ASCII core both engines agree on (fully anchored `\\d{...}` shapes), and a
@@ -72,9 +73,12 @@ def _walk(schema, value, path, errors) -> None:
         # JSON Schema semantics: `pattern` is not anchored; fixture schemas anchor themselves.
         if _regex(schema['pattern']).search(value) is None:
             errors.append(f'{path}: {_json_of(value)} does not match {schema["pattern"]}')
+    # `minItems` is its own keyword: it asks the array's length whether or not the schema also
+    # declares `items` (the subset's header documents them as independent, so a schema may bound
+    # an array of anything without spelling an item schema).
+    if isinstance(value, list) and 'minItems' in schema and len(value) < schema['minItems']:
+        errors.append(f'{path}: fewer than {schema["minItems"]} items')
     if isinstance(value, list) and isinstance(schema.get('items'), dict):
-        if 'minItems' in schema and len(value) < schema['minItems']:
-            errors.append(f'{path}: fewer than {schema["minItems"]} items')
         for index, item in enumerate(value):
             _walk(schema['items'], item, f'{path}[{index}]', errors)
     if _is_plain_object(value):
@@ -136,22 +140,24 @@ def _type_name(value) -> str:
     return type(value).__name__
 
 
-def _stringify(value) -> str:
-    """The ECMAScript `JSON.stringify` face of a JSON value: compact, unsorted, text as it is."""
-    return json.dumps(value, ensure_ascii=False, separators=(',', ':'))
-
-
 def _same(left, right) -> bool:
     # A boolean never equals a number, whatever Python's `==` says about `True == 1`.
     if isinstance(left, bool) != isinstance(right, bool):
         return False
-    if isinstance(left, (dict, list)) and isinstance(right, (dict, list)):
-        return _stringify(left) == _stringify(right)   # key order included, as check.mjs reads it
+    # Structural equality, not textual: JSON objects are unordered, so key order is nothing --
+    # two objects are the same value when they carry the same key set and pairwise-equal cells
+    # (arrays stay positional). A full-text comparison would call a reordered object unequal and
+    # report a false INVALID.
+    if isinstance(left, list) and isinstance(right, list):
+        return len(left) == len(right) and all(_same(a, b) for a, b in zip(left, right))
+    if isinstance(left, dict) and isinstance(right, dict):
+        return set(left) == set(right) and all(_same(left[key], right[key]) for key in left)
     return left == right
 
 
 def _json_of(value) -> str:
-    text = _stringify(value)
+    """The ECMAScript `JSON.stringify` face of a JSON value: compact, unsorted, text as it is."""
+    text = json.dumps(value, ensure_ascii=False, separators=(',', ':'))
     return text if len(text) <= 80 else f'{text[:77]}...'
 
 

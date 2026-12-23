@@ -52,11 +52,14 @@ PLATFORM_GROUPS = {'instruction'}                     # the instruction group
 PLATFORM_GROUP_WORDS = {'session': {'import'}}        # the one-shot migration word
 
 #: The shared list's own words this tree does not serve (yet) -- the mirror of the platform
-#: record above. `hosts` is A's host-discovery verb and `preflight` is A's host-layer door
-#: preflight: both live in A's host layer, which a plain-shell checkout has no host to serve
-#: and never will.
+#: record above. `hosts` is A's host-discovery verb, `preflight` is A's host-layer door
+#: preflight and `roster` is A's host-routing word group: all live in A's host layer, which
+#: a plain-shell checkout has no host to serve and never will.
 SHARED_WORDS_NOT_SERVED_YET = {'hosts'}               # A's host-discovery verb
-SHARED_GROUP_WORDS_NOT_SERVED_YET = {'cycle': {'preflight'}}   # A's door preflight step
+SHARED_GROUP_WORDS_NOT_SERVED_YET = {
+    'cycle': {'preflight'},                            # A's door preflight step
+    'roster': {'list', 'set', 'rm', 'policy'},         # A's host-routing roster group
+}
 
 _CHECK = None
 
@@ -128,6 +131,20 @@ class TestTheCrossHarnessContract(Base):
         drifted.write_text(json.dumps({**handoff, 'extra': 1}), encoding='utf-8')
         bad = run_argv([FIXTURES / 'check.py', schema_path, drifted], check=False)
         self.assertEqual(1, bad.returncode, bad.stdout)
+
+    def test_the_python_checker_tracks_the_vendor_checkers_reading(self):
+        """`check.py` is the port of `check.mjs`'s semantics, so the two faces answer one input
+        alike: `minItems` bounds an array on its own (an item schema is not required to say it),
+        and `enum` / `const` equality is structural -- a reordered object is the same value, key
+        order is nothing, arrays stay positional."""
+        checker = _checker()
+        bounded = {'type': 'array', 'minItems': 2}
+        self.assertNotEqual([], checker.validate(bounded, ['one']))
+        self.assertEqual([], checker.validate(bounded, ['one', 'two']))
+        vocabulary = {'type': 'object', 'enum': [{'a': 1, 'b': 2}]}
+        self.assertEqual([], checker.validate(vocabulary, {'b': 2, 'a': 1}))
+        self.assertNotEqual([], checker.validate(vocabulary, {'a': 1, 'b': 3}))
+        self.assertNotEqual([], checker.validate({'const': {'a': 1}}, {'a': 1, 'extra': 0}))
 
     # ── arm 2: the fixture agrees with B's writers ───────────────────────────
 
@@ -245,11 +262,6 @@ class TestTheCrossHarnessContract(Base):
         self.assertEqual(SHARED_WORDS_NOT_SERVED_YET, set(words['verbs']) - set(verbs),
                          'a shared verb this tree does not serve must be recorded as pending')
 
-        groups = [row[0] for row in sw.FORWARD_GROUPS]
-        self.assertEqual([g for g in groups if g not in PLATFORM_GROUPS], list(words['groups']))
-        self.assertEqual(PLATFORM_GROUPS, set(groups) - set(words['groups']),
-                         'a group outside the shared list must be a recorded platform word')
-
         state = _fresh_module('state_words_probe', STATE_MANAGE)
         served = {}
         for verb, sub in state._ROUTES:
@@ -259,17 +271,41 @@ class TestTheCrossHarnessContract(Base):
         action = next(a for a in dag_parser._actions if isinstance(a, argparse._SubParsersAction))
         served['dag'] = list(action.choices)
 
+        groups = [row[0] for row in sw.FORWARD_GROUPS]
+        self.assertEqual([g for g in groups if g not in PLATFORM_GROUPS],
+                         [g for g in words['groups'] if g in served],
+                         'the shared groups this tree serves, in the order both tables carry')
+        self.assertEqual(PLATFORM_GROUPS, set(groups) - set(words['groups']),
+                         'a group outside the shared list must be a recorded platform word')
+
         for group, shared in words['groups'].items():
             extra = PLATFORM_GROUP_WORDS.get(group, set())
             pending = SHARED_GROUP_WORDS_NOT_SERVED_YET.get(group, set())
-            self.assertEqual(set(served[group]) - extra, set(shared) - pending, f'group {group}')
-            self.assertEqual(extra, set(served[group]) - set(shared),
+            answered = served.get(group, [])
+            self.assertEqual(set(answered) - extra, set(shared) - pending, f'group {group}')
+            self.assertEqual(extra, set(answered) - set(shared),
                              f'group {group}: a word outside the shared list must be recorded')
-            self.assertEqual(pending, set(shared) - set(served[group]),
+            self.assertEqual(pending, set(shared) - set(answered),
                              f'group {group}: a shared word this tree does not serve must be '
                              f'recorded as pending')
         for group in set(served) - set(words['groups']):
             self.assertIn(group, PLATFORM_GROUPS, f'unrecorded group served: {group}')
+
+    def test_the_roster_group_is_pinned_pending_and_unserved(self):
+        """A's host-routing word group rides in `words.json` exactly as the vendor ships it, and
+        is recorded as pending: this tree serves none of its words, and `sw roster` is no word
+        here -- the group lives in A's host layer, which a plain-shell checkout has no host for."""
+        words = _json_of(FIXTURES / 'words.json')
+        self.assertEqual(['list', 'set', 'rm', 'policy'], words['groups']['roster'],
+                         'the roster group, in the order the vendor lists it')
+        self.assertEqual({'list', 'set', 'rm', 'policy'},
+                         SHARED_GROUP_WORDS_NOT_SERVED_YET['roster'],
+                         'the pending record is the group tolerance, not the top-level one')
+        sw = _fresh_module('sw_roster_probe', TOOLS_DIR / 'bin' / 'sw.py')
+        self.assertNotIn('roster', [row[0] for row in sw.FORWARD_GROUPS])
+        refused = run_argv([TOOLS_DIR / 'bin' / 'sw.py', 'roster', 'list'], check=False)
+        self.assertEqual(2, refused.returncode)
+        self.assertIn('does not recognize', refused.stderr)
 
 
 if __name__ == '__main__':

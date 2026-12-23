@@ -47,10 +47,13 @@ function walk(schema, value, path, errors) {
       errors.push(`${path}: ${jsonOf(value)} does not match ${schema.pattern}`);
     }
   }
+  // `minItems` is its own keyword: it asks the array's length whether or not the schema also
+  // declares `items` (the subset's header documents them as independent, so a schema may bound
+  // an array of anything without spelling an item schema).
+  if (Array.isArray(value) && 'minItems' in schema && value.length < schema.minItems) {
+    errors.push(`${path}: fewer than ${schema.minItems} items`);
+  }
   if (Array.isArray(value) && schema.items && typeof schema.items === 'object') {
-    if ('minItems' in schema && value.length < schema.minItems) {
-      errors.push(`${path}: fewer than ${schema.minItems} items`);
-    }
     value.forEach((item, index) => walk(schema.items, item, `${path}[${index}]`, errors));
   }
   if (isPlainObject(value)) {
@@ -95,7 +98,20 @@ function typeName(value) {
 function sameValue(left, right) {
   if (left === right) return true;
   if (typeof left !== 'object' || typeof right !== 'object' || left === null || right === null) return false;
-  return JSON.stringify(left) === JSON.stringify(right);
+  // Structural equality, not textual: JSON objects are unordered, so key order is nothing —
+  // two objects are the same value when they carry the same key set and pairwise-equal cells
+  // (arrays stay positional). A full-text `JSON.stringify` comparison would call a reordered
+  // object unequal and report a false INVALID.
+  if (Array.isArray(left) !== Array.isArray(right)) return false;
+  if (Array.isArray(left)) {
+    return left.length === right.length && left.every((item, index) => sameValue(item, right[index]));
+  }
+  const leftKeys = Object.keys(left).sort();
+  const rightKeys = Object.keys(right).sort();
+  return (
+    leftKeys.length === rightKeys.length &&
+    leftKeys.every((key, index) => key === rightKeys[index] && sameValue(left[key], right[key]))
+  );
 }
 
 function jsonOf(value) {

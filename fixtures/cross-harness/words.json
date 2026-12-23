@@ -20,6 +20,7 @@
     "cycle": ["create", "start", "add", "pause", "resume", "rename", "list", "current", "show", "close", "retry", "rm", "preflight"],
     "dag": ["add", "split", "rm", "update", "depend", "undepend", "status", "approve", "revive", "list", "info", "context", "search", "open", "validate", "help"],
     "config": ["list", "get", "set", "describe", "unset"],
+    "roster": ["list", "set", "rm", "policy"],
     "session": ["show", "list"]
   }
 }

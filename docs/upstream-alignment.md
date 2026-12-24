@@ -122,15 +122,17 @@ JSON Schema 与逐份对应的合成样本、公共词表与一个零依赖校�
 
 - **`--model` 路由**：层位两边不再一致——本树收线层与项目层（宽读回答该线继承的 route，`--cycle <id>`
   才带线自己的），A 的格子收 node/cycle/project 三层（map 形按宿主键自 bc2defd 起，b3844d0 起的
-  config 组描述把这份层位逐名写进帮助）；**格子的形状与派发链的读者**也已分岔：一条 route 只有
-  服务它的那个宿主认得，链上逐宿主叠放、窄层
-  只压它点名的宿主，写与读走 `config set/get/unset model <值> --host <宿主>`，旧的单值文件仍读
-  （读作驱动宿主那一格）；A 的派发仍按「调用点名 > 线 `model` > 项目层 > `DSH_CONDUCT_MODEL` >
-  宿主缺省」把点名的 route 整格交给执行者。本树 `model` 仍是单词旋钮、派发链不读它——会话的模型
-  归 spawner 一侧当场定；A 的 map 形本树读不出：线记录层按宽容读当没写、回退下一层，项目/全局的
-  config 文件层照严读当场点名退出；本树的单值串在 A 读作驱动宿主的 route。共享 schema 两种形状
-  都收（夹具逐字节照收），换手时模型路由的丢失因此是两树认下的一面：缺的那格照各层的回退读，
-  记录照常成立。
+  config 组描述把这份层位逐名写进帮助；自 861d4c1 起连全局层也收）；**格子的形状与派发链的读者**
+  也已分岔：一条 route 只有服务它的那个宿主认得，链上逐宿主叠放、窄层只压它点名的宿主，写与读走
+  `config set/get/unset model <值> --host <宿主>`，旧的单值文件仍读（读作驱动宿主那一格）；自
+  861d4c1 起每个格子还是一份绑定选型——model 加一格可选的思考 effort：effort 不离 model 单独落，
+  只报 model 不带 effort 读作该 model 自己的默认档，map 里更旧的裸串 entry 也照此读；A 的派发仍按
+  「调用点名 > 线 `model` > 项目层 > `DSH_CONDUCT_MODEL` > 宿主缺省」把点名的 route 整格交给执行
+  者。本树 `model` 仍是单词旋钮、派发链不读它——会话的模型归 spawner 一侧当场定，绑定选型在本树
+  没有读者；A 的 map 形本树读不出：线记录层按宽容读当没写、回退下一层，项目/全局的 config 文件层
+  照严读当场点名退出；本树的单值串在 A 读作驱动宿主的 route。共享 schema 两种形状都收（夹具逐字节
+  照收），换手时模型路由的丢失因此是两树认下的一面：线记录里整张 map 连同它的绑定 entry 都按宽容
+  读当没写、照旧回退一层，其余缺格照各层的回退读，记录照常成立。
 - **`roster` 词族与机器级名册**（A 自 72a9a5b 起）：A 新增共享词组 `roster`（`list` / `set` / `rm` /
   `policy`）与机器级名册 `<home>/.superworker/roster.json`（`policy` 加 `entries`，至多 20 条、
   显示宽 200 封顶）——名册是宿主群共享的路由注册表，读者是「互探在线宿主」的那一层；本树面前没有
@@ -143,7 +145,10 @@ JSON Schema 与逐份对应的合成样本、公共词表与一个零依赖校�
   `tools/conduct/tests/cases_cross_harness.py` 的 `SHARED_WORDS_NOT_SERVED_YET` /
   `SHARED_GROUP_WORDS_NOT_SERVED_YET` 两个常量里。A 的 route 技能里那块跨宿主模型路由的写法
   （宿主分配表、接收方的显式模型门禁 `model_required`）随这两个词住在 A——本树的 route 技能没有
-  这块，也不为半块句子搬一个没有机制撑着的门。
+  这块，也不为半块句子搬一个没有机制撑着的门。宿主门的那一半同理（自 b22b625 起）：A 的宿主门
+  `GET /models` 可带每个模型的 effort 档位读数（`efforts` / `defaultEffort` 两格），控制面请求也
+  带一格 effort、只与它的 model 绑着落——读它们的门与选择器全在 A 的宿主层，本树面前没有宿主门；
+  记下这一句，是因为共享 schema 的新格子已逐字节照收，别读成本树漏搬。
 - **noOpener / `spawn_error` 的宿主语义**：A 的进程没有原生 opener 时，`advance` / `dispatch` 回
   `spawn_error` 且不认领任何节点；本树的会话一半背后永远站着一份 spawner 脚本，失败面是降级标记
   加非零退出——「无 opener 的进程」这个状态在本树不存在，搬来只会指一件不会发生的事。
@@ -278,8 +283,8 @@ JSON Schema 与逐份对应的合成样本、公共词表与一个零依赖校�
 - 这条线自己的旋钮走 `config set <键> <值> --cycle <线>`，两边的词面一致、`when_shelved` 与
   `parallel` 的落点也一致（线自己的格子坐在最窄处，沿链向下继承到项目层、全局层；宽度的出厂
   格是 1，搁置的出厂格是 `stop`）；`when_shelved` / `model` 两个名字两边都在，`model` 本树收线层与
-  项目层（宽读回答该线继承的 route，`--cycle <id>` 才带线自己的；A 的同名格子连 node 层也收，见
-  第 1 节），`spawner` 是本树的词（A 的
+  项目层（宽读回答该线继承的 route，`--cycle <id>` 才带线自己的；A 的同名格子连 node 层与全局层
+  也收，见第 1 节），`spawner` 是本树的词（A 的
   宿主自己开会话，没有「谁去开」可选），而 `model` 的
   **读者**两边不同：A 的派发把它路由给执行者，本树的派发链不读它（见第 1 节的差异清单）。
   写侧的帮助面两边各一面：A 的 `config set` / `config unset` 把键候选按目标层收窄（窄层专属键要求

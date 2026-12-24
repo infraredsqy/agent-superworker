@@ -4,13 +4,17 @@
   "host": "dsh",
   "defaultModel": {
     "id": "zhipu/glm-5.3-flash",
-    "label": "GLM-5.3 Flash"
+    "label": "GLM-5.3 Flash",
+    "efforts": ["minimal", "standard", "high"],
+    "defaultEffort": "standard"
   },
   "models": [
     {
       "id": "zhipu/glm-5.3-flash",
       "label": "GLM-5.3 Flash",
-      "group": "Zhipu"
+      "group": "Zhipu",
+      "efforts": ["minimal", "standard", "high"],
+      "defaultEffort": "standard"
     },
     {
       "id": "google/gemini-3.8-flash",

@@ -105,8 +105,9 @@ class TestTheCrossHarnessContract(Base):
 
     def test_the_python_checker_refuses_the_shapes_a_drift_would_take(self):
         """A closed shape's extra key, a word outside the vocabulary, the wrong timestamp shape,
-        and a constant that moved are all refused -- the checker enforces, it does not wave things
-        through -- and its CLI face exits 1 where the `validate()` answer is not empty."""
+        a constant that moved, and a bound model entry whose effort lost its model are all
+        refused -- the checker enforces, it does not wave things through -- and its CLI face
+        exits 1 where the `validate()` answer is not empty."""
         node = _json_of(FIXTURES / 'records' / 'node-record.json')
         cycle = _json_of(FIXTURES / 'records' / 'cycle-record.json')
         handoff = _json_of(FIXTURES / 'records' / 'handoff-record.json')
@@ -115,6 +116,11 @@ class TestTheCrossHarnessContract(Base):
             ('node-record', {**node, 'status': 'doing'}, 'doing'),
             ('node-record', {**node, 'created_at': '2026-01-01T00:00:00Z'}, 'created_at'),
             ('cycle-record', {**cycle, 'paused': False}, 'paused'),
+            ('cycle-record',
+             {**cycle, 'policies': {**cycle['policies'],
+                                    'model': {**cycle['policies']['model'],
+                                              'dsh': {'effort': 'high'}}}},
+             'model'),
         )
         for schema_name, value, marker in drifts:
             problems = _validate(schema_name, value)
@@ -188,6 +194,33 @@ class TestTheCrossHarnessContract(Base):
         self.assertEqual([uid], [entry['id'] for entry in line['holding']],
                          'the start holds exactly the node it pinned')
         self.assertTrue(line['holding'][0]['since'])         # a claim stamps the moment it held
+
+    def test_the_line_record_takes_the_bound_model_entries(self):
+        """The vendored line schema takes A's bound model entries: one map under `policies.model`
+        can carry both entry spellings side by side -- the older bare route string and the bound
+        `{model, effort}` object -- and the record they land in still validates. The bare spelling
+        goes through the real word (`config set model`); the bound one is patched onto `state.json`
+        here because B's words deliberately cannot write it -- this tree's model knob is a single
+        word and the session's model is answered on the spawner side, so a bound selection has no
+        writer here (B's tolerant line-record read treats the map as not-written).
+        """
+        sb = self.make()
+        uid = sb.add_node(NODE, 'Bound model node', mode='auto')
+        sb.start_cycle('demo', 'Demo line', nodes=[uid])
+        sb.set_policy('demo', 'model', 'provider/model')
+        line = self._assert_record_bytes(sb.root / '.superworker' / 'state.json', 'state.json')
+        line = next(entry for entry in line['cycles'] if entry['id'] == 'demo')
+        self.assertEqual('provider/model', line['policies']['model'])
+        self.assertEqual([], _validate('cycle-record', line))
+        line['policies']['model'] = {'dsh': 'provider/model',
+                                     'antigravity': {'model': 'hydrogen', 'effort': 'high'}}
+        sb.rewrite_cycle(id='demo', policies=line['policies'])
+        line = sb.cycle('demo')          # the forged write is fixture data, read back plainly
+        self.assertEqual({'dsh': 'provider/model',
+                          'antigravity': {'model': 'hydrogen', 'effort': 'high'}},
+                         line['policies']['model'])
+        self.assertEqual([], _validate('cycle-record', line))
+
     def test_the_handoff_ticket_and_its_settle_validate(self):
         """The settle path: the worker's ticket (`signal.py`, the writer `handoff.py` itself calls)
         and the step the settle appends to the line's path both validate against the vendor."""

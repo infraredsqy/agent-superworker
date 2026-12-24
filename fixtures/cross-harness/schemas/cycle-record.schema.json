@@ -44,9 +44,18 @@
         "when_shelved": { "enum": ["stop", "continue"] },
         "parallel": { "type": "integer", "minimum": 1 },
         "model": {
-          "description": "The model route this line states, keyed by the host that owns it: a route is a word only the host that serves it can resolve (one harness spells it `provider/model`, another a bare alias), so one blanket value cannot stand for every host. A host a map does not name opens on that host's own default. A bare string is the older shape, read as the driving host's entry and of no other host; new writes state the map. `type` takes both shapes, and `additionalProperties` types the map's route values — a checker that understands only the subset this folder stays inside still judges every route a string.",
+          "description": "The bound model selection this line states, keyed by the host that owns it: a route is a word only the host that serves it can resolve (one harness spells it `provider/model`, another a bare alias), so one blanket value cannot stand for every host. A host a map does not name opens on that host's own default. Each entry is that host's route — or the bound entry object `model` (required) plus `effort` (optional): the thinking effort bound to that model, never landing without it, where an entry without an effort reads as the model at its own default. A bare string is the older whole-cell shape, read as the driving host's entry and of no other host; new writes state the map. `type` takes both shapes, and `additionalProperties` types the map's entry values — a checker that understands only the subset this folder stays inside still judges every entry.",
           "type": ["string", "object"],
-          "additionalProperties": { "type": "string", "minLength": 1 }
+          "additionalProperties": {
+            "type": ["string", "object"],
+            "minLength": 1,
+            "additionalProperties": false,
+            "required": ["model"],
+            "properties": {
+              "model": { "type": "string", "minLength": 1 },
+              "effort": { "type": "string", "minLength": 1 }
+            }
+          }
         }
       }
     }

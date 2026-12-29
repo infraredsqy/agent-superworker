@@ -383,11 +383,17 @@ def _dispatch_dry_run(pipeline, root, cycle_id: str, ready: list, pending: list,
     `ready` are the cells the real call would hand to the opener; `pending` adds the ones whose
     prompt has not landed yet (the real dispatch reports those as errors); `blocked` carries the
     gate's reason sentences, printed as they came. A refusal leaves with the refused dispatch's own
-    exit code -- the rehearsal answers the question "would this open?", and the answer is no.
+    exit code -- the rehearsal answers the question "would this open?", and the answer is no: the
+    refused wave's cell lines print as ones that would not.
     """
     lines = ['dry run: nothing was opened, nothing was written']
+    # The opening word is the wave's own boundary: the line names the cell this dispatch would
+    # open with, and `blocked` says whether it would open at all -- the gate refuses the wave
+    # as one, nothing opens, so every cell prints as one that would not and the reasons below
+    # read as a refusal, not as a start.
+    open_word = 'would NOT open' if blocked else 'would open'
     for node_id in ready + unprompted:
-        lines.append(f'would open {node_id[:8]}  "{titles.get(node_id, "")}"')
+        lines.append(f'{open_word} {node_id[:8]}  "{titles.get(node_id, "")}"')
         if node_id in unprompted:
             lines.append(f'  prompt   {pipeline.launch_prompt_path(root, cycle_id, node_id)}  '
                          f'(not on disk yet: the step that prepares the cell lands it -- '

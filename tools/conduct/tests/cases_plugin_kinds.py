@@ -19,6 +19,7 @@ same move the upstream helper makes; nothing here depends on the checkout's ship
 
 from __future__ import annotations
 
+import json
 import sys
 from pathlib import Path
 
@@ -208,7 +209,8 @@ class TestTheDispatchRehearsal(PluginBase):
     def test_a_blocked_gate_refuses_the_rehearsal_with_the_refusal_sentence(self):
         """The rehearsal runs the dispatch gate's preview faces: refused, it prints the reasons,
         leaves with the refused dispatch's own exit code and the refusal sentence -- and nothing was
-        opened."""
+        opened. The opening word refuses with the wave: every cell line reads as one that would
+        not, so the reasons below read as a refusal, not as a start."""
         sb = self.ready_to_dispatch()
         write_plugin(self.plugins(), 'gate', block_decl('gate'), GATE_WITH_PREVIEW_IMPL)
         prompt = (sb.root / '.superworker' / 'meta' / 'launch' / 'cyc' / NODE / 'prompt.txt')
@@ -217,6 +219,8 @@ class TestTheDispatchRehearsal(PluginBase):
 
         self.assertEqual(2, proc.returncode, (proc.stdout, proc.stderr))
         self.assertIn(BLOCKED_SENTENCE, proc.stderr)
+        self.assertIn('would NOT open', proc.stdout)
+        self.assertNotIn('would open ', proc.stdout)
         self.assertIn('the fixture gate says not now', proc.stdout)
         self.assertIn('dry run:', proc.stdout)
         self.assertTrue(prompt.is_file(), 'the rehearsal consumed the prompt')
@@ -245,6 +249,20 @@ class TestTheDispatchRehearsal(PluginBase):
         self.assertFalse(pipeline.started_marker(sb.root, 'cyc', NODE).is_file(),
                          'the rehearsal stamped the session as started')
         self.assertTrue(prompt.is_file(), 'the rehearsal consumed the prompt')
+
+    def test_the_blocked_rehearsals_json_face_still_carries_the_blocked_cells(self):
+        """`--json` is the rehearsal's machine face: the refusal travels as the `blocked` reasons
+        it came in, beside the open list -- the wave's word lives on the printed half alone."""
+        sb = self.ready_to_dispatch()
+        write_plugin(self.plugins(), 'gate', block_decl('gate'), GATE_WITH_PREVIEW_IMPL)
+
+        proc = self.cli(sb, 'dispatch', 'cyc', '--dry-run', '--json')
+
+        self.assertEqual(2, proc.returncode, (proc.stdout, proc.stderr))
+        payload = json.loads(proc.stdout)
+        self.assertTrue(payload['dry_run'])
+        self.assertEqual([NODE], payload['would_open'])
+        self.assertEqual(['the fixture gate says not now'], payload['blocked'])
 
 
 class TestTheDedupeIdentity(PluginBase):

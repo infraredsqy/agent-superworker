@@ -33,7 +33,8 @@ otherwise read as archived. The judgement, in order:
 3. the fork grounds: the acceptance rounds are dispatched **forked from a routing conversation** on
    the host that can do that (the capability file stating `fork: true`, and the line's route-session
    anchor `meta/routes/<line>.json` -- both machine-local, both written by that host half, both only
-   ever read here). Without them there is no ground to insert on: the plugin **lets the line
+   ever read here; the anchor counts by its session cell and whatever the other implementation adds
+   beside it is skipped). Without them there is no ground to insert on: the plugin **lets the line
    archive** and raises -- the raise is the one user-visible WARNING channel a plugin door has
    (`WARNING: plugin review failed: ...`), so the skip is never silent (the `review_auto` switch
    off turns it silent by the host's own gate);
@@ -79,6 +80,7 @@ def _safe_segment(value) -> str | None:
 def fork_grounds(ctx, cycle_id: str) -> str | None:
     """The fork grounds of one line, or the reason there are none: the host must have stated it can
     fork (`fork: true`), and the line must carry a route-session anchor with a session id in it.
+    The session is the one cell this judgement reads, a `host` cell beside it changes nothing.
     `None` when both hold; the reason sentence names the piece that is missing (and where it was
     looked for, as the doors hand both locations back)."""
     host = ctx.host_capability()

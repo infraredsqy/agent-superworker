@@ -396,7 +396,9 @@ class Context:
     def read_route_session(self, cycle_id: str) -> dict:
         """One line's route-session anchor (`<record>/meta/routes/<line>.json`): `{'path': ...,
         'session': ...}`. A line this machine never routed, an absent file, and one that says
-        nothing usable all read `session: None`."""
+        nothing usable all read `session: None`. The anchor may also carry a `host` cell (the
+        other implementation's addition, the host it binds the line to); this read takes the
+        session and skips unknown cells -- the downgrade judgment is unchanged."""
         path = store.route_session_path(self.project, cycle_id)
         anchor = _read_json_soft(path)
         anchor = anchor if isinstance(anchor, dict) else {}

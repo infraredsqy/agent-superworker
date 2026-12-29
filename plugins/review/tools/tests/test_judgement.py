@@ -316,6 +316,23 @@ class TestTheJudgementChain(JudgementCase):
             self.offer(ctx)
         self.assertIn('routes/c1.json', str(raised.exception))
 
+    def test_an_anchor_carrying_the_host_cell_judges_the_same(self):
+        """The anchor the other implementation writes may carry a `host` cell beside the session
+        (the host it binds the line to). This tree's lenient read takes the session and skips
+        unknown cells, so an anchor with the cell and one without answer the grounds the same."""
+        self.grounds()
+        plain = self.offer(self.scene(policies=self.SWITCH_ON))
+        self.assertTrue(plain, 'the plain anchor lost its round')
+
+        routes = self.root / '.superworker' / 'meta' / 'routes'
+        (routes / 'c1.json').write_text(
+            json.dumps({'v': 1, 'session': 'session-route', 'host': 'dsh',
+                        'at': '2020-01-01T00:00:00Z'}), encoding='utf-8')
+        carried = self.offer(self.scene(policies=self.SWITCH_ON))
+        self.assertTrue(carried, 'the anchor carrying `host` lost its round')
+        self.assertEqual(carried['title'], plain['title'])
+        self.assertEqual(carried['spec_of']('u1'), plain['spec_of']('u1'))
+
 
 if __name__ == '__main__':
     unittest.main(verbosity=2)

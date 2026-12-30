@@ -691,6 +691,37 @@ class TestConfig(unittest.TestCase):
         self.assertEqual('off', pkg.cycles._parse_policy_value('worktree_mode', 'off'))
         self.assertIsNone(pkg.cycles._parse_policy_value('parallel', 'off'))
 
+    def test_short_node_prefix_resolves_cycle_and_node_layers_together(self):
+        """A unique short node prefix (e.g. 8-char UUID prefix) resolves to the full node id so
+        `config get/list/describe --node <short>` reads both the holding cycle's layer and the
+        node's own layer, while an ambiguous prefix is refused loudly."""
+        (self.root / '.git').mkdir()
+        full_a = '7af9d990-0f54-4573-bf6a-bdbaa5f50b36'
+        full_b = '7af9ffff-0f54-4573-bf6a-bdbaa5f50b36'
+        (self.ledger / 'ideas.json').write_text(json.dumps({
+            'nodes': {
+                full_a: {'title': 'edit-a', 'status': 'todo', 'mode': 'auto', 'dependencies': []},
+                full_b: {'title': 'edit-b', 'status': 'todo', 'mode': 'auto', 'dependencies': []},
+            },
+        }), encoding='utf-8')
+        self.assertEqual(0, self.set_('worktree_mode', 'off').returncode)
+        self.assertEqual(0, self.state('cycle', 'start', 'edit', '--nodes', full_a).returncode)
+        self.assertEqual(0, self.set_('worktree_mode', 'fork', '--cycle', 'edit').returncode)
+        self.assertEqual(0, self.set_('node_review_rounds', '2', '--node', full_a).returncode)
+
+        short = full_a[:8]
+        self.assertEqual('fork\n', self.state('config', 'get', 'worktree_mode', '--node', short).stdout)
+        self.assertEqual(('fork', 'cycle'), self.effective('--node', short)['worktree_mode'])
+        self.assertEqual((2, 'node'), self.effective('--node', short)['node_review_rounds'])
+        desc = self.state('config', 'describe', 'worktree_mode', 'node_review_rounds', '--node', short)
+        self.assertEqual(0, desc.returncode, desc.stderr)
+        self.assertIn('value: fork (from cycle edit)', desc.stdout)
+        self.assertIn(f'value: 2 (from node {short})', desc.stdout)
+
+        ambiguous = self.state('config', 'get', 'worktree_mode', '--node', '7af9')
+        self.assertNotEqual(0, ambiguous.returncode)
+        self.assertIn('matches multiple nodes', ambiguous.stderr)
+
     # ── what the CLI prints / where it writes ────────────────────────────────
     def test_the_global_layer_needs_no_project_at_all(self):
         """The global layer travels with the person: standing somewhere with no `.superworker/` should still

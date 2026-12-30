@@ -67,7 +67,8 @@ Confirm the workspace is at the project root (parent of `.superworker/`). If `.s
 
 ### 0. Sync
 
-From the project root, run `git pull --rebase` for code; if `.superworker/.git` exists and has a remote, run `git -C .superworker pull --rebase` for the records.
+- If `.superworker/.git` exists and has a remote, run `git -C .superworker pull --rebase` as usual (the record repo is independent of the main tree).
+- If the project itself is a git repo with a remote: run `git fetch` first. Run `git pull --rebase` **only when the main tree has no uncommitted tracked changes and no in-progress git operation**. When the main tree carries unrelated uncommitted changes, **never force `git pull --rebase` and never auto-stash/reset/checkout**—record the baseline `HEAD` SHA (and commits behind upstream, if any) in `run.md` under "Facts checked" and proceed from that committed `HEAD`.
 - No remote, or any rebase / merge-driver conflict: **read [`docs/git-and-worktree.md`](docs/git-and-worktree.md)**.
 
 ### 1. Instructions and Policies
@@ -81,7 +82,7 @@ sw instruction list --node <node id>
 (Pass `--project <abs project root>` as well if your cwd might not be the project root.) Nothing is auto-injected by the host—running this command is how instructions reach the session.
 - **Your `--node` is the claim**: it pins the line whose hand holds that node, and `cycle` entries reach that line only—always name the node your dispatch gave you (naming no node reads as empty; the full claim rules live in [`docs/conduct-state.md`](docs/conduct-state.md)).
 - Instructions are added only via `/sw-instruct` and archived/restored only by the user; `scope: global` instructions remain active and need no sign-off.
-- Cycle policies (`when_shelved`, `parallel`, `model`, `spawner`, plus maintenance thresholds) appear on the `Policy:` line of `sw cycle current` and are set via `sw config set <key> <value> --cycle <cycle>` (`sw config unset <key> --cycle <cycle>` clears a layer's entry).
+- Cycle policies (`when_shelved`, `parallel`, `worktree_mode`, `model`, `spawner`, plus maintenance thresholds) appear on the `Policy:` line of `sw cycle current` and are set via `sw config set <key> <value> --cycle <cycle>` (`sw config unset <key> --cycle <cycle>` clears a layer's entry).
 
 ### 2. Read Everything Up Front
 
@@ -102,10 +103,12 @@ sw instruction list --node <node id>
 
 Unrelated pre-existing issues encountered during work: dispatch one subagent to record them according to the installed plugin's skill (`sw doctor` lists plugins); do not expand this node's scope.
 
-### 4. Size Check and Pre-Flight
+### 4. Size Check, Execution Mode & Pre-Flight
 
 - Stop and ask the user to split via `sw-route` only when a single Execute clearly cannot fit the bulk without overflowing the session (same if discovered mid-run); do not over-split a cohesive deliverable merely because it touches many files.
-- If the worktree runbook is in force (`sw config get worktree_mode` reads `fork` or `reuse`; `off` works directly in the main tree): **read [`docs/git-and-worktree.md`](docs/git-and-worktree.md) for pre-flight checks and worktree creation**.
+- **Execution mode & mid-run recovery**: read the effective `worktree_mode` from `sw config describe --node <id>` (resolves `cycle > project > global > default`):
+  - **Fresh node**: if `fork` or `reuse`, **read [`docs/git-and-worktree.md`](docs/git-and-worktree.md) for pre-flight checks and worktree creation**; if `off`, work directly in the main tree. Record the actual mode used for this round in `run.md` under "Facts checked."
+  - **Mid-run / retry after a mode switch**: inspect `git worktree list --porcelain` and `refs/heads/sw/<node short id>`—if this node already has a valid registered worktree, keep using it through merge-back and cleanup even if the mode switched to `off`; if this round already started in the main tree under `off`, finish in the main tree even if switched to `fork`. On orphan directories, stray branches, or conflicting evidence, never delete blindly—preserve the workspace and escalate to the user.
 - If loaded guides specify pre-execution setup steps, complete those checks and isolation setup; otherwise work directly in the current workspace.
 - **Never mark the DAG node complete manually**—completion is recorded by the close command.
 
@@ -143,12 +146,12 @@ Execute these 9 steps in order (only Steps 1 and 2 run in parallel):
 |---|---|
 | 1. Pre-close guide actions | If loaded guides declare pre-close actions, run them per the guides; otherwise skip |
 | 2. Write `run.md` | Write `.superworker/nodes/<uuid>/run.md` in the main tree (four sections: What I did, Autonomous decisions, Known unresolved, Facts checked + change list and report paths; append Step 1 outputs if any) |
-| 3. Commit / integrate | Follow [`docs/git-and-worktree.md`](docs/git-and-worktree.md) for merge-back while a worktree is in force; if no isolation branch is active and inside a git repo, commit directly (skip for non-git workspaces) |
-| 4. Final verification | Verify deliverables, command readings, and format criteria per loaded guides and `spec.md`; fix failures here, and re-run if another cycle merged commits after your merge-back. In `fork` mode remove the worktree and branch once passing ([`docs/git-and-worktree.md`](docs/git-and-worktree.md)) |
+| 3. Commit / integrate | In `fork` mode, follow [`docs/git-and-worktree.md`](docs/git-and-worktree.md) for merge-back and path-scoped commit; in `off` mode inside a git repo, never run bare `git add -A`/`git commit`—stage new files with `git --literal-pathspecs add -N -- <new_files>` and commit strictly via `git --literal-pathspecs commit --only -m "feat: <summary>" -- <this node's paths>` (if commit fails, clear only your `-N` slots with `git --literal-pathspecs reset -- <new_files>`, leaving disk bytes and other files untouched); skip for non-git workspaces |
+| 4. Final verification | Verify deliverables, command readings, and format criteria per loaded guides and `spec.md` (do not attribute unrelated dirty files in other modules to this node); fix failures here, and re-run if another cycle merged commits after your merge-back. In `fork` mode remove the worktree and branch once passing ([`docs/git-and-worktree.md`](docs/git-and-worktree.md)) |
 | 5. Self-check | Verify all active instructions were followed; confirm deliverables, reports, and `temp/` are in place (`temp/` is never versioned) |
 | 6. Close node | Pipeline (`[pipeline]`) only: `sw handoff --form` → `sw handoff` → `sw settle` (see [`docs/close-and-handoff.md`](docs/close-and-handoff.md)) |
 | 7. Commit records | If `.superworker/.git` exists, commit close-generated graph, cycle, and handoff records (otherwise records stay on this machine) |
-| 8. Push | If in a git repo with a remote, push all pending commits (`git pull --rebase` and retry on rejection; escalate conflicts); **all pushes must succeed before Step 9** |
+| 8. Push | If in a git repo with a remote, push all pending commits (on rejection: run `git pull --rebase` and retry only if the main tree is clean; if dirty, run `git fetch` and report behind-count to the user without forcing rebase/stash); **all pushes must succeed before Step 9** |
 | 9. Advance | Run `sw advance --cycle <cycle> --json` and follow its `action` (see [`docs/close-and-handoff.md`](docs/close-and-handoff.md)) |
 
 - **Before Step 6, read [`docs/close-and-handoff.md`](docs/close-and-handoff.md)** — its sections are the readings and actions Steps 6 and 9 follow.

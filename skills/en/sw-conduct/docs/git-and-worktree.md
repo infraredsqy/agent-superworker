@@ -9,8 +9,8 @@ The records belong to the machine that runs the pipeline: they never enter the p
 ### Prepare Step 0: Pull Sync
 
 **Always run both commands from the project root** (never run `git -C .superworker` from inside a worktree):
-- Code: `git pull --rebase`
 - Records (when `.superworker/.git` exists and has a remote): `git -C .superworker pull --rebase`
+- Code (when the repo has a remote): run `git fetch` first; run `git pull --rebase` **only when the main tree has no uncommitted tracked changes and no in-progress git operation**. On a dirty main tree, never force pull/stash/reset/checkout—record the baseline `HEAD` SHA and commits behind upstream in `run.md` and proceed.
 - Skip pull/push for any repository with no `git remote`.
 
 ### Conflict Handling
@@ -33,7 +33,7 @@ Node code and docs were already committed as `feat:` in Step 3. Step 7 commits o
   ```
 - **Without one**: skip this step; records stay on this machine's disk.
 
-If `git push` is rejected, run `git pull --rebase` and push again; escalate conflicts to the user. If push remains blocked, stop and tell the user that once push is fixed they can resume with `sw advance --cycle <cycle>` (the node is already settled).
+If `git push` is rejected: run `git pull --rebase` and push again only if the main tree is clean and has no in-progress git operation (escalate conflicts to the user); if the main tree has uncommitted work, run `git fetch` and report the behind-count to the user without forcing rebase/stash. If push remains blocked, stop and tell the user that once push is fixed they can resume with `sw advance --cycle <cycle>` (the node is already settled).
 
 ### When the project's git tracks the records
 
@@ -50,45 +50,29 @@ Then run `sw init` once to plant the `info/exclude` line, and `sw doctor`'s `rec
 
 ## 2. `worktree_mode` and Fork / Merge-Back Runbook
 
-`worktree_mode` options (inspect via `sw config describe` or `sw config get worktree_mode`; update via `sw config set worktree_mode <value>`):
+`worktree_mode` resolves `cycle > project > global > factory default` (inspect via `sw config describe --node <node id>`; override per cycle via `sw config set worktree_mode <value> --cycle <cycle>`, or `sw config unset worktree_mode --cycle <cycle>` to restore inheritance):
 
 | Mode | Behavior |
 |---|---|
-| `off` | Work directly in the main tree; no fork or merge-back. No isolation—avoid with multiple cycles or `parallel > 1` |
-| `fork` (default) | Fresh worktree per node, squash-merged back and removed at close |
+| `off` | Work directly in the main tree; no fork or merge-back. Scope commits strictly to this node's exact paths (`git --literal-pathspecs add -N` + `commit --only`), never bare `git add -A`/`git commit`; concurrent writes to the same path still require external coordination |
+| `fork` (default in git repos) | Fresh worktree per node off committed `HEAD` (unrelated dirty work in the main tree is allowed), fast-forward squash-merged back and removed before `sw settle` |
 | `reuse` | Not yet supported by `sw`: stop and ask the user to change the mode; **never improvise with `git worktree add`** |
 
 The steps below apply to **`fork` mode**.
 
 ### 1. Fork (Prepare Step 4)
 
-Use the one-command fork helper (which runs all three pre-fork checks, executes `git worktree add`, and writes `.superworker/meta/FORK-<node short id>.json`):
+Run the one-command fork helper:
 
 ```pwsh
 sw fork-worktree <node id>
 ```
 
-If running the checks manually instead, **never skip any of the three checks** and always write `.superworker/meta/FORK-<node short id>.json` after creating the worktree:
+It allows unrelated uncommitted changes in the main tree (forking from committed `HEAD` without touching user work-in-progress), while refusing on an in-progress git operation (merge/rebase/cherry-pick/revert/bisect), unmerged index, detached `HEAD`, or an already-occupied directory, registered worktree, or branch `sw/<node short id>`. On success it creates `.superworker/worktrees/<node short id>` on branch `sw/<node short id>` and writes `.superworker/meta/FORK-<node short id>.json`.
 
-```pwsh
-# 1. Check main tree for uncommitted tracked changes (untracked files ignored)
-git status --porcelain --untracked-files=no
-# 2. Check checkout directory is free
-Test-Path .superworker/worktrees/<node short id>
-# 3. Check branch name is free
-git rev-parse --verify --quiet refs/heads/sw/<node short id>
-# 4. Create worktree and branch only if all three pass (plus write .superworker/meta/FORK-<node short id>.json)
-git worktree add .superworker/worktrees/<node short id> -b sw/<node short id>
-```
+Record the main tree's current branch (`git symbolic-ref --short HEAD`) as the **exit branch** along with the baseline `HEAD` SHA under "Facts checked" in `run.md` (plus commits behind upstream if Prepare Step 0 only ran `fetch`).
 
-- **Check 1 non-empty (dirty main tree)**: stop and output verbatim, then wait a few minutes and re-check `git status` before forking:
-  > the main tree has uncommitted tracked changes -- another line may be mid-merge-back (the docs sync and the ledger commit leave a dirty window of minutes). Wait a few minutes and re-check `git status` before forking:
-- **Check 2 or 3 taken**: create nothing, stop, escalate to the user, and output the matching message verbatim:
-  > .superworker/worktrees/<node short id> already exists -- the short id '<node short id>' is taken (by node <node id> itself, or the last fork was never cleaned up). Nothing was forked.
-  >
-  > branch sw/<node short id> already exists -- the short id '<node short id>' is taken. Nothing was forked.
-
-Record the main tree's current branch (`git rev-parse --abbrev-ref HEAD`) as the **exit branch** under "Facts checked" in `run.md`.
+> **`sw settle` hard gate**: `.superworker/meta/FORK-<node short id>.json` is what `sw settle` gates on—it refuses to close the node until both the worktree directory and branch `sw/<node short id>` are removed in Close Step 4.
 
 ### 2. Working Inside the Worktree
 
@@ -101,7 +85,7 @@ Record the main tree's current branch (`git rev-parse --abbrev-ref HEAD`) as the
 
 ### 3. Merge-Back and Cleanup (Close Steps 3–4)
 
-Prerequisite: `run.md` (and Doc-sync when enabled) has landed. **Run all commands below from the main tree root**:
+Prerequisite: `run.md` (and Doc-sync when enabled) has landed. **Run all commands below from the main tree root**; never run 3-way conflict resolution in the shared main tree:
 
 1. **Commit inside the worktree and merge latest main tree**:
    ```pwsh
@@ -110,14 +94,23 @@ Prerequisite: `run.md` (and Doc-sync when enabled) has landed. **Run all command
    git -C .superworker/worktrees/<node short id> merge <exit branch>
    ```
    Resolve any conflict inside the worktree: if the code kit is on, re-run the fast lane; otherwise re-verify against `spec.md`'s done criteria.
-2. **Squash-merge into the main tree as one commit**:
-   ```pwsh
-   git merge --squash sw/<node short id>
-   git commit -m "feat: <same message>"
-   ```
-   If the main tree is not on the exit branch or squash still conflicts (another cycle merged meanwhile), stop and escalate to the user.
+2. **Main-tree pre-check + fast-forward squash merge and path-scoped commit**:
+   - Confirm no in-progress git operation or unmerged index (`git ls-files -u` empty), the main tree is still on `<exit branch>`, and **`git merge-base --is-ancestor HEAD sw/<node short id>`** exits 0. If `<exit branch>` advanced meanwhile, **touch zero bytes in the main tree** and return to step 1 to re-merge `<exit branch>` inside the worktree.
+   - Write a NUL-delimited path list directly via `--output` (avoids PowerShell encoding issues; `--no-renames` emits both old and new paths):
+     ```pwsh
+     New-Item -ItemType Directory -Force -Path .superworker/nodes/<uuid>/temp | Out-Null
+     git diff --no-renames --name-only -z --output=.superworker/nodes/<uuid>/temp/land-paths.nul HEAD..sw/<node short id>
+     ```
+     If `land-paths.nul` is 0 bytes (no net diff), skip the merge and commit.
+   - Fast-forward squash and commit strictly by path list (**never bare `git commit`**):
+     ```pwsh
+     git merge --squash --ff-only --no-overwrite-ignore sw/<node short id> && git --literal-pathspecs commit --only --pathspec-from-file=.superworker/nodes/<uuid>/temp/land-paths.nul --pathspec-file-nul -m "feat: <same message>"
+     ```
+     - `--ff-only` refuses a 3-way merge if another cycle advanced `HEAD` after the ancestor check; `--no-overwrite-ignore` protects dirty, untracked, and ignored files in the main tree; `--literal-pathspecs` + `commit --only` disables glob matching (e.g. `shot[1].txt`) and keeps unrelated staged files out of this commit.
+     - If rejected as non-fast-forward, return to step 1 to re-merge inside the worktree. If rejected by overlapping dirty/ignored paths, **never stash/reset/checkout local files**—report the conflicting paths to the user. If `merge --squash` succeeded and only `commit --only` failed, inspect the state and retry `git --literal-pathspecs commit --only ...` alone rather than re-running the whole `&&` chain.
+     - Verify the landed commit on the exit branch (`git -c core.quotepath=false diff-tree --no-commit-id --no-renames --name-only -r HEAD`) matches the expected paths.
 3. **Verify on the main tree**:
-   - If the code kit is on, run full verification on the main tree; before reporting numbers, check `git log` to ensure no other cycle merged after your merge-back (if so, re-run full verification). Otherwise verify the deliverables on the main tree against `spec.md`'s done criteria.
+   - Verify this node's deliverables / target module on the main tree (following project conventions when `code = on`; do not attribute unrelated dirty files in other modules to this node). Before reporting numbers, confirm this node's paths were not overwritten by another cycle's commit.
 4. **Clean up once verification passes, before Step 5 (self-check)**: **`sw settle` gates on `.superworker/meta/FORK-<node short id>.json` and refuses to settle while either the worktree or branch `sw/<node short id>` still exists**:
    ```pwsh
    git worktree remove .superworker/worktrees/<node short id>

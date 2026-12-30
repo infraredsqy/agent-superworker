@@ -67,8 +67,9 @@ disable-model-invocation: true
 
 ### 0. 同步
 
-在项目根执行 `git pull --rebase` 拉代码；若存在 `.superworker/.git` 且有远端，再 `git -C .superworker pull --rebase` 拉记录。
-- 无 remote、或遇到 rebase / 合并驱动冲突时：**读 [`docs/git-and-worktree.md`](docs/git-and-worktree.md) 按规程处理**。
+- 若存在 `.superworker/.git` 且有远端，照常执行 `git -C .superworker pull --rebase`（记录仓库独立于项目主树）。
+- 若项目本身是 git 仓库且有远端：先执行 `git fetch`。**仅当主树无未提交的已追踪改动且无进行中的 git 操作时**才执行 `git pull --rebase`；若主树存在无关未提交改动，**绝不强拉、绝不自动 stash/reset/checkout**——在 `run.md`「已核事实」记下实际基线 `HEAD` SHA（及落后上游提交数，若有），直接从该 `HEAD` 继续。
+- 无 remote 或遇到 rebase / 合并驱动冲突时：**读 [`docs/git-and-worktree.md`](docs/git-and-worktree.md) 按规程处理**。
 
 ### 1. 约束与策略
 
@@ -79,7 +80,7 @@ sw instruction list --node <节点id> --project <项目根绝对路径>
 （当前工作目录确认为项目根时可省略 `--project`。）读出结果后全程遵守，不要猜测。
 - **`--node` 就是认领**：它锁定此刻握着该节点的那条线，`cycle` 指令只对该线生效——始终带上派发给你的节点 id（不点名读到的是空；认领判据的全貌见 [`docs/conduct-state.md`](docs/conduct-state.md)）。
 - 新增指令只能走 `/sw-instruct`，归档/恢复只能由用户操作，`scope: global` 指令长期有效无需核销。
-- 本线策略（`when_shelved`、`parallel`、`model`、`spawner` 与维护阈值）在 `sw cycle current` 的 `Policy:` 行查看，用 `sw config set <键> <值> --cycle <cycle>` 修改（`sw config unset <键> --cycle <cycle>` 摘掉那一层的条目）。
+- 本线策略（`when_shelved`、`parallel`、`worktree_mode`、`model`、`spawner` 与维护阈值）在 `sw cycle current` 的 `Policy:` 行查看，用 `sw config set <键> <值> --cycle <cycle>` 修改（`sw config unset <键> --cycle <cycle>` 摘掉那一层的条目）。
 
 ### 2. 一次读齐
 
@@ -100,10 +101,12 @@ sw instruction list --node <节点id> --project <项目根绝对路径>
 
 执行中撞见不属于本节点的既有问题，派一个 subagent 按已安装插件（`sw doctor` 查看）的口径记入对应记录即可，不扩大本节点范围。
 
-### 4. 尺寸检查与前置准备
+### 4. 尺寸检查、执行方式与前置准备
 
 - 仅当评估单次 Execute 明显装不下主体、会撑爆会话时，停手请用户回 `sw-route` 拆节点（做到一半发现撑不下同样停手）；完整交付单元触及文件较多时不要因此过度拆分。
-- 若 worktree 手册在生效（`sw config get worktree_mode` 读作 `fork` 或 `reuse`；`off` 档直接在主树执行）：**读 [`docs/git-and-worktree.md`](docs/git-and-worktree.md) 完成前置检查与 worktree 创建**。
+- **执行方式与中断恢复**：按 `sw config describe --node <id>` 读出的生效 `worktree_mode`（解析顺序 `cycle > project > global > 默认`）决定：
+  - **新开工节点**：读作 `fork` 或 `reuse` 时，**读 [`docs/git-and-worktree.md`](docs/git-and-worktree.md) 完成前置检查与 worktree 创建**；读作 `off` 时直接在主树执行。将本轮实际执行方式记入 `run.md`「已核事实」。
+  - **中途改模式后的在跑/重跑节点**：结合 `git worktree list --porcelain` 与分支 `sw/<节点短id>` 判实际现场——若本节点已有已注册的有效 worktree，即使中途改成 `off` 仍须沿用它完成合回与清理；若本轮已在主树按 `off` 开工，即使中途改成 `fork` 也继续在主树完成；遇到孤儿目录、残留分支或现场矛盾时绝不盲删，保留现场上报用户。
 - 若已加载的指南包含执行前准备步骤，按指南完成前置检查与隔离准备；否则直接在当前工作区执行。
 - **绝不手动标 DAG 完成**——节点完成状态由收尾命令落笔。
 
@@ -141,12 +144,12 @@ sw instruction list --node <节点id> --project <项目根绝对路径>
 |---|---|
 | 1. 收尾前指南动作 | 若已加载的指南声明了收尾前动作，按指南执行；否则跳过 |
 | 2. 写 `run.md` | 在主树写 `.superworker/nodes/<uuid>/run.md`（四节：做了什么、自主决策清单、已知未解决项、已核事实 + 改动清单与报告路径；若有第 1 步产物一并补入） |
-| 3. 提交 / 合回 | worktree 在生效时按 [`docs/git-and-worktree.md`](docs/git-and-worktree.md) 完成合回与提交；若无隔离分支且处于 git 仓库，直接提交（非 git 工作区跳过） |
-| 4. 最终核验 | 按已加载指南与 `spec.md` 完成判定逐条核验交付物、命令读数与格式标准，失败当场修；合回后他线又合入新提交时重跑。`fork` 档全数通过后清理 worktree 与分支（见 [`docs/git-and-worktree.md`](docs/git-and-worktree.md)） |
+| 3. 提交 / 合回 | `fork` 档按 [`docs/git-and-worktree.md`](docs/git-and-worktree.md) 完成合回与路径限定提交；`off` 档在主树严禁裸 `git add -A`/`git commit`——新文件用 `git --literal-pathspecs add -N -- <新文件>`，提交用 `git --literal-pathspecs commit --only -m "feat: <说明>" -- <本节点路径>`（失败仅用 `git --literal-pathspecs reset -- <新文件>` 撤销 `-N`，不动磁盘与其他文件）；非 git 工作区跳过 |
+| 4. 最终核验 | 按已加载指南与 `spec.md` 完成判定逐条核验交付物、命令读数与格式标准（勿把共享主树无关模块的在制改动判为本节点故障），失败当场修；合回后他线又合入新提交时重跑。`fork` 档全数通过后清理 worktree 与分支（见 [`docs/git-and-worktree.md`](docs/git-and-worktree.md)） |
 | 5. 自查 | 核对指令清单无遗漏；交付物、报告集、`.superworker/nodes/<uuid>/temp/` 各归其位（`temp/` 永不进版本库） |
 | 6. 关节点 | 仅 `[pipeline]` 派发执行：`sw handoff --form` → `sw handoff` → `sw settle`（详规见 [`docs/close-and-handoff.md`](docs/close-and-handoff.md)） |
 | 7. 提交记录 | 若存在 `.superworker/.git`，提交关节点产生的图、cycle 与交接单（否则记录留在本机） |
-| 8. Push | 若处于 git 仓库且有远端，推送所有应推提交（遇拒先 `git pull --rebase` 再推，冲突交用户）；**全部推成功后才进入第 9 步** |
+| 8. Push | 若处于 git 仓库且有远端，推送所有应推提交（遇拒时：主树干净才 `git pull --rebase` 再推；主树有在制改动则只 `git fetch` 并报告落后情况交用户，绝不强行 rebase/stash）；**全部推成功后才进入第 9 步** |
 | 9. 推进 | 执行 `sw advance --cycle <cycle> --json` 并按返回的 `action` 收手或提示（详规见 [`docs/close-and-handoff.md`](docs/close-and-handoff.md)） |
 
 - **进入第 6 步前，读 [`docs/close-and-handoff.md`](docs/close-and-handoff.md)**——第 6、9 步的读数与动作处理以它的章节为准。

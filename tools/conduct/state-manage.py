@@ -420,10 +420,10 @@ def main(argv=None) -> None:
     p_cfg = sub.add_parser(
         'config',
         help="One knob on one chain: factory default, then global, project, this line and this "
-             "node -- the narrowest layer that states it wins. The line's `when_shelved` and "
-             "`parallel` take the line layer and the two wide ones (`config set <key> <value> "
-             "--cycle <id>` writes a line's own), while `model` takes the line layer and the "
-             "project layer",
+             "node -- the narrowest layer that states it wins. The line's `when_shelved`, "
+             "`parallel` and `worktree_mode` take the line layer and the two wide ones "
+             "(`config set <key> <value> --cycle <id>` writes a line's own), while `model` takes "
+             "the line layer and the project layer",
         description="Every setting is a knob with a kind, and one chain: this node -> this line -> "
                     'this project -> this machine -> factory default. Narrower layers cover wider '
                     'ones, and the same name may be stated on several layers at once: the '
@@ -432,14 +432,14 @@ def main(argv=None) -> None:
                     'value alone. The table is the built-in settings plus every knob the '
                     'installed plugins declare -- `list` prints it as one JSON document, and a '
                     'name nobody declares is refused. Not every knob takes every layer, and '
-                    'each cell names its own: `max_agents`, `worktree_mode` and `answer` take '
+                    'each cell names its own: `max_agents` and `answer` take '
                     'the two wide layers (project, global); `starter_preset` takes the global '
-                    'layer alone; `when_shelved` and `parallel` take cycle, project, global '
-                    '-- a wide read answers what a line inherits and `--cycle <id>` carries '
-                    'the line\'s own on top; `node_review_rounds` and `on_review_limit` take '
-                    'all four; `model` takes cycle and project (the wide read answers the '
-                    'route this line inherits); `spawner` takes only the line layer '
-                    '(`--cycle <id>`). A plugin\'s knob takes all four by default unless its '
+                    'layer alone; `when_shelved`, `parallel` and `worktree_mode` take cycle, '
+                    'project, global -- a wide read answers what a line inherits and `--cycle '
+                    '<id>` carries the line\'s own on top; `node_review_rounds` and '
+                    '`on_review_limit` take all four; `model` takes cycle and project (the wide '
+                    'read answers the route this line inherits); `spawner` takes only the line '
+                    'layer (`--cycle <id>`). A plugin\'s knob takes all four by default unless its '
                     'declaration narrows the set. The two file '
                     'layers are `~/.superworker/config.json` (global: travels with the person and '
                     'the machine, never generated for you) and `<project>/.superworker/'
@@ -448,9 +448,10 @@ def main(argv=None) -> None:
                     'two narrow ones ride on the cycle record and on one node\'s own '
                     '`config.json`. `set` stores a value and `unset` drops that one layer\'s entry '
                     '-- a switch is turned off by setting `off`, while dropping its entry is '
-                    '`unset`; for a number / integer / word `off` is not a value, and `unset` is '
-                    'the only way off. `set` / `unset` write exactly one layer: the project layer '
-                    'unless --global / --cycle / --node says otherwise.',
+                    '`unset`; for a number / integer / word whose vocabulary excludes `off`, `off` '
+                    'is not a value, and `unset` is the only way off. `set` / `unset` write '
+                    'exactly one layer: the project layer unless --global / --cycle / --node says '
+                    'otherwise.',
         formatter_class=argparse.RawDescriptionHelpFormatter)
     cfg_sub = p_cfg.add_subparsers(dest='config_command')
     knob_choices = sorted(knobs.specs())
@@ -769,13 +770,15 @@ def main(argv=None) -> None:
         'fork-worktree',
         help='Fork one node\'s parallel-mode worktree: `.superworker/worktrees/<short id>` on branch '
              '`sw/<short id>`',
-        description='The parallel mode\'s fork, as one command (the SKILL\'s "parallel: worktree"): refuses '
-                    'while the main tree is dirty (another line may be mid-merge-back) and while '
-                    'the node\'s short id is already taken (worktree directory or branch '
-                    '`sw/<short id>` exists); otherwise `git worktree add`s the checkout and writes '
-                    '`.superworker/meta/FORK-<short id>.json` -- the record the closing call gates on, so a '
-                    'node whose merge-back never finished cannot be settled. Works from a worktree '
-                    'cwd too: the main tree is resolved the same way the record commands do it.',
+        description='The parallel mode\'s fork, as one command: forks from committed `HEAD` even '
+                    'when the main tree has unrelated uncommitted changes (never touching them). '
+                    'Refuses on an in-progress git operation, unmerged index, detached HEAD, or '
+                    'when the node\'s short id is already taken (worktree directory, registered '
+                    'worktree, or branch `sw/<short id>` exists); otherwise `git worktree add`s '
+                    'the checkout and writes `.superworker/meta/FORK-<short id>.json` -- the '
+                    'record `settle` gates on, so a node whose merge-back never finished cannot '
+                    'be settled. Works from a worktree cwd too: the main tree is resolved the '
+                    'same way the record commands do it.',
         formatter_class=argparse.RawDescriptionHelpFormatter)
     p_fork.add_argument('node', help='The DAG node this worktree is for; its first 8 characters '
                                      'name the worktree directory and the branch')

@@ -27,9 +27,10 @@ built-in *setting* is how this project and this machine behave -- `max_agents` i
 one line or of one node's run, and neither reader asks those layers -- so it takes the two wide ones
 only (`SETTING_LAYERS`). The line's own knobs are the mirror image in two grades: a **folded** knob
 (`spawner`) takes the line layer only, and every reader of one truncates the chain to the line
-record; a **chain** knob takes the wide layers too (`when_shelved` and `parallel`: the line, then
-the project, then the machine -- the width goes on to the factory 1, the shelved answer to the
-factory `stop`; `model`: the line, then the project -- the spawner side answers what is left) --
+record; a **chain** knob takes the wide layers too     ('cycle', 'project', 'global') -- `when_shelved`, `parallel` and `worktree_mode`: the line,
+then the project, then the machine (`parallel` goes on to the factory 1, `when_shelved` to `stop`,
+`worktree_mode` to `fork` in a git project and `off` otherwise); `model`: the line, then the
+project -- the spawner side answers what is left) --
 the line's slot sits on top of the fall-through, and the plan's slot count, a line's opening pin and
 the shelved stop gate read the whole chain. The convergence knobs
 (`node_review_rounds` / `on_review_limit`) take all four: one node, one line, one project or the
@@ -138,9 +139,10 @@ BUILTIN = {
         'kind': 'word',
         'values': ('off', 'fork', 'reuse'),
         'default': None,
-        'layers': SETTING_LAYERS,
+        'layers': ('cycle', 'project', 'global'),
         'summary': 'whether a node gets a worktree of its own: fork by default in a git project, '
-                   'off otherwise',
+                   'off otherwise; a line that states none inherits the project layer, then the '
+                   'machine layer',
     },
     # The starter preset names what a *new* workspace begins with, so the machine layer alone
     # carries it: a project is decoupled from this setting at `init`, where its own preset fields

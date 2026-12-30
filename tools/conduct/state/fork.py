@@ -5,8 +5,10 @@ Parallel mode puts a node's code work into the main tree's
 with a dot, so the branch drops that dot from the directory name); `.superworker/` itself always lands in the
 main tree. Both ends are tool gates:
 
-    fork-worktree <node_id>   at the end of prep: check the main tree is clean and the short id is
-                              free, then `git worktree add`, and write
+    fork-worktree <node_id>   at the end of prep: check git state is safe (not detached HEAD, no
+                              in-progress git operation or unmerged index) and the short id is free,
+                              then `git worktree add` off committed `HEAD` (unrelated dirty work in
+                              the main tree is allowed and never touched), and write
                               `.superworker/meta/FORK-<short id>.json` (node / branch / head / at)
     settle <node_id>          at the start of the close: a node with a FORK record on disk may only
                               be settled once worktree and branch are both deleted (the merge-back is
@@ -30,6 +32,17 @@ from .store import _atomic_write, _ledger, _loader, _now, _resolve_project_root
 
 #: The short id's length: the 8 characters of the uuid's first segment.
 SHORT_ID_LEN = 8
+
+#: Per-worktree git state markers that indicate an unfinished merge/rebase/cherry-pick/revert/bisect.
+_IN_PROGRESS_GIT_MARKERS = (
+    'MERGE_HEAD',
+    'REBASE_HEAD',
+    'rebase-merge',
+    'rebase-apply',
+    'CHERRY_PICK_HEAD',
+    'REVERT_HEAD',
+    'BISECT_LOG',
+)
 
 
 def node_short_id(node_id: str) -> str:
@@ -67,19 +80,42 @@ def _branch_exists(project: Path, branch: str) -> bool:
     return _git(project, 'rev-parse', '--verify', '--quiet', f'refs/heads/{branch}').returncode == 0
 
 
+def _in_progress_git_ops(project: Path) -> list[str]:
+    """Any unfinished git operation markers present in the main tree's gitdir."""
+    probe = _git(project, 'rev-parse', '--git-dir')
+    if probe.returncode != 0 or not probe.stdout.strip():
+        return []
+    raw = Path(probe.stdout.strip())
+    gitdir = raw if raw.is_absolute() else (project / raw)
+    return [name for name in _IN_PROGRESS_GIT_MARKERS if (gitdir / name).exists()]
+
+
+def _registered_worktrees(project: Path) -> set[Path]:
+    """Every checkout path currently registered in `git worktree list --porcelain`."""
+    res = _git(project, 'worktree', 'list', '--porcelain')
+    if res.returncode != 0:
+        return set()
+    out = set()
+    for line in res.stdout.splitlines():
+        if line.startswith('worktree '):
+            out.add(Path(line[len('worktree '):].strip()).resolve())
+    return out
+
+
 def cmd_fork_worktree(node_id: str) -> None:
     """The last beat of prep: fork a worktree for this node and write the fork record.
 
-    Four checks, each naming its own failure: git itself unusable, a dirty main tree (another line may
-    be mid-close), the checkout directory already taken, the exit branch already taken. `worktree add`
-    is atomic by itself (a duplicate branch is refused by git), so the checks up front are only there to
-    say clearly WHAT was hit, rather than making the caller read git's stderr.
+    Allows forking off committed `HEAD` even when the main tree carries unrelated uncommitted work,
+    and never touches those files. Still refuses when git itself is unusable, when an in-progress
+    git operation or unmerged index is active, when HEAD is detached (no named exit branch), or
+    when the checkout directory, registered worktree, or exit branch is already taken.
     """
     project = _resolve_project_root(Path.cwd())
     short = node_short_id(node_id)
+    wt_abs = worktree_path(project, node_id)
     # git wants that path relative to the main tree: one landing, computed once by `worktree_path`;
     # here it is only taken in its relative form.
-    wt_rel = worktree_path(project, node_id).relative_to(project)
+    wt_rel = wt_abs.relative_to(project)
     branch = worktree_branch(node_id)
 
     probe = _git(project, 'rev-parse', '--show-toplevel')
@@ -88,22 +124,30 @@ def cmd_fork_worktree(node_id: str) -> None:
               f'a parallel fork has nothing to fork from.', file=sys.stderr)
         sys.exit(1)
 
-    # `--untracked-files=no`: what blocks a fork is TRACKED work in flight (another line's
-    # merge-back or commit), not untracked plumbing -- the dispatch prompts this very line just
-    # wrote sit under `.superworker/meta/`, which `.superworker/.gitignore` keeps out of the tree's business.
-    status = _git(project, 'status', '--porcelain', '--untracked-files=no')
-    if status.returncode != 0:
-        print(f'Error: could not read the main tree\'s git status: {status.stderr.strip()}',
-              file=sys.stderr)
-        sys.exit(1)
-    if status.stdout.strip():
-        print(f'Error: the main tree has uncommitted tracked changes -- another line may be '
-              f'mid-merge-back (the docs sync and the ledger commit leave a dirty window of '
-              f'minutes). Wait a few minutes and re-check `git status` before forking:\n'
-              f'{status.stdout}', file=sys.stderr)
+    active_ops = _in_progress_git_ops(project)
+    if active_ops:
+        print(f'Error: the main tree has an in-progress git operation ({", ".join(active_ops)}) '
+              f'-- finish or abort it before forking. Nothing was forked.', file=sys.stderr)
         sys.exit(1)
 
-    if worktree_path(project, node_id).exists():
+    unmerged = _git(project, 'ls-files', '-u')
+    if unmerged.returncode != 0:
+        print(f'Error: could not read the main tree\'s git index: {unmerged.stderr.strip()}',
+              file=sys.stderr)
+        sys.exit(1)
+    if unmerged.stdout.strip():
+        print('Error: the main tree has unmerged index entries (unresolved conflicts) -- '
+              'resolve them before forking. Nothing was forked.', file=sys.stderr)
+        sys.exit(1)
+
+    sym = _git(project, 'symbolic-ref', '--quiet', '--short', 'HEAD')
+    if sym.returncode != 0 or not sym.stdout.strip():
+        print('Error: the main tree is on a detached HEAD -- checkout a named branch before '
+              'forking so merge-back has an exit branch. Nothing was forked.', file=sys.stderr)
+        sys.exit(1)
+    forked_from = sym.stdout.strip()
+
+    if wt_abs.exists() or wt_abs.resolve() in _registered_worktrees(project):
         print(f'Error: {wt_rel.as_posix()} already exists -- the short id {short!r} is taken '
               f'(by node {node_id} itself, or the last fork was never cleaned up). Nothing was '
               f'forked.', file=sys.stderr)
@@ -119,7 +163,6 @@ def cmd_fork_worktree(node_id: str) -> None:
         sys.exit(1)
 
     head = _git(project, 'rev-parse', 'HEAD').stdout.strip()
-    forked_from = _git(project, 'rev-parse', '--abbrev-ref', 'HEAD').stdout.strip() or 'HEAD'
     _atomic_write(fork_record_path(project, node_id), {
         'node': node_id,
         'branch': forked_from,

@@ -269,9 +269,9 @@ class TestConfig(unittest.TestCase):
         for key in knobs().BUILTIN:
             self.assertIn(key, text, f'the layer enumeration must name {key}')
         for sentence in (
-            '`max_agents`, `worktree_mode` and `answer` take the two wide layers (project, global)',
+            '`max_agents` and `answer` take the two wide layers (project, global)',
             '`starter_preset` takes the global layer alone',
-            '`when_shelved` and `parallel` take cycle, project, global',
+            '`when_shelved`, `parallel` and `worktree_mode` take cycle, project, global',
             '`node_review_rounds` and `on_review_limit` take all four',
             '`model` takes cycle and project (the wide read answers the route this line inherits)',
             '`spawner` takes only the line layer (`--cycle <id>`)',
@@ -633,6 +633,64 @@ class TestConfig(unittest.TestCase):
         (self.root / '.git').rmdir()
         self.assertEqual('off', self.effective()['worktree_mode'][0])
 
+    def test_worktree_mode_cycle_override_explicit_off_and_node_lookup(self):
+        """Two cycles in one git project can run different `worktree_mode`s (`fork` vs explicit
+        `off`): explicit `off` persists on the cycle record, `unset` restores inheritance, `--node`
+        reads see the holding cycle's value, `--node` writes are still refused, and `cycle current`
+        prints each line's effective `worktree_mode`."""
+        (self.root / '.git').mkdir()
+        n_fork = '11111111-0000-1111-2222-333344445555'
+        n_off = '22222222-0000-1111-2222-333344445555'
+        (self.ledger / 'ideas.json').write_text(json.dumps({
+            'nodes': {
+                n_fork: {'title': 'editor-task', 'status': 'todo', 'mode': 'auto', 'dependencies': []},
+                n_off: {'title': 'plugin-task', 'status': 'todo', 'mode': 'auto', 'dependencies': []},
+            },
+        }), encoding='utf-8')
+        self.assertEqual(0, self.state('cycle', 'start', 'c-fork', '--nodes', n_fork).returncode)
+        self.assertEqual(0, self.state('cycle', 'start', 'c-off', '--nodes', n_off).returncode)
+
+        # Global off -> project fork -> cycle explicit off.
+        self.assertEqual(0, self.set_('worktree_mode', 'off', '--global').returncode)
+        self.assertEqual(('off', 'global'), self.effective()['worktree_mode'])
+        self.assertEqual(0, self.set_('worktree_mode', 'fork').returncode)
+        self.assertEqual(('fork', 'project'), self.effective('--cycle', 'c-fork')['worktree_mode'])
+
+        # Explicit `off` on c-off must persist as 'off' (not be treated as a clear sentinel).
+        self.assertEqual(0, self.set_('worktree_mode', 'off', '--cycle', 'c-off').returncode)
+        cycles = {c['id']: c for c in self.read_state()['cycles']}
+        self.assertEqual('off', cycles['c-off']['policies']['worktree_mode'])
+        self.assertEqual(('off', 'cycle'), self.effective('--cycle', 'c-off')['worktree_mode'])
+        self.assertEqual(('off', 'cycle'), self.effective('--node', n_off)['worktree_mode'])
+        self.assertEqual('off\n', self.state('config', 'get', 'worktree_mode', '--node', n_off).stdout)
+        self.assertEqual(('fork', 'project'), self.effective('--node', n_fork)['worktree_mode'])
+        self.assertEqual('fork\n', self.state('config', 'get', 'worktree_mode', '--node', n_fork).stdout)
+
+        # `cycle current` surfaces each cycle's effective worktree_mode on its Policy line.
+        cur = self.state('cycle', 'current')
+        self.assertEqual(0, cur.returncode, cur.stderr)
+        self.assertIn('worktree_mode=fork', cur.stdout)
+        self.assertIn('worktree_mode=off', cur.stdout)
+
+        # Node layer write is still refused (allowed read != allowed write).
+        refused = self.set_('worktree_mode', 'off', '--node', n_fork)
+        self.assertNotEqual(0, refused.returncode)
+        self.assertIn('does not take the node layer', refused.stderr)
+
+        # Unset drops the cycle override and restores project inheritance (`fork`).
+        self.assertEqual(0, self.unset('worktree_mode', '--cycle', 'c-off').returncode)
+        cycles = {c['id']: c for c in self.read_state()['cycles']}
+        self.assertNotIn('worktree_mode', cycles['c-off'].get('policies') or {})
+        self.assertEqual(('fork', 'project'), self.effective('--node', n_off)['worktree_mode'])
+
+        # Direct cycle policy parser also preserves explicit 'off' for worktree_mode while keeping
+        # 'off' as clearing word for parallel.
+        from harness import CONDUCT_DIR, shared_loader
+        pkg = shared_loader().load_by_path('sw_state_wt_parse', CONDUCT_DIR / 'state' / '__init__.py',
+                                           package_dir=CONDUCT_DIR / 'state', register=True, fresh=True)
+        self.assertEqual('off', pkg.cycles._parse_policy_value('worktree_mode', 'off'))
+        self.assertIsNone(pkg.cycles._parse_policy_value('parallel', 'off'))
+
     # ── what the CLI prints / where it writes ────────────────────────────────
     def test_the_global_layer_needs_no_project_at_all(self):
         """The global layer travels with the person: standing somewhere with no `.superworker/` should still
@@ -920,6 +978,40 @@ class TestDescribe(unittest.TestCase):
         self.assertNotIn('notice:', self.describe('--global'))
         self.assertEqual(0, self.state('cycle', 'create', 'c1').returncode)
         self.assertNotIn('notice:', self.describe('--cycle', 'c1'))
+
+    def test_describe_node_follows_holding_cycle_worktree_mode_and_guides(self):
+        """`config describe --node <id>` inherits the holding cycle's `worktree_mode`, prints the
+        cycle provenance, and gates any `when_knob: worktree_mode` guide accordingly."""
+        (self.root / '.git').mkdir()
+        folder = self.plugins / 'wt-guide'
+        folder.mkdir()
+        (folder / 'impl.py').write_text('def offer(ctx):\n    return None\n', encoding='utf-8')
+        (folder / 'docs').mkdir()
+        (folder / 'docs' / 'wt.md').write_text('# wt\n', encoding='utf-8')
+        (folder / 'plugin.json').write_text(json.dumps({
+            'name': 'wt-guide',
+            'guides': {'wt': {'path': 'docs/wt.md', 'when_knob': 'worktree_mode', 'summary': 'wt'}},
+        }), encoding='utf-8')
+
+        n_fork = 'aaaa1111-0000-1111-2222-333344445555'
+        n_off = 'bbbb2222-0000-1111-2222-333344445555'
+        (self.ledger / 'ideas.json').write_text(json.dumps({
+            'nodes': {
+                n_fork: {'title': 'f', 'status': 'todo', 'mode': 'auto', 'dependencies': []},
+                n_off: {'title': 'o', 'status': 'todo', 'mode': 'auto', 'dependencies': []},
+            },
+        }), encoding='utf-8')
+        self.assertEqual(0, self.state('cycle', 'start', 'c-fork', '--nodes', n_fork).returncode)
+        self.assertEqual(0, self.state('cycle', 'start', 'c-off', '--nodes', n_off).returncode)
+        self.assertEqual(0, self.state('config', 'set', 'worktree_mode', 'off', '--cycle', 'c-off').returncode)
+
+        fork_out = self.describe('worktree_mode', '--node', n_fork)
+        self.assertIn('value: fork (from factory default)', fork_out)
+        self.assertIn('/wt-guide/docs/wt.md', fork_out)
+
+        off_out = self.describe('worktree_mode', '--node', n_off)
+        self.assertIn('value: off (from cycle c-off)', off_out)
+        self.assertNotIn('/wt-guide/docs/wt.md', off_out)
 
 
 if __name__ == '__main__':

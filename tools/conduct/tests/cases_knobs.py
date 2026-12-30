@@ -56,22 +56,23 @@ __all__ = ['TestKnobKinds', 'TestKnobTable', 'TestKnobChain', 'TestKnobTicketRea
 STATE_DIR = CONDUCT_DIR / 'state'
 #: The settings the core itself reads, stated here as the expectation and never asked of the tool.
 #: They come in groups, and the line between them is the LAYERS cell: the two **wide**
-#: settings (`max_agents` / `worktree_mode` / `answer`) take the project and global layers; the
+#: settings (`max_agents` / `answer`) take the project and global layers; the
 #: **convergence**
 #: knobs (`node_review_rounds` / `on_review_limit`) take all four; the
 #: **machine** knob (`starter_preset`) takes the global layer only -- what a *new* workspace starts
 #: with is this machine's own choice, and no narrower layer has anything to say about it; the
 #: **folded** knob (`spawner`) takes the cycle layer only -- a knob no
 #: wide layer can carry, which is why `sw config set --cycle` is the one door that writes it; and
-#: **when_shelved / parallel / model** are chain knobs: they take the cycle layer and the project
-#: layer (`when_shelved` and the width go on to the machine, the width on to the factory 1, the
-#: shelved answer to the factory `stop`), so a line that states none inherits. `cases_config`
+#: **when_shelved / parallel / worktree_mode / model** are chain knobs: they take the cycle layer
+#: and the project layer (`when_shelved`, `parallel` and `worktree_mode` go on to the machine,
+#: `parallel` to factory 1, `when_shelved` to `stop`, `worktree_mode` to `fork` in git / `off`
+#: otherwise), so a line that states none inherits. `cases_config`
 #: pins the word face; `cases_node` / `cases_parallel_slots` pin the readers.
-SETTING_NAMES = {'max_agents', 'worktree_mode', 'answer'}
+SETTING_NAMES = {'max_agents', 'answer'}
 MACHINE_NAMES = {'starter_preset'}
 CONVERGENCE_NAMES = {'node_review_rounds', 'on_review_limit'}
 FOLDED_KNOB_NAMES = {'spawner'}
-LINE_KNOB_NAMES = FOLDED_KNOB_NAMES | {'when_shelved', 'parallel', 'model'}
+LINE_KNOB_NAMES = FOLDED_KNOB_NAMES | {'when_shelved', 'parallel', 'worktree_mode', 'model'}
 #: A node id the graph knows nothing about: the node layer is one run's own file, not a DAG lookup.
 NODE = 'deadbeef-0000-1111-2222-333344445555'
 
@@ -242,6 +243,8 @@ class TestKnobTable(_Sandbox):
             self.assertEqual(('cycle',), knobs().layers_of(table[name]), name)
         self.assertEqual(('cycle', 'project', 'global'), knobs().layers_of(table['parallel']),
                          'the width is a chain knob: the line states it, the wide layers inherit')
+        self.assertEqual(('cycle', 'project', 'global'), knobs().layers_of(table['worktree_mode']),
+                         'worktree_mode is a chain knob: the line states it, the wide layers inherit')
         self.assertEqual(('cycle', 'project'), knobs().layers_of(table['model']),
                          'the route is a chain knob too: the line states it, the project inherits')
         self.assertEqual(1, knobs().default_of('parallel'), 'the line knobs carry factory values too')

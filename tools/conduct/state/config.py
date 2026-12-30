@@ -41,7 +41,7 @@ from pathlib import Path
 
 from . import knobs
 from .presets import MISSING_CODE_HINT, starter_preset_standing
-from .store import _ledger
+from .store import _cycles_holding_node, _ledger, _read_state
 
 #: The override layers' file name -- both file layers share it. The one source is
 #: `tools/shared/ledger.py`, and this file only takes that value over.
@@ -108,18 +108,38 @@ def _cycle_of(project: str | None, cycle_id: str | None) -> dict | None:
     return record
 
 
+def _cycle_for_scope(project: str | None, cycle_id: str | None, node: str | None) -> dict | None:
+    """The cycle record in force for one reading: an explicit `--cycle <id>` first, otherwise the
+    single line currently holding `--node <id>` (no holder skips the cycle layer; a record putting
+    one node in several lines' hands is refused rather than guessed past)."""
+    if cycle_id:
+        return _cycle_of(project, cycle_id)
+    if not node:
+        return None
+    holders = _cycles_holding_node(_read_state(project).get('cycles') or [], node)
+    if len(holders) == 1:
+        return holders[0]
+    if len(holders) > 1:
+        names = ', '.join(c.get('id') or '?' for c in holders)
+        print(f'Error: node "{node}" is held by several cycles ({names}); name one with --cycle',
+              file=sys.stderr)
+        sys.exit(1)
+    return None
+
+
 # ── the readings ───────────────────────────────────────────────────────────
 
 def resolve_config(project: str | None = None, cycle=None, node: str | None = None) -> dict:
-    """Effective values alone: `{key: value}`. `cycle` is an id (``None`` = this project's layers only)."""
-    record = _cycle_of(project, cycle)
+    """Effective values alone: `{key: value}`. `cycle` is an id (``None`` = this project's layers,
+    plus the line holding `node` when `node` is named)."""
+    record = _cycle_for_scope(project, cycle, node)
     return {key: value for key, (value, _source)
             in knobs.resolve(project, cycle=record, node=node).items()}
 
 
 def config_sources(project: str | None = None, cycle=None, node: str | None = None) -> dict:
     """Which layer each knob's effective value came from: `{key: source}`."""
-    record = _cycle_of(project, cycle)
+    record = _cycle_for_scope(project, cycle, node)
     return knobs.knob_sources(project, cycle=record, node=node)
 
 
@@ -225,7 +245,7 @@ def cmd_config_list(project: str | None = None, cycle=None, node: str | None = N
     if global_:
         effective = knobs.resolve_machine(project)
     else:
-        record = _cycle_of(project, cycle)
+        record = _cycle_for_scope(project, cycle, node)
         effective = knobs.resolve(project, cycle=record, node=node)
     cells = [f'  {json.dumps(key, ensure_ascii=False)}: '
              f'{json.dumps({"value": value, "source": source}, ensure_ascii=False)}'
@@ -244,23 +264,30 @@ def cmd_config_get(key: str, project: str | None = None, cycle=None, node: str |
     takes. `--global` reads the machine layer alone: a knob that layer cannot carry has no answer
     here, and the refusal is the one sentence every verb gives a layer a knob does not take.
     """
+    record = None if global_ else _cycle_for_scope(project, cycle, node)
     spec = knobs.specs().get(key)
     if spec is not None and global_:
         if 'global' not in knobs.layers_of(spec):
             print(f'Error: {key} does not take the global layer (it takes: '
                   f'{", ".join(knobs.layers_of(spec))}); nothing was read', file=sys.stderr)
             sys.exit(1)
-    elif spec is not None and not cycle and not node:
+    elif spec is not None and not record and not node:
         allowed = set(knobs.layers_of(spec))
         if not allowed & {'project', 'global'}:
             narrow = 'cycle' if 'cycle' in allowed else 'node'
             print(f'Error: {key} takes the {narrow} layer only -- name the record to read it on '
                   f'(sw config get {key} --{narrow} <id>)', file=sys.stderr)
             sys.exit(1)
+    elif spec is not None and not record and node:
+        allowed = set(knobs.layers_of(spec))
+        if not allowed & {'node', 'project', 'global'}:
+            print(f'Error: {key} takes the cycle layer only -- name the record to read it on '
+                  f'(sw config get {key} --cycle <id>)', file=sys.stderr)
+            sys.exit(1)
     if global_:
         effective = {k: v for k, (v, _source) in knobs.resolve_machine(project).items()}
     else:
-        effective = resolve_config(project, cycle, node)
+        effective = {k: v for k, (v, _source) in knobs.resolve(project, cycle=record, node=node).items()}
     if key not in effective:
         print(f'Error: unknown key {key!r}; configurable: {", ".join(sorted(knobs.specs()))}',
               file=sys.stderr)
@@ -324,7 +351,7 @@ def cmd_config_describe(keys, project: str | None = None, cycle=None, node: str 
         record = None
         effective = knobs.resolve_machine(project)
     else:
-        record = _cycle_of(project, cycle)
+        record = _cycle_for_scope(project, cycle, node)
         effective = knobs.resolve(project, cycle=record, node=node)
 
     # Why a plugin's chain does not hold, one walk per plugin with a visited set so a hand-written
@@ -445,7 +472,7 @@ def cmd_config_describe(keys, project: str | None = None, cycle=None, node: str 
 def _report_effective(key: str, project: str | None, cycle=None, node: str | None = None) -> None:
     """One more line on the effective value after the write: writing the global layer while a narrower
     layer states the same name makes that line the whole difference."""
-    record = _cycle_of(project, cycle)
+    record = _cycle_for_scope(project, cycle, node)
     value, source = knobs.resolve(project, cycle=record, node=node)[key]
     print(f'CONFIG: effective {key} = {_shown(value)} '
           f'(from {knobs.source_label(source, cycle=record, node=node)})')

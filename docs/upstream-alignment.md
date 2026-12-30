@@ -296,9 +296,11 @@ JSON Schema 与逐份对应的合成样本、公共词表与一个零依赖校�
   `drop <id>` / `list`，各带 `--json`；`--status` 只收 `open` / `promoted` / `done` / `dropped`，
   `list` 默认只答 `open` 的、`--all` 才把已关闭的放回来）：**升级只记录去向**，
   去向是调用方的原话，一字不改地落进 `promoted_to`；`done` 记下管线外已完成，不碰图；创建节点或开线是调用者自己的另一步
-- 这条线自己的旋钮走 `config set <键> <值> --cycle <线>`，两边的词面一致、`when_shelved` 与
-  `parallel` 的落点也一致（线自己的格子坐在最窄处，沿链向下继承到项目层、全局层；宽度的出厂
-  格是 1，搁置的出厂格是 `stop`）；`when_shelved` / `model` 两个名字两边都在，`model` 本树收线层与
+- 这条线自己的旋钮走 `config set <键> <值> --cycle <线>`，两边的词面一致、`when_shelved`、`parallel` 与
+  `worktree_mode` 的落点也一致（线自己的格子坐在最窄处，沿链向下继承到项目层、全局层；宽度的出厂
+  格是 1，搁置的出厂格是 `stop`，`worktree_mode` 在 git 仓库出厂 `fork`、否则 `off`，`off` 是显式值而
+  非清除词，`unset` 恢复继承；读侧传 `--node <id>` 时一并纳入持有该节点的线层）；`when_shelved` /
+  `model` 两个名字两边都在，`model` 本树收线层与
   项目层（宽读回答该线继承的 route，`--cycle <id>` 才带线自己的；A 的同名格子连 node 层与全局层
   也收，见第 1 节），`spawner` 是本树的词（A 的
   宿主自己开会话，没有「谁去开」可选），而 `model` 的

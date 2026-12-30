@@ -1,10 +1,10 @@
 """fork-worktree and the backstop gate at its close-out: the two ends of a parallel fork, each
 carrying a real-git proof.
 
-  * fork wants a clean main tree (no forking inside the dirty window in the middle of another
-    line's close-out), and a taken short id (either the worktree directory or the `sw/<short id>`
-    branch still around) is refused; a successful fork lands node / branch / head / at in
-    `.superworker/meta/FORK-<short id>.json`.
+  * fork allows a dirty main tree (forking off committed `HEAD` without touching user WIP), while
+    refusing an in-progress git operation, an unmerged index, detached `HEAD`, or a taken short id
+    (worktree directory, registered worktree, or `sw/<short id>` branch still around); a successful
+    fork lands node / branch / head / at in `.superworker/meta/FORK-<short id>.json`.
   * the close-out opens: for a node with a FORK record on disk, an unclean worktree or branch is
     refused loudly and nothing is written; only once both are clean does it pass, and the same
     beat drops the record. A node with no record is not even asked about git -- a non-parallel
@@ -73,16 +73,81 @@ class TestForkWorktree(unittest.TestCase):
     def _cycle(self):
         return json.loads((self.repo / '.superworker' / 'state.json').read_text(encoding='utf-8'))['cycles'][0]
 
-    def test_a_dirty_main_tree_refuses_the_fork(self):
-        """A dirty main tree may be another line closing out: fork must refuse and leave nothing."""
-        (self.repo / '.superworker' / 'state.json').write_text('dirty', encoding='utf-8')
+    def test_a_dirty_main_tree_forks_without_touching_wip(self):
+        """Unrelated tracked, staged, and untracked WIP in the main tree must not block forking
+        from committed `HEAD`, and must stay completely untouched afterwards."""
+        tracked = self.repo / 'art-wip.txt'
+        staged = self.repo / 'staged-wip.txt'
+        untracked = self.repo / 'local-notes.txt'
+        tracked.write_text('v1\n', encoding='utf-8')
+        staged.write_text('s1\n', encoding='utf-8')
+        git(self.repo, 'add', 'art-wip.txt', 'staged-wip.txt')
+        git(self.repo, 'commit', '-m', 'add wip files', '--no-gpg-sign')
+        head = git(self.repo, 'rev-parse', 'HEAD').stdout.strip()
+
+        tracked.write_text('artist unsaved edits\n', encoding='utf-8')
+        staged.write_text('staged by another session\n', encoding='utf-8')
+        git(self.repo, 'add', 'staged-wip.txt')
+        untracked.write_text('untracked draft\n', encoding='utf-8')
 
         proc = self._state_manage('fork-worktree', NODE)
 
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        self.assertTrue(self.wt.is_dir())
+        rec = json.loads(self.record.read_text(encoding='utf-8'))
+        self.assertEqual(head, rec['head'])
+        self.assertEqual('main', rec['branch'])
+        # Main tree WIP stays intact; worktree starts clean at committed HEAD.
+        self.assertEqual('artist unsaved edits\n', tracked.read_text(encoding='utf-8'))
+        self.assertEqual('staged by another session\n', staged.read_text(encoding='utf-8'))
+        self.assertEqual('staged-wip.txt', git(self.repo, 'diff', '--cached', '--name-only').stdout.strip())
+        self.assertEqual('untracked draft\n', untracked.read_text(encoding='utf-8'))
+        self.assertEqual('v1\n', (self.wt / 'art-wip.txt').read_text(encoding='utf-8'))
+
+    def test_in_progress_git_op_unmerged_index_and_detached_head_refuse_fork(self):
+        """An in-progress git operation, unmerged index, or detached HEAD must refuse forking
+        loudly and leave no worktree or FORK record behind."""
+        gitdir = Path(git(self.repo, 'rev-parse', '--git-dir').stdout.strip())
+        if not gitdir.is_absolute():
+            gitdir = self.repo / gitdir
+
+        # 1. In-progress git operation marker (e.g. REBASE_HEAD).
+        marker = gitdir / 'REBASE_HEAD'
+        marker.write_text(self.head + '\n', encoding='utf-8')
+        proc = self._state_manage('fork-worktree', NODE)
+        marker.unlink()
         self.assertNotEqual(proc.returncode, 0)
-        self.assertIn('dirty', proc.stderr, 'the refusal must say why (the dirty window)')
-        self.assertFalse(self.wt.exists(), 'a refused fork must not leave a worktree')
-        self.assertFalse(self.record.exists(), 'a refused fork must not leave a FORK record')
+        self.assertIn('REBASE_HEAD', proc.stderr)
+        self.assertFalse(self.wt.exists())
+        self.assertFalse(self.record.exists())
+
+        # 2. Detached HEAD (no named exit branch).
+        git(self.repo, 'checkout', '--detach', 'HEAD')
+        proc = self._state_manage('fork-worktree', NODE)
+        git(self.repo, 'checkout', 'main')
+        self.assertNotEqual(proc.returncode, 0)
+        self.assertIn('detached HEAD', proc.stderr)
+        self.assertFalse(self.wt.exists())
+        self.assertFalse(self.record.exists())
+
+        # 3. Unmerged index entry (real merge conflict, with MERGE_HEAD removed to isolate ls-files -u).
+        conflict_file = self.repo / 'shared.txt'
+        conflict_file.write_text('base\n', encoding='utf-8')
+        git(self.repo, 'add', 'shared.txt')
+        git(self.repo, 'commit', '-m', 'base', '--no-gpg-sign')
+        git(self.repo, 'checkout', '-b', 'side')
+        conflict_file.write_text('side\n', encoding='utf-8')
+        git(self.repo, 'commit', '-am', 'side', '--no-gpg-sign')
+        git(self.repo, 'checkout', 'main')
+        conflict_file.write_text('main\n', encoding='utf-8')
+        git(self.repo, 'commit', '-am', 'main', '--no-gpg-sign')
+        git(self.repo, 'merge', 'side', check=False)
+        (gitdir / 'MERGE_HEAD').unlink(missing_ok=True)
+        proc = self._state_manage('fork-worktree', NODE)
+        self.assertNotEqual(proc.returncode, 0)
+        self.assertIn('unmerged index', proc.stderr)
+        self.assertFalse(self.wt.exists())
+        self.assertFalse(self.record.exists())
 
     def test_a_clean_main_tree_forks_and_the_uncleaned_close_refuses(self):
         proc = self._state_manage('fork-worktree', NODE)

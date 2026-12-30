@@ -891,15 +891,19 @@ def cycle_policy(cycle: dict) -> dict:
 
 def _policy_line(cycle: dict) -> str:
     """The set the `Policy:` row prints: the folded policies, then the chain knobs laid on top --
-    the shelved answer, the width and the route take the wide layers too, so none of them is folded
-    and all are answered by the chain. The route is laid on only when somebody states one: an unset
-    route everywhere is the absence of the key, which is exactly how a reader reads it."""
+    the shelved answer, the width, the worktree mode and the route take the wide layers too, so
+    none of them is folded and all are answered by the chain. The route is laid on only when
+    somebody states one: an unset route everywhere is the absence of the key, which is exactly how
+    a reader reads it."""
     pipeline = _load_pipeline()
     parallel = pipeline.cycle_parallel(None, cycle)
     when_shelved = pipeline.cycle_when_shelved(None, cycle)
-    route = {key: (value, _source) for key, (value, _source)
-             in knobs.resolve(None, cycle=cycle).items()}.get('model', (None, None))[0]
+    resolved = knobs.resolve(None, cycle=cycle)
+    worktree_mode = resolved.get('worktree_mode', (None, None))[0]
+    route = resolved.get('model', (None, None))[0]
     chain = {'when_shelved': when_shelved, 'parallel': parallel}
+    if isinstance(worktree_mode, str) and worktree_mode:
+        chain['worktree_mode'] = worktree_mode
     if isinstance(route, str) and route:
         chain['model'] = route
     merged = {**cycle_policy(cycle), **chain}
@@ -909,10 +913,10 @@ def _policy_line(cycle: dict) -> str:
 def _parse_policy_value(key: str, text: str):
     """One policy value from the command line, parsed by its kind; `None` means "drop the entry".
 
-    `off` is a **clearing word** for `number` / `integer` / `word`: it drops this line's entry, which
-    is the same move `sw config unset --cycle` makes. On a `switch` it is a **value** -- a switch is
-    turned off by writing `off`, and dropping its entry is `config unset`'s move. The two meanings
-    never meet, because the kind decides which one applies.
+    `off` is a **clearing word** for `number` / `integer` / `word` knobs whose vocabulary does not
+    include `off`: it drops this line's entry, which is the same move `sw config unset --cycle`
+    makes. On a `switch` or a word knob whose own vocabulary includes `off` (such as
+    `worktree_mode`), `off` is an explicit **value** -- dropping its entry is `config unset`'s move.
 
     Numbers and integers take a positive value only: both are "the last acceptable reading" shaped,
     and a line of 0 would judge every reading as over it.
@@ -927,7 +931,9 @@ def _parse_policy_value(key: str, text: str):
             print(f'Error: policy {key} must be on or off, got {text!r}', file=sys.stderr)
             sys.exit(1)
         return text
-    if str(text).strip().lower() == 'off':
+    allowed = spec.get('values')
+    off_is_value = allowed is not None and 'off' in allowed
+    if not off_is_value and str(text).strip().lower() == 'off':
         return None
     if kind == 'number':
         try:
@@ -953,9 +959,9 @@ def _parse_policy_value(key: str, text: str):
                   file=sys.stderr)
             sys.exit(1)
         return parsed
-    allowed = spec.get('values')
     if allowed is not None and text not in allowed:
-        print(f'Error: policy {key} must be one of {list(allowed)} or `off`, got {text!r}',
+        hint = '' if off_is_value else ' or `off`'
+        print(f'Error: policy {key} must be one of {list(allowed)}{hint}, got {text!r}',
               file=sys.stderr)
         sys.exit(1)
     return text

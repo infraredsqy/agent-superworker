@@ -187,7 +187,7 @@ class TestInstructionScope(Base):
 
         self.assertNotEqual(proc.returncode, 0)
         self.assertIn('invalid choice', proc.stderr)
-        self.assertIn("'global', 'cycle'", proc.stderr)
+        self.assertRegex(proc.stderr, r"choose from (?:'global', 'cycle'|global, cycle)\)")
 
     def test_an_unnamed_read_stands_on_no_line_and_reads_no_lines_entries(self):
         """No name, no position: the read invents nothing out of the running book.

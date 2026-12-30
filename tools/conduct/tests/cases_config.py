@@ -746,8 +746,8 @@ class TestConfig(unittest.TestCase):
         refused = self.set_('nope', '1')
         self.assertNotEqual(0, refused.returncode)
         self.assertIn("argument key: invalid choice: 'nope'", refused.stderr)
-        self.assertIn("choose from 'answer', 'max_agents'", refused.stderr,
-                      'the candidates are the table\'s, in its own sorted order')
+        self.assertRegex(refused.stderr, r"choose from (?:'answer', 'max_agents'|answer, max_agents)",
+                         'the candidates are the table\'s, in its own sorted order')
 
     def test_a_refusal_names_the_words_the_key_takes(self):
         """A refusal has to spell out the values it takes: naming that vocabulary in the error is how
